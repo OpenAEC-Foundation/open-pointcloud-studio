@@ -280,9 +280,9 @@ The last column lists identities from the 2026.48.0 verification record.
 | `.deb`, `.AppImage`, `_linux-*.tar.gz` and the two Linux archives of the C library | build attestation through Sigstore, kept by GitHub | `gh attestation verify FILE --repo OpenAEC-Foundation/open-pointcloud-studio --signer-workflow OpenAEC-Foundation/open-pointcloud-studio/.github/workflows/release.yml` | verified; the output names the tag | Release `publish`, *Attest the Linux packages*; `verify-release` (linux) | `.github/workflows/release.yml@refs/tags/v2026.48.0` |
 | `SHA256SUMS` | the checksums of every package and archive of the release, always | `sha256sum --ignore-missing -c SHA256SUMS` | `OK` for each file downloaded | Release `publish`, *Write SHA256SUMS*; `verify-release` (linux) | none |
 | `SHA256SUMS.asc` and an `.asc` for each AppImage | OpenPGP, detached and armoured, by the organisation's key | `gpg --verify SHA256SUMS.asc SHA256SUMS` | a good signature by the published fingerprint | Release `publish`, *Sign SHA256SUMS and the AppImages*; `verify-release` (linux) | `13F6D414ADEE4ED4CD09AC60601D86C93C504D29` |
-| Every file | a `.sha256` beside it | `sha256sum -c FILE.sha256` | `OK` | Release `publish`, *Check that the release is complete* | none |
+| Each release package and the verification report | a `.sha256` beside it | `sha256sum -c FILE.sha256` | `OK` | Release `publish`, *Check that the release is complete* | none |
 | The image | pushed by its digest; build attestation, stored with the image in the registry | `gh attestation verify oci://ghcr.io/openaec-foundation/open-pointcloud-studio-api@sha256:DIGEST --repo OpenAEC-Foundation/open-pointcloud-studio` | verified; `docker pull` by the version gives that digest | Release `image`, *Attest the image*; `verify-release` (linux) | [2026.48.0 image digest](#published-evidence-checked-25-november-2026) |
-| Windows installer and Linux AppImages offered by OpenAEC Installer | Detached minisign signatures | See the versioned `latest.json` and package `.sig` files | Valid package signatures | Release workflow | OpenAEC Installer update key |
+| Windows installer and Linux AppImages offered by OpenAEC Installer | Detached minisign signatures | See the versioned `latest.json` and package `.sig` files | Valid package signatures | Release workflow | Minisign key ID `E4BEB7C773769126` |
 
 Historical evidence from the October audit:
 
@@ -417,9 +417,17 @@ The 2026.48.0 check covers the source snapshot, shared assets and theme values, 
 
 **9. Signing verified on the files of a release, updater signatures apart, with signer or public key, command and result.**
 
-- Now: [Signing per file](#signing-per-file) and the local script tests; there is no updater.
-- CI: the release run and the tag run, with `verify-release` and the verification record.
-- Open: the signing secrets confirmed, and the organisation's OpenPGP key, without which the Linux files carry attestations and checksums but no OpenPGP signature.
+The published v2026.48.0 report records timestamped Windows signatures, macOS Developer ID and notarization checks, and the Linux OpenPGP checks. The installed Windows uninstaller was unsigned. The separate OpenAEC Installer needs the product key in its released catalogue to verify the three Minisign-signed update packages. [Release checks and identities](#signing-per-file) · [Installed Windows files](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/39#issuecomment-7165929722) · [Updater verification](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/39#issuecomment-7222213458)
+
+On 28 November 2026, the eight published Linux files (AppImage, DEB, application archive and C SDK for each of amd64 and arm64) passed GitHub attestation verification against the release workflow, tag and source commit. Each signed statement included the downloaded file's name and SHA-256. Running the same SDK check with the earlier tag `v2026.45.1` failed the source-ref check. To repeat the check for a downloaded file, set `file` to its path and run
+
+```sh
+repo=OpenAEC-Foundation/open-pointcloud-studio
+gh attestation verify "$file" --repo "$repo" \
+  --signer-workflow "$repo/.github/workflows/release.yml" \
+  --source-ref refs/tags/v2026.48.0 \
+  --source-digest 101bf37cf661622732bdb42c76876bae95f0d259
+```
 
 **10. The cloud deployment: runtime, headless build, deployment definition, configuration and secrets, access, health and logging, and a smoke test in the deployment.**
 
