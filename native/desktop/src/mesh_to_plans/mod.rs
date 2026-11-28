@@ -629,7 +629,10 @@ impl Studio {
                     return self.save_project_now();
                 }
             }
-            WizardAction::Resume(file) => return self.resume_project(&file),
+            WizardAction::Resume(file) => {
+                let (_, task) = self.resume_project(&file);
+                return task;
+            }
         }
         Task::none()
     }
@@ -855,6 +858,7 @@ impl Studio {
             return Task::none();
         }
         if let Err(error) = project::save(&file, &project) {
+            self.mesh_to_plans.save_waiting = true;
             self.status = tr_args("Could not save the project: {error}", &[("error", &error)]);
             return Task::none();
         }
@@ -881,24 +885,28 @@ impl Studio {
     /// Open a project file and go on with it on the step after the last
     /// one confirmed. Step 0 is out of date when the scans are not as they
     /// were.
-    fn resume_project(&mut self, file: &Path) -> Task<Message> {
+    fn resume_project(&mut self, file: &Path) -> (bool, Task<Message>) {
         if self.mesh_to_plans.is_running() {
             self.status = tr("Pointcloud to Drawing is already running a step").into();
-            return Task::none();
+            return (false, Task::none());
         }
+        // Flush before reading: the requested file can be the current project.
+        // A failed write must stay with its project so Exit can retry it.
+        let written = if self.mesh_to_plans.save_waiting {
+            let written = self.save_project_now();
+            if self.mesh_to_plans.save_waiting {
+                return (false, written);
+            }
+            written
+        } else {
+            Task::none()
+        };
         let project = match project::load(file) {
             Ok(project) => project,
             Err(error) => {
                 self.status = tr_args("Could not open the project: {error}", &[("error", &error)]);
-                return Task::none();
+                return (false, written);
             }
-        };
-        // What waits to be written goes to the project it belongs to, and a
-        // save that was asked for does not write the one opened now.
-        let written = if self.mesh_to_plans.save_waiting {
-            self.save_project_now()
-        } else {
-            Task::none()
         };
         let wizard = &mut self.mesh_to_plans;
         wizard.save_revision = wizard.save_revision.wrapping_add(1);
@@ -971,7 +979,7 @@ impl Studio {
             "Pointcloud to Drawing project {name} opened",
             &[("name", &project.name)],
         );
-        Task::batch([written, self.queue_preferences_save()])
+        (true, Task::batch([written, self.queue_preferences_save()]))
     }
 
     /// The scans step 0 ran on as they are open now, or none when one of
@@ -1288,12 +1296,7 @@ impl Studio {
         } else {
             project::project_file(&folder)
         };
-        let task = self.resume_project(&file);
-        let opened = self
-            .mesh_to_plans
-            .project
-            .as_ref()
-            .is_some_and(|place| place.file == file);
+        let (opened, task) = self.resume_project(&file);
         if !opened {
             return (json!({"ok": false, "error": self.status.clone()}), task);
         }
