@@ -1062,6 +1062,56 @@ fn a_step_that_runs_is_written_as_it_was_and_exit_writes_what_waits() {
 }
 
 #[test]
+fn a_failed_project_write_is_retried_before_exit_or_resume() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Office");
+    let file = project::project_file(&folder);
+    let other = project::project_file(&directory.path().join("Other"));
+    project::save(&other, &project::MeshToPlansProject::new("Other")).unwrap();
+    let mut studio = studio_with_confirmed_levels(&folder);
+    act(&mut studio, PrepareAction::North("12".into()));
+    studio.flush_mesh_to_plans();
+
+    // Replace this test project's directory with a file during its autosave.
+    let backup = directory.path().join("Offline");
+    std::fs::rename(&folder, &backup).unwrap();
+    std::fs::write(&folder, b"unavailable").unwrap();
+    act(&mut studio, PrepareAction::North("24".into()));
+    let revision = studio.mesh_to_plans.save_revision;
+    let _ = studio.update(wizard(WizardAction::Save(revision)));
+    for target in [&other, &file] {
+        let answer = send(
+            &mut studio,
+            command(json!({
+                "command": "mesh_to_plans_action", "action": "resume", "folder": target
+            })),
+        );
+        assert_eq!(answer["ok"], false);
+        assert_eq!(studio.mesh_to_plans.project.as_ref().unwrap().file, file);
+    }
+
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(backup, &folder).unwrap();
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(12.0));
+    let _ = studio.update(Message::Exit);
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(24.0));
+    assert_eq!(project::load(&other).unwrap().datum.north_deg, None);
+}
+
+#[test]
+fn resuming_the_current_project_reads_the_pending_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = project::project_file(directory.path());
+    let mut studio = studio_with_confirmed_levels(directory.path());
+    act(&mut studio, PrepareAction::North("12".into()));
+    studio.flush_mesh_to_plans();
+    act(&mut studio, PrepareAction::North("24".into()));
+    let _ = studio.update(wizard(WizardAction::Resume(file.clone())));
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(24.0));
+    assert_eq!(studio.mesh_to_plans.prepare.north, "24");
+}
+
+#[test]
 fn resuming_another_project_writes_the_change_that_waits_to_the_first() {
     let _language = TestLanguage::hold(Language::English);
     let directory = tempfile::tempdir().unwrap();
