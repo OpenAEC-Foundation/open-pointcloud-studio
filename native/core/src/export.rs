@@ -1079,6 +1079,7 @@ fn export_e57_filtered_colours_count(
     let mut written_count = 0u64;
     let mut scan_guids = HashMap::new();
     for source_scan in reader.pointclouds() {
+        let scan_start = written_count;
         let mut prototype = source_scan.prototype.clone();
         let unposed_affine =
             source_scan.transform.is_none() && (scale != 1.0 || translation != [0.0; 3]);
@@ -1254,6 +1255,9 @@ fn export_e57_filtered_colours_count(
             return Err(LoadError::InvalidData(
                 "E57 raw and decoded streams have different lengths".into(),
             ));
+        }
+        if scale == 1.0 && !unposed_affine && written_count - scan_start == source_scan.records {
+            crate::e57_write::keep_local_bounds(&mut output_scan, &source_scan);
         }
         // A filtered scan retains its original row/column coordinate frame.
         output_scan.set_index_bounds(source_scan.index_bounds.clone());
