@@ -339,6 +339,7 @@ pub(crate) mod tests {
                     ],
                 )
                 .unwrap();
+            scan.set_transform(Some(e57::Transform::default()));
             for x in [1., 2.] {
                 scan.add_point(vec![
                     RecordValue::Double(x),
