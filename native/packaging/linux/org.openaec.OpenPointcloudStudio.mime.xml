@@ -41,14 +41,25 @@
       <match type="string" offset="0" value="ply\r\n"/>
     </magic>
   </mime-type>
-  <!-- The extension is also known for a photo format: a higher weight and
-       the first line of the file decide for the point cloud. -->
+  <!-- Give both .pcd types equal filename weight so the desktop reads the header. -->
   <mime-type type="application/x-pcd">
     <comment>PCD point cloud</comment>
     <comment xml:lang="nl">PCD-puntenwolk</comment>
-    <glob pattern="*.pcd" weight="60"/>
+    <glob pattern="*.pcd"/>
     <magic priority="60">
       <match type="string" offset="0" value="# .PCD"/>
+      <!-- The identifying comment is optional. PCL headers declare fields
+           and a DATA mode. The masks ignore ASCII letter case. -->
+      <match type="string" offset="0:4096" value="FIELDS" mask="0xdfdfdfdfdfdf">
+        <match type="string" offset="0:4096" value="\nDATA " mask="0xffdfdfdfdfff"/>
+        <match type="string" offset="0:4096" value="\nDATA\t" mask="0xffdfdfdfdfff"/>
+      </match>
+    </magic>
+  </mime-type>
+  <mime-type type="image/x-photo-cd">
+    <magic priority="60">
+      <match type="string" offset="2048" value="PCD_IPI"/>
+      <match type="string" offset="0" value="PCD_OPA"/>
     </magic>
   </mime-type>
   <mime-type type="application/x-ptx">
