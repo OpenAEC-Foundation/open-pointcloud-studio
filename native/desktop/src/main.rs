@@ -3949,8 +3949,19 @@ impl Studio {
         self.drop_kept_of_closed_scans();
         self.leave_walk();
         self.rebuild_photo_atlas();
-        self.undo_deletions.clear();
-        self.redo_deletions.clear();
+        let open = &self.clouds;
+        let still_open =
+            |source: &Arc<PointCloud>| open.iter().any(|entry| entry.matches_source(source));
+        for history in [&mut self.undo_deletions, &mut self.redo_deletions] {
+            history.retain_mut(|batch| {
+                batch.members.retain(|(source, _)| still_open(source));
+                batch.colours.retain(|(source, _)| still_open(source));
+                batch
+                    .photos
+                    .retain(|(path, _)| open.iter().any(|entry| &entry.cloud.path == path));
+                !(batch.members.is_empty() && batch.colours.is_empty() && batch.photos.is_empty())
+            });
+        }
         self.pending_delete = false;
         self.revision += 1;
         self.active = if self.clouds.is_empty() {
@@ -16945,6 +16956,17 @@ mod editing_tests {
         .unwrap();
         let reopened = pointcloud_core::open(destination, 10).unwrap();
         assert_eq!(reopened.total_points, 1);
+
+        // Closing one member of a shared edit keeps redo for the other.
+        let _ = studio.update(Message::UndoDelete);
+        let _ = studio.remove_clouds(vec![0]);
+        assert_eq!(studio.redo_deletions.last().unwrap().members.len(), 1);
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 1);
+        let _ = studio.update(Message::UndoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 2);
+        let _ = studio.remove_clouds(vec![0]);
+        assert!(studio.redo_deletions.is_empty());
     }
 }
 
