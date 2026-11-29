@@ -1076,9 +1076,16 @@ fn export_e57_filtered_colours_count(
         writer.register_extension(extension)?;
     }
     let mut source_count = 0u64;
+    let mut group_sections = crate::e57_groups::GroupSections::default();
     let mut written_count = 0u64;
     let mut scan_guids = HashMap::new();
-    for source_scan in reader.pointclouds() {
+    let descriptors = crate::e57_groups::descriptors(reader.xml())?;
+    for (scan_index, source_scan) in reader.pointclouds().into_iter().enumerate() {
+        let mut groups = descriptors
+            .get(scan_index)
+            .and_then(Option::as_ref)
+            .map(|d| d.read(&mut raw_reader, &source_scan))
+            .transpose()?;
         let scan_start = written_count;
         let mut prototype = source_scan.prototype.clone();
         let unposed_affine =
@@ -1167,7 +1174,7 @@ fn export_e57_filtered_colours_count(
         points.spherical_to_cartesian(true);
         points.intensity_to_color(false);
         points.apply_pose(true);
-        for simple in e57_points::complete_points(points) {
+        for (raw_index, simple) in (0u64..).zip(e57_points::complete_points(points)) {
             let simple = simple?;
             let mut values = raw_points.next().ok_or_else(|| {
                 LoadError::InvalidData("E57 raw and decoded streams have different lengths".into())
@@ -1248,6 +1255,9 @@ fn export_e57_filtered_colours_count(
                     }
                 }
             }
+            if let Some(group) = &mut groups {
+                group.advance(raw_index, written_count - scan_start);
+            }
             output_scan.add_point(values)?;
             written_count += 1;
         }
@@ -1262,6 +1272,14 @@ fn export_e57_filtered_colours_count(
         // A filtered scan retains its original row/column coordinate frame.
         output_scan.set_index_bounds(source_scan.index_bounds.clone());
         output_scan.finalize()?;
+        if let Some(group) = groups {
+            group.write(
+                &mut writer,
+                scan_guid,
+                written_count - scan_start,
+                &mut group_sections,
+            )?;
+        }
     }
     if source_count != cloud.total_points {
         return Err(LoadError::InvalidData(format!(
@@ -1287,7 +1305,7 @@ fn export_e57_filtered_colours_count(
         },
         &crate::photo_edits::PhotoEdits::load(&cloud.path)?,
     )?;
-    crate::e57_write::finalize(writer, &temporary)?;
+    crate::e57_write::finalize_with_groups(writer, &temporary, &group_sections)?;
     if SourceStamp::read(&cloud.path)? != expected_stamp {
         return Err(LoadError::InvalidData(
             "source changed during export".into(),
