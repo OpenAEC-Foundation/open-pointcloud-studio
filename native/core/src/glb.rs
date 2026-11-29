@@ -12,7 +12,9 @@ pub(crate) fn write(
     // their separation when consumers upload the local positions as floats.
     // Importers can store the node translation as f32. Put its rounding
     // remainder in the local vertices so it survives that conversion.
-    let [ox, oy, oz] = mesh.vertices[0].map(|value| f64::from(value as f32));
+    // A loose vertex can be far from the surface. Anchor to a triangle corner.
+    let anchor = mesh.triangles[0][0] as usize;
+    let [ox, oy, oz] = mesh.vertices[anchor].map(|value| f64::from(value as f32));
     let local = |[x, y, z]: [f64; 3]| [(x - ox) as f32, (z - oz) as f32, (oy - y) as f32];
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -167,6 +169,30 @@ mod tests {
         assert!(header["meshes"][0]["primitives"][0]["attributes"]
             .get("NORMAL")
             .is_none());
+    }
+
+    #[test]
+    fn unused_leading_vertex_preserves_millimetre_survey_edges() {
+        let mesh = MeshGeometry {
+            vertices: vec![
+                [0.; 3],
+                [600000.007, 500000.009, 12.],
+                [600000.008, 500000.009, 12.],
+                [600000.007, 500001.009, 12.],
+            ],
+            triangles: vec![[1, 2, 3]],
+            colors: None,
+            normals: None,
+        };
+        let mut glb = Vec::new();
+        write(&mesh, &[], &mut glb).unwrap();
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let positions = &glb[28 + json_len..];
+        let local_x = |index: usize| {
+            let offset = index * 12;
+            f32::from_le_bytes(positions[offset..offset + 4].try_into().unwrap())
+        };
+        assert!((local_x(2) - local_x(1) - 0.001).abs() < 1e-8);
     }
 
     #[test]
