@@ -360,16 +360,16 @@ pub(crate) mod tests {
         // Only the second station loses a point. Scaling changes the local range of both.
         for scale in [1., 2.] {
             let layer = directory.path().join("layer.e57");
-            crate::export_affine_where(
+            let written = crate::export_e57_uniform_affine_where(
                 &cloud,
                 &layer,
-                crate::ExportFormat::E57,
-                [0.; 3],
+                Some(3),
                 scale,
-                3,
+                [0.; 3],
                 |ordinal, _| ordinal != 2,
             )
             .unwrap();
+            assert_eq!(written, Some(3));
             let scene = directory.path().join("scene.e57");
             crate::scene_export::write_e57_scene(
                 &[crate::scene_export::SceneSource {
