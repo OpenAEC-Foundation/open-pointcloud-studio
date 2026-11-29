@@ -387,6 +387,7 @@ pub fn write_e57_scene(
             let mut guids = HashMap::new();
             let mut ordinal = 0;
             for scan in reader.pointclouds() {
+                let scan_start = written;
                 let guid = format!("{{{}}}", uuid::Uuid::new_v4());
                 if let Some(old) = &scan.guid {
                     guids.insert(old.clone(), guid.clone());
@@ -477,6 +478,9 @@ pub fn write_e57_scene(
                 }
                 if records.next().is_some() {
                     return Err(LoadError::InvalidData("E57 stream length mismatch".into()));
+                }
+                if source.transform.scale == 1.0 && written - scan_start == scan.records {
+                    crate::e57_write::keep_local_bounds(&mut output, &scan);
                 }
                 output.set_index_bounds(scan.index_bounds.clone());
                 output.finalize()?;

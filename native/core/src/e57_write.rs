@@ -10,6 +10,20 @@ use tempfile::NamedTempFile;
 const PAGE: u64 = 1024;
 const BLOB_HEADER: u64 = 16;
 
+/// A Cartesian scan may declare spherical bounds, and vice versa. The writer
+/// can only infer bounds for coordinate fields present in the point records.
+pub(crate) fn keep_local_bounds(
+    writer: &mut e57::PointCloudWriter<'_, File>,
+    source: &e57::PointCloud,
+) {
+    if let Some(bounds) = &source.spherical_bounds {
+        writer.set_spherical_bounds(Some(bounds.clone()));
+    }
+    if let Some(bounds) = &source.cartesian_bounds {
+        writer.set_cartesian_bounds(Some(bounds.clone()));
+    }
+}
+
 pub(crate) fn finalize(
     mut writer: e57::E57Writer<File>,
     temporary: &NamedTempFile,
