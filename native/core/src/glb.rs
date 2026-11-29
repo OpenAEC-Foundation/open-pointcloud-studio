@@ -34,10 +34,14 @@ pub(crate) fn write(
     ];
     let mut attributes = Map::from_iter([("POSITION".into(), json!(0))]);
     let mut offset = 12 * n;
-    let normals = mesh
-        .normals
-        .as_ref()
-        .filter(|rows| rows.iter().all(|v| length(*v) > 0.0));
+    let normals = mesh.normals.as_ref().filter(|rows| {
+        !rows.contains(&[0.0; 3])
+            || mesh
+                .triangles
+                .iter()
+                .flatten()
+                .all(|&index| rows[index as usize] != [0.0; 3])
+    });
     for (name, present) in [
         ("NORMAL", normals.is_some()),
         ("COLOR_0", mesh.colors.is_some()),
@@ -79,7 +83,13 @@ pub(crate) fn write(
     if let Some(normals) = normals {
         for &[x, y, z] in normals {
             let len = length([x, y, z]);
-            write_vec(out, [x, z, -y].map(|v| (f64::from(v) / len) as f32))?;
+            // glTF requires unit normals even for vertices outside every triangle.
+            let normal = if len == 0.0 {
+                [0.0, 1.0, 0.0]
+            } else {
+                [x, z, -y].map(|v| (f64::from(v) / len) as f32)
+            };
+            write_vec(out, normal)?;
         }
     }
     if let Some(colors) = &mesh.colors {
@@ -121,6 +131,44 @@ fn write_vec(out: &mut impl Write, values: [f32; 3]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_loose_vertex_with_no_normal_keeps_the_surface_normals() {
+        let mut mesh = MeshGeometry {
+            vertices: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            triangles: vec![[0, 1, 2]],
+            normals: Some(vec![[1., 0., 0.], [0., 2., 0.], [0., 0., 3.], [0.; 3]]),
+            colors: None,
+        };
+        let export = |mesh: &MeshGeometry| {
+            let mut glb = Vec::new();
+            write(mesh, &[], &mut glb).unwrap();
+            let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let header: Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+            (header, glb.split_off(28 + len))
+        };
+        let (header, bytes) = export(&mesh);
+        let primitive = &header["meshes"][0]["primitives"][0];
+        let accessor = primitive["attributes"]["NORMAL"].as_u64().unwrap() as usize;
+        let view = header["accessors"][accessor]["bufferView"]
+            .as_u64()
+            .unwrap() as usize;
+        let offset = header["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+        let normals: Vec<_> = bytes[offset..offset + 48]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        assert_eq!(normals, [1., 0., 0., 0., 0., -1., 0., 1., 0., 0., 1., 0.]);
+
+        mesh.triangles.push([1, 2, 3]);
+        let (header, _) = export(&mesh);
+        assert!(header["meshes"][0]["primitives"][0]["attributes"]
+            .get("NORMAL")
+            .is_none());
+    }
+
     #[test]
     fn survey_mesh_has_local_positions_and_aligned_gltf_attributes() {
         let mesh = MeshGeometry {
