@@ -35,6 +35,7 @@ info)
     *.las) type=application/vnd.las ;;
     *.laz) type=application/vnd.laszip ;;
     *.ply) type=application/x-ply ;;
+    */photo.pcd) type=image/x-photo-cd ;;
     *.pcd) type=application/x-pcd ;;
     *.ptx) type=application/x-ptx ;;
     *.pts) type=application/x-pts ;;
