@@ -25,11 +25,20 @@ pub(crate) fn keep_local_bounds(
 }
 
 pub(crate) fn finalize(
+    writer: e57::E57Writer<File>,
+    temporary: &NamedTempFile,
+) -> Result<(), LoadError> {
+    finalize_with_groups(writer, temporary, &Default::default())
+}
+
+pub(crate) fn finalize_with_groups(
     mut writer: e57::E57Writer<File>,
     temporary: &NamedTempFile,
+    groups: &crate::e57_groups::GroupSections,
 ) -> Result<(), LoadError> {
     let sections = Cell::new(Vec::new());
     writer.finalize_customized_xml(|xml| {
+        let xml = groups.attach(xml)?;
         if xml.contains("type=\"Blob\"") {
             let doc = roxmltree::Document::parse(&xml).map_err(|e| e57::Error::Invalid {
                 desc: e.to_string(),

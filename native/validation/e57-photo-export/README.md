@@ -206,3 +206,16 @@ copy the input byte for byte, including historical headers.
   reader uses the numeric XML text for the intensity maximum (32767 in the
   source's scaled integer, 1 in the output's float). The physical maximum is
   1 in both files. The checks above compare the stored measurements directly.
+
+### Check scanner line groups after editing
+
+The Manitou fixture has five stations and 11,318 column groups. Use the desktop to thin the open scan by 50%, save it as E57, undo and save again. The following checks read the groups through libE57Format. They compare every group ID, start and count with the source, including empty groups, and check the column IDs on the exported points.
+
+```sh
+python3 line_groups.py Manitou.e57 thin.e57 --half
+python3 line_groups.py Manitou.e57 undo.e57
+python3 line_groups.py Manitou.e57 redo.e57 --half
+python3 line_groups.py Manitou.e57 merged-source-and-undo.e57 --copies 2
+```
+
+The station-preserving layer and scene writers support grouping by row or column with an integer ID, start and count. Per-group bounding boxes and vendor-specific grouping fields remain outside this check.

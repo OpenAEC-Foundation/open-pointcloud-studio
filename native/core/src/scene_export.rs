@@ -359,6 +359,7 @@ pub fn write_e57_scene(
         "https://open-aec.com/e57/point-attributes/1",
     ))?;
     let mut processed = 0;
+    let mut group_sections = crate::e57_groups::GroupSections::default();
     let mut written = 0;
     let mut extensions = HashMap::from([(
         "opsStudio".to_owned(),
@@ -386,7 +387,13 @@ pub fn write_e57_scene(
             }
             let mut guids = HashMap::new();
             let mut ordinal = 0;
-            for scan in reader.pointclouds() {
+            let descriptors = crate::e57_groups::descriptors(reader.xml())?;
+            for (scan_index, scan) in reader.pointclouds().into_iter().enumerate() {
+                let mut groups = descriptors
+                    .get(scan_index)
+                    .and_then(Option::as_ref)
+                    .map(|d| d.read(&mut raw, &scan))
+                    .transpose()?;
                 let scan_start = written;
                 let guid = format!("{{{}}}", uuid::Uuid::new_v4());
                 if let Some(old) = &scan.guid {
@@ -442,7 +449,7 @@ pub fn write_e57_scene(
                 simple.apply_pose(true);
                 simple.intensity_to_color(false);
                 let mut records = raw.pointcloud_raw(&scan)?;
-                for point in crate::e57_points::complete_points(simple) {
+                for (raw_index, point) in (0u64..).zip(crate::e57_points::complete_points(simple)) {
                     let point = point?;
                     let mut values = records.next().ok_or_else(|| {
                         LoadError::InvalidData("E57 stream length mismatch".into())
@@ -467,6 +474,9 @@ pub fn write_e57_scene(
                                 }
                             }
                         }
+                        if let Some(group) = &mut groups {
+                            group.advance(raw_index, written - scan_start);
+                        }
                         output.add_point(values)?;
                         written += 1;
                     }
@@ -484,6 +494,9 @@ pub fn write_e57_scene(
                 }
                 output.set_index_bounds(scan.index_bounds.clone());
                 output.finalize()?;
+                if let Some(group) = groups {
+                    group.write(&mut writer, guid, written - scan_start, &mut group_sections)?;
+                }
             }
             if ordinal != source.cloud.total_points {
                 return Err(LoadError::InvalidData("source point count changed".into()));
@@ -589,7 +602,7 @@ pub fn write_e57_scene(
         source.cloud.validate_source()?;
     }
     progress(processed, total)?;
-    crate::e57_write::finalize(writer, &temporary)?;
+    crate::e57_write::finalize_with_groups(writer, &temporary, &group_sections)?;
     for source in sources {
         source.cloud.validate_source()?;
     }
