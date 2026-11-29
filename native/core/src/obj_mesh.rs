@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use super::{LoadError, SourceStamp};
+use crate::local_fit::{cross, difference};
 
 /// The most vertices and triangles a mesh may hold: what the mesh readers
 /// accept, what the mesh writers write and what a mesh job may make.
@@ -202,6 +203,58 @@ fn obj_index(raw: i64, defined: usize) -> Option<u32> {
         0 => return None,
     };
     u32::try_from(index).ok()
+}
+
+/// Emit indices into the OBJ face, so each corner keeps its own normal.
+fn triangulate_face(
+    corners: &[(u32, Option<u32>)],
+    vertices: &[[f64; 3]],
+    mut emit: impl FnMut([usize; 3]),
+) -> Result<(), LoadError> {
+    if corners.len() == 3 {
+        emit([0, 1, 2]);
+        return Ok(());
+    }
+
+    // Sum the fan's signed areas on all three coordinate planes. Dropping
+    // the dominant normal axis works for horizontal, vertical and tilted faces.
+    let origin = vertices[corners[0].0 as usize];
+    let relative = |i: usize| difference(vertices[corners[i].0 as usize], origin);
+    let fan_normal = |i| cross(relative(i), relative(i + 1));
+    let mut normal = [0.0_f64; 3];
+    for i in 1..corners.len() - 1 {
+        for (sum, value) in normal.iter_mut().zip(fan_normal(i)) {
+            *sum += value;
+        }
+    }
+    let axis = (0..3)
+        .max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap();
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let winding = normal[axis].signum();
+    if (1..corners.len() - 1).all(|i| winding * fan_normal(i)[axis] >= 0.0) {
+        for i in 1..corners.len() - 1 {
+            emit([0, i, i + 1]);
+        }
+        return Ok(());
+    }
+
+    let projected: Vec<_> = (0..corners.len())
+        .flat_map(|i| {
+            let p = relative(i);
+            [p[u], p[v]]
+        })
+        .collect();
+    let indices = earcutr::earcut(&projected, &[], 2)
+        .map_err(|e| LoadError::InvalidData(format!("OBJ face triangulation failed: {e}")))?;
+    if indices.is_empty() {
+        return Err(LoadError::InvalidData("Cannot triangulate OBJ face".into()));
+    }
+    for &[a, b, c] in indices.as_chunks::<3>().0 {
+        // Earcut emits counterclockwise triangles in the projected plane.
+        emit(if winding < 0.0 { [a, c, b] } else { [a, b, c] });
+    }
+    Ok(())
 }
 
 struct IndexedNormals<'a> {
@@ -434,11 +487,11 @@ pub fn read_obj_mesh(path: impl AsRef<Path>) -> Result<MeshGeometry, LoadError> 
                         "OBJ face has fewer than 3 vertices".into(),
                     ));
                 }
-                for next in 1..indices.len() - 1 {
-                    if mesh.triangles.len() >= MAX_TRIANGLES {
-                        return Err(LoadError::InvalidData("OBJ triangle limit exceeded".into()));
-                    }
-                    let corners = [indices[0], indices[next], indices[next + 1]];
+                if indices.len() - 2 > MAX_TRIANGLES - mesh.triangles.len() {
+                    return Err(LoadError::InvalidData("OBJ triangle limit exceeded".into()));
+                }
+                triangulate_face(&indices, &mesh.vertices, |triangle| {
+                    let corners = triangle.map(|index| indices[index]);
                     let positions = corners.map(|(vertex, _)| vertex);
                     normal_faces.record(
                         &mesh.triangles,
@@ -447,7 +500,7 @@ pub fn read_obj_mesh(path: impl AsRef<Path>) -> Result<MeshGeometry, LoadError> 
                     );
                     mesh.triangles.push(positions);
                     face_colors.push(active_material);
-                }
+                })?;
             }
             _ => {}
         }
@@ -499,6 +552,56 @@ mod tests {
         let mesh = read_obj_mesh(file.path()).unwrap();
         assert_eq!(mesh.vertices.len(), 4);
         assert_eq!(mesh.triangles, vec![[0, 1, 2], [0, 2, 3]]);
+    }
+
+    #[test]
+    fn concave_obj_faces_keep_the_notch_winding_and_corner_normals() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notch.obj");
+        let outline = [
+            (0, 0),
+            (4, 0),
+            (4, 4),
+            (3, 4),
+            (3, 1),
+            (1, 1),
+            (1, 4),
+            (0, 4),
+        ];
+        for axis in 0..3 {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            for reverse in [false, true] {
+                let mut source = String::new();
+                let mut corners = Vec::new();
+                for (i, (x, y)) in outline.iter().enumerate() {
+                    let mut vertex = [500_000; 3];
+                    vertex[u] += x;
+                    vertex[v] += y;
+                    vertex[axis] += x; // Tilt the plane about its v axis.
+                    let [x, y, z] = vertex;
+                    source.push_str(&format!("v {x} {y} {z}\nvn {} 1 0\n", i + 1));
+                    corners.push(format!("{}//{}", i + 1, outline.len() - i));
+                }
+                if reverse {
+                    corners.reverse();
+                }
+                source.push_str(&format!("f {}\n", corners.join(" ")));
+                std::fs::write(&path, source).unwrap();
+                let mesh = read_obj_mesh(&path).unwrap();
+                assert_eq!(mesh.triangles.len(), 6);
+                let mut twice_area = 0.0;
+                for tri in mesh.triangles {
+                    let [a, b, c] = tri.map(|i| mesh.vertices[i as usize]);
+                    let cross = (b[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (b[v] - a[v]);
+                    assert!(if reverse { cross < 0.0 } else { cross > 0.0 });
+                    twice_area += cross.abs();
+                }
+                assert_eq!(twice_area, 20.0);
+                for (i, normal) in mesh.normals.unwrap().iter().enumerate() {
+                    assert_eq!(*normal, [(outline.len() - i) as f32, 1., 0.]);
+                }
+            }
+        }
     }
 
     #[test]
