@@ -60,8 +60,21 @@ impl SceneTransform {
         }
     }
     pub fn pose(self, pose: Option<e57::Transform>) -> e57::Transform {
-        let pose = pose.unwrap_or_default();
+        let mut pose = pose.unwrap_or_default();
+        let identity = Self::default();
+        if self == identity {
+            return pose;
+        }
         let p = self.xyz([pose.translation.x, pose.translation.y, pose.translation.z]);
+        pose.translation = e57::Translation {
+            x: p[0],
+            y: p[1],
+            z: p[2],
+        };
+        // Translation and a change of units leave the stored orientation intact.
+        if self.rotation == identity.rotation {
+            return pose;
+        }
         let a = quaternion(self.rotation);
         let b = [
             pose.rotation.w,
@@ -75,19 +88,13 @@ impl SceneTransform {
             a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
             a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
         ]);
-        e57::Transform {
-            rotation: e57::Quaternion {
-                w: q[0],
-                x: q[1],
-                y: q[2],
-                z: q[3],
-            },
-            translation: e57::Translation {
-                x: p[0],
-                y: p[1],
-                z: p[2],
-            },
-        }
+        pose.rotation = e57::Quaternion {
+            w: q[0],
+            x: q[1],
+            y: q[2],
+            z: q[3],
+        };
+        pose
     }
     pub fn matrix(self) -> [[f64; 4]; 4] {
         std::array::from_fn(|i| {
@@ -137,4 +144,51 @@ fn unit_quaternion(q: [f64; 4]) -> [f64; 4] {
     let length = q.iter().map(|v| v * v).sum::<f64>().sqrt();
     let sign = if q[0] < 0. { -1. } else { 1. };
     q.map(|v| v * sign / length)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unrotated_station_keeps_its_stored_quaternion() {
+        // Third Riegl Manitou station. Renormalizing its stored quaternion
+        // changes the double-precision world coordinates of its points.
+        let rotation = [
+            0.9615038353311073,
+            0.0006680052649199716,
+            0.0020044658449137045,
+            -0.2747833883793075,
+        ];
+        let station = e57::Transform {
+            rotation: e57::Quaternion {
+                w: rotation[0],
+                x: rotation[1],
+                y: rotation[2],
+                z: rotation[3],
+            },
+            translation: e57::Translation {
+                x: 1.,
+                y: 2.,
+                z: 3.,
+            },
+        };
+        for (registration, expected_position) in [
+            (SceneTransform::default(), [1., 2., 3.]),
+            (
+                SceneTransform {
+                    translation: [5., 6., 7.],
+                    scale: 2.,
+                    ..Default::default()
+                },
+                [7., 10., 13.],
+            ),
+        ] {
+            let result = registration.pose(Some(station.clone()));
+            let q = result.rotation;
+            assert_eq!([q.w, q.x, q.y, q.z], rotation);
+            let p = result.translation;
+            assert_eq!([p.x, p.y, p.z], expected_position);
+        }
+    }
 }
