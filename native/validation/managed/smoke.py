@@ -186,17 +186,20 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
                 edited_bytes = staged.read_bytes()
                 edited = xyz_coordinates(staged)
                 assert len(edited) == 500 and edited < original
+                # Inspect and close each mounted version before editing the original again.
+                mounted = work / "docs" / source.name
+                mounted.parent.mkdir()
+                readback = work / "readback.xyz"
+                mounted.write_bytes(edited_bytes)
+                reopened_points.append(reopen_version(mounted, source, readback, edited))
+                assert mounted.read_bytes() == edited_bytes
                 tool("undo_delete")
                 staged_points.append(save_to(staged, 1000))
                 assert xyz_coordinates(staged) == original
-                # Deliver successive versions at one working path while the
-                # original layer with the same basename stays in the window.
-                mounted = work / "docs" / source.name
-                mounted.parent.mkdir()
-                for version, expected in [(edited_bytes, edited), (staged.read_bytes(), original)]:
-                    mounted.write_bytes(version)
-                    reopened_points.append(reopen_version(mounted, source, work / "readback.xyz", expected))
-                    assert mounted.read_bytes() == version
+                restored_bytes = staged.read_bytes()
+                mounted.write_bytes(restored_bytes)
+                reopened_points.append(reopen_version(mounted, source, readback, original))
+                assert mounted.read_bytes() == restored_bytes
                 assert source.read_bytes() == source_bytes
                 tool("screenshot", path=str((args.output / "managed-window.png").resolve()), window=True)
                 assert (args.output / "managed-window.png").stat().st_size > 1000
