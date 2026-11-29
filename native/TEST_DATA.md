@@ -3,6 +3,8 @@
 The files themselves are deliberately kept outside the repository. Check the
 source terms before redistributing a dataset or screenshots from it.
 
+[Run the Linux index benchmark](validation/index-benchmark/README.md) to check three pinned field scans and record index build and reuse times, peak memory and hardware details.
+
 On 3 October 2026, the points on screen during camera movement were counted
 on a synthetic cloud of 40 million points: a generated scene with ground, a
 building and trees, stored as LAS 1.2 with colours in a file of 1.04 GB.
