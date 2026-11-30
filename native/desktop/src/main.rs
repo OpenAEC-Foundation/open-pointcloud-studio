@@ -656,6 +656,25 @@ fn format_count(value: impl ToString) -> String {
     grouped
 }
 
+/// Accept the dot-grouped counts Studio displays and comma-grouped counts
+/// pasted from an English report. Malformed groups must not change the budget.
+fn parse_point_budget(input: &str) -> Option<u32> {
+    let input = input.trim();
+    let value = if let Ok(value) = input.parse::<u32>() {
+        value
+    } else {
+        let value = input.replace(['.', ','], "").parse::<u32>().ok()?;
+        let grouped = format_count(value);
+        if input != grouped && input != grouped.replace('.', ",") {
+            return None;
+        }
+        value
+    };
+    (MIN_POINT_BUDGET..=MAX_POINT_BUDGET)
+        .contains(&value)
+        .then_some(value)
+}
+
 /// A count short enough for a list row: 10.0M, 544k, 812.
 fn compact_count(value: u64) -> String {
     if value >= 1_000_000 {
@@ -9074,12 +9093,7 @@ impl Studio {
             Message::EditBudget(value) => self.budget_input = Some(value),
             Message::ApplyBudget => {
                 if let Some(input) = self.budget_input.take() {
-                    if let Some(value) = input
-                        .trim()
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|value| (MIN_POINT_BUDGET..=MAX_POINT_BUDGET).contains(value))
-                    {
+                    if let Some(value) = parse_point_budget(&input) {
                         return self.update(Message::Budget(value));
                     }
                     self.status = i18n::tr("Enter a whole number from 1000 to 50000000.").into();
@@ -17293,7 +17307,25 @@ mod lod_transition_tests {
         assert_eq!(studio.budget, 50_000);
         assert!(studio.budget_input.is_none());
 
-        for input in ["", "499.5", "999", "50000001"] {
+        for (input, expected) in [
+            ("50.000.000", MAX_POINT_BUDGET),
+            ("1,000", MIN_POINT_BUDGET),
+            ("50.000", 50_000),
+        ] {
+            let _ = studio.update(Message::EditBudget(input.into()));
+            let _ = studio.update(Message::ApplyBudget);
+            assert_eq!(studio.budget, expected);
+        }
+        for input in [
+            "",
+            "499.5",
+            "999",
+            "50000001",
+            "50.000.001",
+            "50,00",
+            "1,000.000",
+            ".50000",
+        ] {
             let _ = studio.update(Message::EditBudget(input.into()));
             let _ = studio.update(Message::ApplyBudget);
             assert_eq!(studio.budget, 50_000);
