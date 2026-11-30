@@ -11,7 +11,12 @@ pub fn read(
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
     scan_begin: &mut impl FnMut(Option<ScanPose>),
 ) -> Result<(), LoadError> {
-    let mut lines = BufReader::new(File::open(path)?).lines();
+    let mut input = BufReader::new(File::open(path)?);
+    let utf8_bom = "\u{feff}".as_bytes();
+    if input.fill_buf()?.starts_with(utf8_bom) {
+        input.consume(utf8_bom.len());
+    }
+    let mut lines = input.lines();
     let mut scan = 0usize;
     while let Some(columns_line) = next_line(&mut lines)? {
         scan += 1;
@@ -205,6 +210,27 @@ pub(crate) mod tests {
                 station,
             })
             .to_vec()
+    }
+
+    #[test]
+    fn utf8_signature_before_the_first_scan_preserves_points_and_stations() {
+        let directory = tempfile::tempdir().unwrap();
+        let plain = directory.path().join("plain.ptx");
+        let encoded = directory.path().join("utf8.ptx");
+        std::fs::write(&plain, THREE_BLOCKS).unwrap();
+        let crlf = THREE_BLOCKS.replace('\n', "\r\n");
+        std::fs::write(&encoded, format!("\u{feff}{crlf}")).unwrap();
+
+        let expected = crate::open(&plain, 100).unwrap();
+        let actual = crate::open(&encoded, 100).unwrap();
+        let fields = |p: &crate::Point| (p.xyz, p.intensity, p.rgb, p.classification);
+        assert!(actual
+            .points
+            .iter()
+            .map(fields)
+            .eq(expected.points.iter().map(fields)));
+        assert_eq!(actual.scan_poses, expected.scan_poses);
+        assert_eq!(actual.scan_ranges, expected.scan_ranges);
     }
 
     #[test]
