@@ -1,7 +1,6 @@
 //! Streaming reader for PTX scans, including multiple scan blocks.
 
-use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 use std::path::Path;
 
 use super::{LoadError, Point, ScanPose};
@@ -11,12 +10,7 @@ pub fn read(
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
     scan_begin: &mut impl FnMut(Option<ScanPose>),
 ) -> Result<(), LoadError> {
-    let mut input = BufReader::new(File::open(path)?);
-    let utf8_bom = "\u{feff}".as_bytes();
-    if input.fill_buf()?.starts_with(utf8_bom) {
-        input.consume(utf8_bom.len());
-    }
-    let mut lines = input.lines();
+    let mut lines = super::open_text_scan(path)?.lines();
     let mut scan = 0usize;
     while let Some(columns_line) = next_line(&mut lines)? {
         scan += 1;
