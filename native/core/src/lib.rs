@@ -1288,6 +1288,7 @@ fn read_text(
     extension: &str,
 ) -> Result<(), LoadError> {
     let mut csv_header = None;
+    let mut coordinate_columns = [0, 1, 2];
     let reader = open_text_scan(path)?;
     let mut first_content_line = true;
     let mut seen_points = false;
@@ -1314,17 +1315,37 @@ fn read_text(
                 line_number + 1
             )));
         }
-        let coordinates: Option<Vec<f64>> =
-            fields[..3].iter().map(|field| field.parse().ok()).collect();
-        let Some(coordinates) = coordinates else {
-            // Allow a single header row such as x,y,z,r,g,b.
-            if !seen_points && fields[0].eq_ignore_ascii_case("x") {
-                if extension == "csv" {
+        if !seen_points {
+            let mut is_header = fields[0].eq_ignore_ascii_case("x");
+            if extension == "csv" {
+                let axes = ["x", "y", "z"];
+                let positions = axes.map(|axis| {
+                    fields[..3]
+                        .iter()
+                        .position(|name| name.eq_ignore_ascii_case(axis))
+                });
+                if let [Some(x), Some(y), Some(z)] = positions {
+                    coordinate_columns = [x, y, z];
+                    is_header = true;
+                } else if fields[..3]
+                    .iter()
+                    .all(|name| axes.iter().any(|axis| name.eq_ignore_ascii_case(axis)))
+                {
+                    return Err(LoadError::InvalidData(format!(
+                        "duplicate coordinate axis on line {}",
+                        line_number + 1
+                    )));
+                }
+                if is_header {
                     csv_header = TextColumns::csv_header(&fields, line_number + 1)?
                         .map(|columns| (fields.len(), columns));
                 }
+            }
+            if is_header {
                 continue;
             }
+        }
+        let [Ok(x), Ok(y), Ok(z)] = coordinate_columns.map(|i| fields[i].parse::<f64>()) else {
             return Err(LoadError::InvalidData(format!(
                 "invalid coordinate on line {}",
                 line_number + 1
@@ -1379,7 +1400,7 @@ fn read_text(
             None
         };
         push(Point {
-            xyz: [coordinates[0], coordinates[1], coordinates[2]],
+            xyz: [x, y, z],
             rgb,
             intensity,
             classification,
@@ -1927,6 +1948,37 @@ mod tests {
             std::fs::write(&file, format!("x,y,z,classification\n{row}\n")).unwrap();
             assert!(open(&file, 10).unwrap_err().to_string().contains("line 2"));
         }
+    }
+
+    #[test]
+    fn csv_reads_the_declared_order_of_the_coordinate_axes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("survey.csv");
+        let labels = ["X", "y", "Z"];
+        let xyz = [208499.663, 475000.202, 6.41];
+        for [a, b, c] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let csv = format!(
+                "{},{},{},b,r,g,classification\n{},{},{},92,81,86,2\n",
+                labels[a], labels[b], labels[c], xyz[a], xyz[b], xyz[c]
+            );
+            std::fs::write(&file, csv).unwrap();
+            let point = open(&file, 10).unwrap().points[0];
+            assert_eq!(point.xyz, xyz);
+            assert_eq!(point.rgb, Some([81, 86, 92]));
+            assert_eq!(point.classification, Some(2));
+        }
+        std::fs::write(&file, "# survey\nx,z,x\n1,2,3\n").unwrap();
+        assert!(open(&file, 10)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate coordinate axis on line 2"));
     }
 
     #[test]
