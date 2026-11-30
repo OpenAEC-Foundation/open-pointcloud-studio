@@ -1650,6 +1650,12 @@ fn cache_fingerprint_for(
     if super::is_e57(source) && e57_points::open_reader(source)?.repaired_limits {
         fingerprint.extend_from_slice(b"e57-physical-limits-v1\n");
     }
+    #[cfg(unix)]
+    writeln!(
+        fingerprint,
+        "unix-file {} {} {} {}",
+        stamp.file_id.0, stamp.file_id.1, stamp.changed.0, stamp.changed.1
+    )?;
     Ok(fingerprint)
 }
 
@@ -2755,6 +2761,17 @@ mod tests {
                 config.max_depth
             )
             .into_bytes();
+            #[cfg(unix)]
+            let legacy = {
+                let mut key = legacy;
+                writeln!(
+                    key,
+                    "unix-file {} {} {} {}",
+                    stamp.file_id.0, stamp.file_id.1, stamp.changed.0, stamp.changed.1
+                )
+                .unwrap();
+                key
+            };
             let current = cache_fingerprint_for(&path, stamp, &config).unwrap();
             assert_eq!(current != legacy, scaled);
         }
@@ -3338,6 +3355,48 @@ mod tests {
                 .path(),
             cache_path
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_scan_with_the_same_size_and_mtime_invalidates_all_cached_points() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.xyz");
+        let next = dir.path().join("next.xyz");
+        let cache = dir.path().join("cache");
+        let config = IndexConfig {
+            scratch_dir: Some(cache.clone()),
+            ..Default::default()
+        };
+        fs::write(&path, "1 2 3\n").unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let original = crate::open(&path, 10).unwrap();
+        let _index = OctreeIndex::build_cached(&original, config.clone()).unwrap();
+        write_preview_cache_in(&cache, &original).unwrap();
+
+        fs::write(&next, "4 5 6\n").unwrap();
+        File::options()
+            .write(true)
+            .open(&next)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        fs::rename(&next, &path).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+        assert!(original.validate_source().is_err());
+        assert!(open_cached_preview(&path, 10, config.clone())
+            .unwrap()
+            .is_none());
+        assert!(open_preview_cache_in(&cache, &path, 10).unwrap().is_none());
+        let changed = crate::open(&path, 10).unwrap();
+        assert!(
+            OctreeIndex::open_cached_if_present(&changed, config.clone())
+                .unwrap()
+                .is_none()
+        );
+        let _index = OctreeIndex::build_cached(&changed, config.clone()).unwrap();
+        let fresh = open_cached_preview(&path, 10, config).unwrap().unwrap();
+        assert_eq!(fresh.points[0].xyz, [4., 5., 6.]);
     }
 
     #[test]

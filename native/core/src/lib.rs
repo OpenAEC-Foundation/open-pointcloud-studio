@@ -411,14 +411,25 @@ impl PointCloud {
 struct SourceStamp {
     length: u64,
     modified: Option<SystemTime>,
+    // A Docs mount can atomically replace a scan and preserve its mtime.
+    #[cfg(unix)]
+    file_id: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
 impl SourceStamp {
     fn read(path: &Path) -> Result<Self, LoadError> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
         let metadata = fs::metadata(path)?;
         Ok(Self {
             length: metadata.len(),
             modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            file_id: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
         })
     }
 }
