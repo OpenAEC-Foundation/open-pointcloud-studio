@@ -1640,12 +1640,12 @@ fn cache_fingerprint_for(
         .modified
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos());
-    // Older CSV caches interpreted named attributes by position.
+    // Older CSV caches interpreted named axes by position.
     let version = if source
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
     {
-        "octree-v2-csv-named-attributes"
+        "octree-v2-csv-named-axes"
     } else {
         "octree-v2"
     };
