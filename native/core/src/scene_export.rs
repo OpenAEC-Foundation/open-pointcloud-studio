@@ -260,12 +260,7 @@ pub fn write_las_scene(
         progress(processed, total)?;
         Ok(())
     })();
-    let closed = writer.close();
-    if closed.is_err() {
-        std::mem::forget(writer);
-    } else {
-        drop(writer);
-    }
+    let closed = crate::export::finish_las_writer(writer);
     result?;
     closed?;
     for source in sources {
