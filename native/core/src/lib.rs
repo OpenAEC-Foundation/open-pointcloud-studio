@@ -1199,12 +1199,84 @@ fn open_text_scan(path: &Path) -> std::io::Result<BufReader<File>> {
     Ok(input)
 }
 
+#[derive(Clone, Copy)]
+struct TextColumns {
+    intensity: Option<usize>,
+    rgb: Option<[usize; 3]>,
+    classification: Option<usize>,
+}
+
+impl TextColumns {
+    // Legacy text layouts infer intensity and RGB from the row width after
+    // excluding the named CSV classification field, wherever it occurs.
+    fn positional(width: usize, classification: Option<usize>) -> Self {
+        let count = width - usize::from(classification.is_some());
+        let index = |i| i + usize::from(classification.is_some_and(|class| class <= i));
+        let has_intensity = count == 4 || count >= 7;
+        let start = if has_intensity { 4 } else { 3 };
+        Self {
+            intensity: has_intensity.then(|| index(3)),
+            rgb: (count >= 6).then(|| [index(start), index(start + 1), index(start + 2)]),
+            classification,
+        }
+    }
+
+    fn csv_header(fields: &[&str], line: usize) -> Result<Option<Self>, LoadError> {
+        let mut intensity = None;
+        let mut classification = None;
+        let mut channels = [None; 3];
+        let mut custom_labels = false;
+        let mut duplicate = None;
+        for (index, &name) in fields.iter().enumerate().skip(3) {
+            let slot = match name.to_ascii_lowercase().as_str() {
+                "intensity" => &mut intensity,
+                "classification" => &mut classification,
+                "red" | "r" => &mut channels[0],
+                "green" | "g" => &mut channels[1],
+                "blue" | "b" => &mut channels[2],
+                _ => {
+                    custom_labels = true;
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                duplicate = Some(name);
+            } else {
+                *slot = Some(index);
+            }
+        }
+        // Keep positional parsing for legacy/custom headers and bare XYZ.
+        if custom_labels || fields.len() == 3 {
+            return Ok(classification.map(|i| Self::positional(fields.len(), Some(i))));
+        }
+        if let Some(name) = duplicate {
+            return Err(LoadError::InvalidData(format!(
+                "duplicate CSV attribute {name} on line {line}"
+            )));
+        }
+        let rgb = match channels {
+            [Some(r), Some(g), Some(b)] => Some([r, g, b]),
+            [None, None, None] => None,
+            _ => {
+                return Err(LoadError::InvalidData(format!(
+                    "incomplete RGB header on line {line}"
+                )))
+            }
+        };
+        Ok(Some(Self {
+            intensity,
+            rgb,
+            classification,
+        }))
+    }
+}
+
 fn read_text(
     path: &Path,
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
     extension: &str,
 ) -> Result<(), LoadError> {
-    let mut class_column = None;
+    let mut csv_header = None;
     let reader = open_text_scan(path)?;
     let mut first_content_line = true;
     let mut seen_points = false;
@@ -1219,7 +1291,7 @@ fn read_text(
             continue;
         }
         first_content_line = false;
-        let mut fields: Vec<&str> = line
+        let fields: Vec<&str> = line
             .split(|character: char| {
                 character.is_ascii_whitespace() || character == ',' || character == ';'
             })
@@ -1237,12 +1309,8 @@ fn read_text(
             // Allow a single header row such as x,y,z,r,g,b.
             if !seen_points && fields[0].eq_ignore_ascii_case("x") {
                 if extension == "csv" {
-                    class_column = fields
-                        .iter()
-                        .enumerate()
-                        .skip(3)
-                        .find(|(_, field)| field.eq_ignore_ascii_case("classification"))
-                        .map(|(index, _)| (index, fields.len()));
+                    csv_header = TextColumns::csv_header(&fields, line_number + 1)?
+                        .map(|columns| (fields.len(), columns));
                 }
                 continue;
             }
@@ -1251,16 +1319,19 @@ fn read_text(
                 line_number + 1
             )));
         };
-        // Classification is a named CSV attribute, outside the positional
-        // XYZ/intensity/RGB layouts used by the other text formats.
-        let classification = if let Some((index, width)) = class_column {
+        let columns = if let Some((width, columns)) = csv_header {
             if fields.len() != width {
                 return Err(LoadError::InvalidData(format!(
                     "expected {width} CSV fields on line {}",
                     line_number + 1
                 )));
             }
-            Some(fields.remove(index).parse::<u8>().map_err(|_| {
+            columns
+        } else {
+            TextColumns::positional(fields.len(), None)
+        };
+        let classification = if let Some(index) = columns.classification {
+            Some(fields[index].parse::<u8>().map_err(|_| {
                 LoadError::InvalidData(format!(
                     "invalid classification on line {}",
                     line_number + 1
@@ -1269,9 +1340,8 @@ fn read_text(
         } else {
             None
         };
-        let has_intensity = fields.len() == 4 || fields.len() >= 7;
-        let intensity = if has_intensity {
-            let raw = fields[3].parse::<f64>().map_err(|_| {
+        let intensity = if let Some(index) = columns.intensity {
+            let raw = fields[index].parse::<f64>().map_err(|_| {
                 LoadError::InvalidData(format!("invalid intensity on line {}", line_number + 1))
             })?;
             let normalized = if raw < 0.0 {
@@ -1285,16 +1355,15 @@ fn read_text(
         } else {
             None
         };
-        let rgb = if fields.len() >= 6 {
-            let start = if has_intensity { 4 } else { 3 };
-            let channels: Vec<u8> = fields[start..start + 3]
-                .iter()
-                .map(|field| field.parse().ok())
-                .collect::<Option<Vec<u8>>>()
-                .ok_or_else(|| {
-                    LoadError::InvalidData(format!("invalid RGB color on line {}", line_number + 1))
-                })?;
-            Some([channels[0], channels[1], channels[2]])
+        let rgb = if let Some(indices) = columns.rgb {
+            let [r, g, b] = indices.map(|index| fields[index].parse::<u8>());
+            let (Ok(r), Ok(g), Ok(b)) = (r, g, b) else {
+                return Err(LoadError::InvalidData(format!(
+                    "invalid RGB color on line {}",
+                    line_number + 1
+                )));
+            };
+            Some([r, g, b])
         } else {
             None
         };
@@ -1847,6 +1916,60 @@ mod tests {
             std::fs::write(&file, format!("x,y,z,classification\n{row}\n")).unwrap();
             assert!(open(&file, 10).unwrap_err().to_string().contains("line 2"));
         }
+    }
+
+    #[test]
+    fn csv_reads_named_attributes_in_source_column_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ordered.csv");
+        for (attributes, values, intensity, class) in [
+            ("B,g,R", "67,66,65", None, None),
+            (
+                "red,green,blue,intensity",
+                "65,66,67,100",
+                Some(25700),
+                None,
+            ),
+            (
+                "b,classification,red,intensity,G",
+                "67,42,65,0.5,66",
+                Some(32768),
+                Some(42),
+            ),
+        ] {
+            std::fs::write(&file, format!("x,y,z,{attributes}\n12,23,34,{values}\n")).unwrap();
+            let point = open(&file, 10).unwrap().points[0];
+            assert_eq!(point.xyz, [12., 23., 34.]);
+            assert_eq!(point.rgb, Some([65, 66, 67]));
+            assert_eq!(point.intensity, intensity);
+            assert_eq!(point.classification, class);
+        }
+    }
+
+    #[test]
+    fn csv_checks_named_headers_and_keeps_legacy_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cloud.csv");
+        for (text, error) in [
+            (
+                "x,y,z,r,red,b\n1,2,3,4,5,6\n",
+                "duplicate CSV attribute red on line 1",
+            ),
+            ("x,y,z,r,b\n1,2,3,4,5\n", "incomplete RGB header on line 1"),
+            (
+                "x,y,z,b,g,r\n1,2,3,4,5\n",
+                "expected 6 CSV fields on line 2",
+            ),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert!(open(&file, 10).unwrap_err().to_string().contains(error));
+        }
+        let text = "x,y,z,signal,classification,c1,c2,c3\n1,2,3,0.5,42,65,66,67\n";
+        std::fs::write(&file, text).unwrap();
+        let point = open(&file, 10).unwrap().points[0];
+        assert_eq!(point.rgb, Some([65, 66, 67]));
+        assert_eq!(point.intensity, Some(32768));
+        assert_eq!(point.classification, Some(42));
     }
 
     #[test]
