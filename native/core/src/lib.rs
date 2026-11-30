@@ -1144,13 +1144,23 @@ fn convert_las_point(point: &las::Point) -> Point {
     }
 }
 
+/// Open a text scan at its first content byte, after any leading UTF-8 BOM.
+fn open_text_scan(path: &Path) -> std::io::Result<BufReader<File>> {
+    let mut input = BufReader::new(File::open(path)?);
+    let utf8_bom = "\u{feff}".as_bytes();
+    if input.fill_buf()?.starts_with(utf8_bom) {
+        input.consume(utf8_bom.len());
+    }
+    Ok(input)
+}
+
 fn read_text(
     path: &Path,
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
     extension: &str,
 ) -> Result<(), LoadError> {
     let mut class_column = None;
-    let reader = BufReader::new(File::open(path)?);
+    let reader = open_text_scan(path)?;
     let mut first_content_line = true;
     let mut seen_points = false;
     for (line_number, line) in reader.lines().enumerate() {
@@ -1737,6 +1747,25 @@ mod tests {
         assert_eq!(cloud.bounds.min, [1.0, 2.0, 3.0]);
         assert_eq!(cloud.bounds.max, [4.0, 5.0, 6.0]);
         assert!(cloud.has_rgb);
+    }
+
+    #[test]
+    fn utf8_bom_preserves_text_scan_headers_and_the_first_point() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, text) in [
+            (
+                "csv",
+                "x,y,z,intensity,red,green,blue,classification\r\n12,23,34,291,65,66,67,42\r\n",
+            ),
+            ("pts", "1\r\n12 23 34 291 65 66 67\r\n"),
+            ("xyz", "12 23 34\r\n"),
+        ] {
+            let path = dir.path().join(format!("scan.{extension}"));
+            std::fs::write(&path, text).unwrap();
+            let expected = open(&path, 10).unwrap();
+            std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
+            assert_same_cloud(&expected, &open(&path, 10).unwrap());
+        }
     }
 
     #[test]
