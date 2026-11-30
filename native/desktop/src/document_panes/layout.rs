@@ -390,6 +390,7 @@ impl Workspace {
         self.transaction(|work| {
             let mut windows = std::mem::take(&mut work.windows).into_iter();
             let mut main = windows.next().expect("validated main window");
+            let mut groups = 1;
             for window in windows {
                 if window
                     .placement
@@ -402,12 +403,16 @@ impl Workspace {
                 // Move the whole pane tree so tab ownership, splits and links survive.
                 main.root = match main.root {
                     Node::Pane { pane } if pane.tabs.is_empty() => window.root,
-                    root => Node::Split {
-                        axis: Axis::Vertical,
-                        ratio: 0.5,
-                        first: Box::new(root),
-                        second: Box::new(window.root),
-                    },
+                    root => {
+                        // Reserve one equal share for each window without changing its own dividers.
+                        groups += 1;
+                        Node::Split {
+                            axis: Axis::Vertical,
+                            ratio: (groups - 1) as f32 / groups as f32,
+                            first: Box::new(root),
+                            second: Box::new(window.root),
+                        }
+                    }
                 };
             }
             work.windows.insert(0, main);
@@ -589,6 +594,39 @@ mod tests {
             if **first == main && **second == satellite)
         );
         assert_eq!(w.active_pane, active);
+    }
+
+    #[test]
+    fn recovered_windows_share_the_main_width_evenly() {
+        let mut workspace = Workspace::default();
+        for tab in ["north", "south", "east", "west"] {
+            workspace.open(tab.into(), 1).unwrap();
+            workspace.tear_off(tab, None).unwrap();
+        }
+        workspace.recover_monitors(&[]).unwrap();
+
+        fn widths(node: &Node, width: f32, out: &mut Vec<f32>) {
+            match node {
+                Node::Pane { .. } => out.push(width),
+                Node::Split {
+                    axis,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    assert_eq!(*axis, Axis::Vertical);
+                    widths(first, width * ratio, out);
+                    widths(second, width * (1.0 - ratio), out);
+                }
+            }
+        }
+        let mut shares = Vec::new();
+        widths(&workspace.windows[0].root, 1.0, &mut shares);
+        assert_eq!(shares.len(), 5);
+        assert!(
+            shares.iter().all(|width| (width - 0.2).abs() < 1e-6),
+            "{shares:?}"
+        );
     }
 
     #[test]
