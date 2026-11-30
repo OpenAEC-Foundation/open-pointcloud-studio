@@ -150,6 +150,37 @@ fn copy_full_source(cloud: &PointCloud, destination: &Path) -> Result<(), LoadEr
     Ok(())
 }
 
+/// Finalize the temporary LAS/LAZ with the extrema a reader gets from its records.
+pub(crate) fn finish_las_writer(mut writer: las::Writer<fs::File>) -> Result<(), LoadError> {
+    if let Err(error) = writer.close() {
+        // las-rs retries close in Drop and panics if it fails again.
+        std::mem::forget(writer);
+        return Err(error.into());
+    }
+    if writer.header().number_of_points() == 0 {
+        return Ok(());
+    }
+
+    // las-rs rounds the header outwards but rounds records to the nearest grid
+    // coordinate. Rounding the six original extrema as records avoids a second scan.
+    let bounds = writer.header().bounds();
+    let grid = *writer.header().transforms();
+    let stored = |coordinate, transform: las::Transform| -> Result<f64, las::Error> {
+        Ok(transform.direct(transform.inverse(coordinate)?))
+    };
+    let mut file = writer.into_inner()?;
+    let mut header = las::raw::Header::read_from(&mut file)?;
+    header.min_x = stored(bounds.min.x, grid.x)?;
+    header.max_x = stored(bounds.max.x, grid.x)?;
+    header.min_y = stored(bounds.min.y, grid.y)?;
+    header.max_y = stored(bounds.max.y, grid.y)?;
+    header.min_z = stored(bounds.min.z, grid.z)?;
+    header.max_z = stored(bounds.max.z, grid.z)?;
+    file.rewind()?;
+    header.write_to(file)?;
+    Ok(())
+}
+
 fn reencode_las_full(
     cloud: &PointCloud,
     destination: &Path,
@@ -207,13 +238,7 @@ fn reencode_las_full(
         }
         Ok::<u64, LoadError>(count)
     })();
-    let close_result = writer.close();
-    if close_result.is_err() {
-        // las-rs retries close in Drop and panics if it fails again.
-        std::mem::forget(writer);
-    } else {
-        drop(writer);
-    }
+    let close_result = finish_las_writer(writer);
     let count = read_result?;
     close_result?;
     if count != cloud.total_points || SourceStamp::read(&cloud.path)? != expected_stamp {
@@ -1715,12 +1740,7 @@ pub fn merge_las_map_count(
         progress(processed, total_points, written)?;
         Ok(())
     })();
-    let close_result = writer.close();
-    if close_result.is_err() {
-        std::mem::forget(writer);
-    } else {
-        drop(writer);
-    }
+    let close_result = finish_las_writer(writer);
     stream_result?;
     close_result?;
     temporary
@@ -1904,13 +1924,7 @@ fn export_las_map_count(
         }
         Ok(())
     });
-    let close_result = writer.close();
-    if close_result.is_err() {
-        // las-rs retries close in Drop and panics if it fails again.
-        std::mem::forget(writer);
-    } else {
-        drop(writer);
-    }
+    let close_result = finish_las_writer(writer);
     stream_result?;
     close_result?;
     if source_count != cloud.total_points {
@@ -3600,6 +3614,55 @@ mod tests {
             output_reader.points().next().unwrap().unwrap(),
             source_reader.points().next().unwrap().unwrap()
         );
+    }
+
+    #[test]
+    fn las_bounds_match_stored_points_after_fractional_grid_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("survey.xyz");
+        fs::write(&source, "208000 475000 -2\n208001 475001 -1\n").unwrap();
+        let cloud = open(&source, 2).unwrap();
+        let translate = |mut point: Point| {
+            point.xyz[0] += 0.0004;
+            point.xyz[1] -= 0.0006;
+            point.xyz[2] += 0.0006;
+            Some(point)
+        };
+        let check_bounds = |path: &Path, count| {
+            let mut reader = las::Reader::from_path(path).unwrap();
+            let reported = reader.header().bounds();
+            let mut measured = las::Bounds::default();
+            let points = reader.points().collect::<Result<Vec<_>, _>>().unwrap();
+            assert_eq!(points.len(), count);
+            for point in points {
+                measured.grow(&point);
+            }
+            assert_eq!(reported, measured);
+        };
+        for format in [ExportFormat::Las, ExportFormat::Laz] {
+            let exported = dir.path().join(format!("edited.{}", format.extension()));
+            export_map(&cloud, &exported, format, 2, |_, point| translate(point)).unwrap();
+            check_bounds(&exported, 2);
+
+            let layer = open(&exported, 2).unwrap();
+            let merged = dir.path().join(format!("merged.{}", format.extension()));
+            merge_las_map_count(
+                &[&layer, &layer],
+                &merged,
+                format,
+                Some(4),
+                &mut |index, _, point| {
+                    if index == 0 {
+                        Some(point)
+                    } else {
+                        translate(point)
+                    }
+                },
+                &mut |_, _, _| Ok(()),
+            )
+            .unwrap();
+            check_bounds(&merged, 4);
+        }
     }
 
     #[test]
