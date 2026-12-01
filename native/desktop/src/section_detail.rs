@@ -306,8 +306,7 @@ pub(crate) struct DetailMerge {
     region: OrientedBox,
     strict: bool,
     budget: usize,
-    /// The renderer draws every so many points of the sets of the view.
-    stride: usize,
+    sampling: crate::display_sampling::DisplaySampling,
     /// Per source of the refinement: what it draws for the view, and the
     /// points read inside the box besides that.
     shown: Vec<ShownSet>,
@@ -329,7 +328,7 @@ impl DetailMerge {
     pub(crate) fn new(
         plan: DetailPlan,
         budget: usize,
-        stride: usize,
+        drawn: usize,
         shown: Vec<ShownSet>,
         added: Vec<Option<Arc<[IndexedPoint]>>>,
     ) -> Option<Self> {
@@ -340,7 +339,7 @@ impl DetailMerge {
             region,
             strict,
             budget,
-            stride: stride.max(1),
+            sampling: crate::display_sampling::DisplaySampling::new(drawn, budget),
             held: vec![Vec::new(); shown.len()],
             shown,
             added,
@@ -378,7 +377,7 @@ impl DetailMerge {
             present += count_where(shown, |record| {
                 let xyz = transform.xyz(record.point.xyz);
                 region.contains(xyz) && in_view(xyz)
-            }) / self.stride;
+            });
             held.par_sort_unstable();
             self.held[slot] = held;
             if let Some(added) = &self.added[slot] {
@@ -391,7 +390,8 @@ impl DetailMerge {
                     .count();
             }
         }
-        self.kept = kept / self.stride;
+        present = self.sampling.estimated(present);
+        self.kept = self.sampling.estimated(kept);
         // A read is worth it when it can add more than a small part of the
         // budget: up to the points there are in view, and, when only the box
         // changed, up to the budget.
@@ -1009,7 +1009,7 @@ mod tests {
             let merge = DetailMerge::new(
                 DetailPlan::Inside { region, strict },
                 BUDGET as usize,
-                1,
+                0,
                 vec![ShownSet::Detail(Arc::from(Vec::new()))],
                 vec![Some(Arc::clone(&shown))],
             )
@@ -1078,7 +1078,7 @@ mod tests {
                 strict: false,
             },
             BUDGET as usize,
-            1,
+            view.len(),
             vec![ShownSet::Detail(Arc::clone(&view))],
             vec![None],
         )

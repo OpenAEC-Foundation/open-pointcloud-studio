@@ -481,8 +481,9 @@ impl<'a> GpuViewport<'a> {
                     }
                 })
                 .sum();
-            let stride = sampled.div_ceil(self.overlay.budget.max(1)).max(1);
-            points.reserve(sampled.div_ceil(stride));
+            let budget = self.overlay.budget.max(1);
+            let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
+            points.reserve(sampled.min(budget));
             let started = Instant::now();
             self.push_points(
                 &mut points,
@@ -499,13 +500,13 @@ impl<'a> GpuViewport<'a> {
                         };
                         records.filter(move |record| entry.record_visible(*record))
                     })
-                    .step_by(stride),
+                    .filter(|_| sampling.draw_next()),
             );
             // The pace counts the records walked, not the points kept: class
             // filters and deletions drop a record after the work of reaching
             // it. A build thinned to the budget skips records unseen, so only
             // a full one is a measure.
-            if stride == 1 {
+            if sampled <= budget {
                 self.overlay
                     .lod_pace
                     .record_build(sampled, started.elapsed());
@@ -2754,6 +2755,17 @@ mod section_box_tests {
             .partition(|record| record.point.xyz[..2] == [5.0, 5.0]);
         assert_eq!((column.len(), grid.len()), (10, 1_000));
         (column, grid)
+    }
+
+    #[test]
+    fn drawing_a_grid_just_above_the_budget_uses_the_available_points() {
+        let (mut studio, _directory) = studio_with_grid();
+        studio.budget = 1_000;
+        let points = GpuViewport {
+            overlay: studio.point_viewport(),
+        }
+        .build_points(combined_bounds(&studio.clouds));
+        assert_eq!(points.len(), 1_000);
     }
 
     #[test]
