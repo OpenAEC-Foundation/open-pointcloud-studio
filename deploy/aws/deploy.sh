@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Deploys the cloud API to AWS with cloud-api.yaml, in two steps: a change
-# set to look at first, and only with --execute its execution, followed by
+# set to review, then execution by its ARN, followed by
 # the smoke test against the deployed service.
 #
+#   deploy.sh --execute-change-set ARN
 #   deploy.sh STACK IMAGE_URI CERTIFICATE_ARN SECRET_ARN HOST_NAME [NAME=VALUE...] [--execute]
 #
 #   STACK            the name of the stack, such as open-pointcloud-studio-api
@@ -24,8 +25,9 @@
 # before the DNS record of HOST_NAME points there. An explicit DesiredCount=0
 # needs no smoke key because the stopped service has no HTTP endpoint to test.
 #
-# Without --execute the account gets a change set and nothing else; the
-# script prints how to execute or delete it. No workflow calls this script.
+# A preview creates a change set and prints its ARN. With --execute the
+# script creates and executes a fresh change set in one invocation. The
+# preview prints how to execute or delete the reviewed change set.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -34,67 +36,87 @@ fail() {
     exit 1
 }
 
-execute=false
-arguments=()
-for argument in "$@"; do
-    if [[ "$argument" == --execute ]]; then
-        execute=true
-    else
-        arguments+=("$argument")
-    fi
-done
-[[ ${#arguments[@]} -ge 5 ]] \
-    || fail "usage: deploy.sh STACK IMAGE_URI CERTIFICATE_ARN SECRET_ARN HOST_NAME [NAME=VALUE...] [--execute]"
-stack=${arguments[0]}
-image=${arguments[1]}
-certificate=${arguments[2]}
-secret=${arguments[3]}
-host=${arguments[4]}
-extra=("${arguments[@]:5}")
-
 [[ -n "${AWS_REGION:-}" ]] || fail "set AWS_REGION to the region of the stack"
-[[ "$image" == *@sha256:* ]] || fail "IMAGE_URI has to name the image by its digest (...@sha256:...), not '$image'"
-requested_count=
-for pair in ${extra[@]+"${extra[@]}"}; do
-    [[ "$pair" == [A-Za-z]*=* ]] || fail "'$pair' is not a parameter NAME=VALUE"
-    if [[ $pair == DesiredCount=* ]]; then
-        requested_count=${pair#DesiredCount=}
-    fi
-done
-if $execute && [[ ! $requested_count =~ ^0+$ && -z ${OPENAEC_SMOKE_KEY:-} ]]; then
-    fail "--execute runs the smoke test afterwards: set OPENAEC_SMOKE_KEY to a key whose SHA-256 is in the secret"
-fi
 
 aws_() { aws --region "$AWS_REGION" "$@"; }
 
-echo "Creating a change set for stack $stack in $AWS_REGION"
-output=$(aws_ cloudformation deploy \
-    --stack-name "$stack" \
-    --template-file "$here/cloud-api.yaml" \
-    --capabilities CAPABILITY_IAM \
-    --no-execute-changeset \
-    --no-fail-on-empty-changeset \
-    --parameter-overrides \
-        "ImageUri=$image" "CertificateArn=$certificate" "ApiKeysSecretArn=$secret" "HostName=$host" \
-        ${extra[@]+"${extra[@]}"})
-echo "$output"
-change_set=$(grep -o 'arn:aws[a-z-]*:cloudformation:[^ ]*:changeSet/[^ ]*' <<< "$output" | head -n 1 || true)
-
-if [[ -n "$change_set" ]]; then
-    aws_ cloudformation describe-change-set --change-set-name "$change_set" \
-        --query 'Changes[].ResourceChange.{Action: Action, Resource: LogicalResourceId, Type: ResourceType, Replacement: Replacement}' \
-        --output table
-fi
-
-if ! $execute; then
-    if [[ -n "$change_set" ]]; then
-        echo
-        echo "Nothing is deployed yet. To deploy this change set and run the smoke test:"
-        echo "  OPENAEC_SMOKE_KEY=... bash deploy/aws/deploy.sh $* --execute"
-        echo "To drop it:"
-        echo "  aws --region $AWS_REGION cloudformation delete-change-set --change-set-name $change_set"
+require_smoke_key() {
+    if [[ ! $requested_count =~ ^0+$ && -z ${OPENAEC_SMOKE_KEY:-} ]]; then
+        fail "set OPENAEC_SMOKE_KEY to a key whose SHA-256 is in the secret before executing the change set"
     fi
-    exit 0
+}
+
+if [[ ${1:-} == --execute-change-set ]]; then
+    [[ $# == 2 && $2 == arn:*:cloudformation:*:*:changeSet/*/* ]] \
+        || fail "usage: deploy.sh --execute-change-set ARN"
+    change_set=$2
+    # Use the stack and explicit task count recorded in the reviewed plan.
+    details=$(aws_ cloudformation describe-change-set --change-set-name "$change_set" \
+        --query "[StackId, Parameters[?ParameterKey=='DesiredCount'].ParameterValue | [0]]" --output text)
+    read -r stack requested_count <<< "$details"
+    [[ $stack == arn:*:cloudformation:*:*:stack/*/* ]] || fail "cannot read the stack ID for $change_set"
+    require_smoke_key
+else
+    execute=false
+    arguments=()
+    for argument in "$@"; do
+        if [[ "$argument" == --execute ]]; then
+            execute=true
+        else
+            arguments+=("$argument")
+        fi
+    done
+    [[ ${#arguments[@]} -ge 5 ]] \
+        || fail "usage: deploy.sh STACK IMAGE_URI CERTIFICATE_ARN SECRET_ARN HOST_NAME [NAME=VALUE...] [--execute], or deploy.sh --execute-change-set ARN"
+    stack=${arguments[0]}
+    image=${arguments[1]}
+    certificate=${arguments[2]}
+    secret=${arguments[3]}
+    host=${arguments[4]}
+    extra=("${arguments[@]:5}")
+
+    [[ "$image" == *@sha256:* ]] || fail "IMAGE_URI has to name the image by its digest (...@sha256:...), not '$image'"
+    requested_count=
+    for pair in ${extra[@]+"${extra[@]}"}; do
+        [[ "$pair" == [A-Za-z]*=* ]] || fail "'$pair' is not a parameter NAME=VALUE"
+        if [[ $pair == DesiredCount=* ]]; then
+            requested_count=${pair#DesiredCount=}
+        fi
+    done
+    if $execute; then
+        require_smoke_key
+    fi
+
+    echo "Creating a change set for stack $stack in $AWS_REGION"
+    output=$(aws_ cloudformation deploy \
+        --stack-name "$stack" \
+        --template-file "$here/cloud-api.yaml" \
+        --capabilities CAPABILITY_IAM \
+        --no-execute-changeset \
+        --no-fail-on-empty-changeset \
+        --parameter-overrides \
+            "ImageUri=$image" "CertificateArn=$certificate" "ApiKeysSecretArn=$secret" "HostName=$host" \
+            ${extra[@]+"${extra[@]}"})
+    echo "$output"
+    change_set=$(grep -o 'arn:aws[a-z-]*:cloudformation:[^ ]*:changeSet/[^ ]*' <<< "$output" | head -n 1 || true)
+
+    if [[ -n "$change_set" ]]; then
+        aws_ cloudformation describe-change-set --change-set-name "$change_set" \
+            --query 'Changes[].ResourceChange.{Action: Action, Resource: LogicalResourceId, Type: ResourceType, Replacement: Replacement}' \
+            --output table
+    fi
+
+    if ! $execute; then
+        if [[ -n "$change_set" ]]; then
+            echo
+            echo "Nothing is deployed yet. To deploy this change set and run the smoke test:"
+            echo "  bash deploy/aws/deploy.sh --execute-change-set $change_set"
+            echo "For a running service, export OPENAEC_SMOKE_KEY before executing."
+            echo "To drop it:"
+            echo "  aws --region $AWS_REGION cloudformation delete-change-set --change-set-name $change_set"
+        fi
+        exit 0
+    fi
 fi
 
 if [[ -n "$change_set" ]]; then
@@ -128,6 +150,8 @@ output_of() {
         --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
 }
 url=$(output_of ServiceUrl)
+host=${url#https://}
+[[ "$url" == https://* && -n "$host" && "$host" != */* ]] || fail "invalid ServiceUrl for $stack"
 balancer=$(output_of LoadBalancerDnsName)
 echo "Service $url, load balancer $balancer, log group $(output_of LogGroupName)"
 
