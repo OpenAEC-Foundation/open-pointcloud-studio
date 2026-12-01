@@ -34,6 +34,10 @@ case "$*" in
             echo "aws cloudformation describe-change-set --change-set-name arn:aws:cloudformation:eu-central-1:123456789012:changeSet/awscli-cloudformation-package-deploy-1/abc"
         fi
         ;;
+    *"describe-change-set "*"StackId"*)
+        [[ -z "${AWS_GONE:-}" ]] || exit 1
+        printf '%s\t%s\n' 'arn:aws:cloudformation:eu-central-1:123456789012:stack/stack/xyz' "${AWS_TEST_COUNT:-1}"
+        ;;
     *"'DesiredCount'"*) echo "${AWS_TEST_COUNT:-1}" ;;
     *"StackStatus"*) [[ -n "${AWS_NEW:-}" ]] && echo REVIEW_IN_PROGRESS || echo UPDATE_COMPLETE ;;
     *"'ServiceUrl'"*) echo https://api.example.org ;;
@@ -63,7 +67,7 @@ deploy() {
     done
     shift
     : > "$work/aws.log"
-    env -u AWS_REGION -u OPENAEC_SMOKE_KEY -u AWS_TEST_COUNT -u AWS_NEW -u AWS_UNCHANGED PATH="$work/bin:$PATH" AWS_LOG="$work/aws.log" ${settings[@]+"${settings[@]}"} \
+    env -u AWS_REGION -u OPENAEC_SMOKE_KEY -u AWS_TEST_COUNT -u AWS_NEW -u AWS_UNCHANGED -u AWS_GONE PATH="$work/bin:$PATH" AWS_LOG="$work/aws.log" ${settings[@]+"${settings[@]}"} \
         bash "$work/deploy/aws/deploy.sh" "$@" > "$work/out.log" 2>&1
 }
 
@@ -173,6 +177,46 @@ if deploy AWS_REGION=eu-central-1 AWS_TEST_COUNT=0 OPENAEC_SMOKE_KEY=test-key --
     wrong "a scale-up must fail if the applied task count is still zero"
 else
     passed "a scale-up cannot pass on a stopped stack"
+fi
+
+# Follow the exact ARN printed by the preview, as an operator would.
+if deploy AWS_REGION=eu-central-1 -- stack "$image" "$certificate" "$secret" api.example.org; then
+    reviewed=$(sed -n 's/^  bash deploy\/aws\/deploy.sh --execute-change-set //p' "$work/out.log")
+else
+    reviewed=
+fi
+if [[ $reviewed == arn:*:changeSet/*/* ]] \
+    && deploy AWS_REGION=eu-central-1 OPENAEC_SMOKE_KEY=test-key -- --execute-change-set "$reviewed" \
+    && grep -qxF -- "--region eu-central-1 cloudformation execute-change-set --change-set-name $reviewed" "$work/aws.log" \
+    && grep -qF 'wait stack-update-complete --stack-name arn:aws:cloudformation:' "$work/aws.log" \
+    && grep -qxF 'smoke https://api.example.org test-key --load via api.example.org:443:balancer-1.eu-central-1.elb.amazonaws.com:443' "$work/aws.log" \
+    && ! grep -qF 'cloudformation deploy ' "$work/aws.log"; then
+    passed "the preview command executes its reviewed ARN and verifies that stack"
+else
+    wrong "the preview command must reuse the reviewed change set"
+fi
+
+if deploy AWS_REGION=eu-central-1 AWS_TEST_COUNT=0 -- --execute-change-set "$reviewed" \
+    && grep -qF "execute-change-set --change-set-name $reviewed" "$work/aws.log" \
+    && ! grep -q '^smoke ' "$work/aws.log"; then
+    passed "a reviewed stop can execute without a smoke key"
+else
+    wrong "a reviewed zero-count change set should stop without a smoke key"
+fi
+
+if deploy AWS_REGION=eu-central-1 -- --execute-change-set "$reviewed" \
+    || grep -qF 'cloudformation execute-change-set ' "$work/aws.log" \
+    || ! grep -qF OPENAEC_SMOKE_KEY "$work/out.log"; then
+    wrong "the key must be checked before executing a reviewed running service"
+else
+    passed "a reviewed running service requires a key before execution"
+fi
+
+if deploy AWS_REGION=eu-central-1 AWS_GONE=1 OPENAEC_SMOKE_KEY=test-key -- --execute-change-set "$reviewed" \
+    || grep -qE 'cloudformation (deploy|execute-change-set) |^smoke ' "$work/aws.log"; then
+    wrong "an unavailable reviewed plan should stop deployment"
+else
+    passed "an unavailable reviewed plan fails without creating a replacement"
 fi
 
 if [[ "$failures" -ne 0 ]]; then
