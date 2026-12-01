@@ -79,8 +79,11 @@ def tool(name, **arguments):
     return json.loads(next(item["text"] for item in reply["content"] if item["type"] == "text"))
 
 
-def save_to(path, expected_points):
-    submitted = tool("opslaan", path=str(path))
+def save_to(path, expected_points, *, expected_source=None):
+    arguments = {"path": str(path)}
+    if expected_source is not None:
+        arguments["expected_source"] = str(expected_source)
+    submitted = tool("opslaan", **arguments)
     reply = tool("wait_for_job", id=submitted["job_id"], timeout_seconds=60)
     assert not reply["timed_out"], reply
     job = reply["job"]
@@ -105,7 +108,13 @@ def reopen_version(path, source, readback, expected):
     layer = next(layer for layer in layers if layer["path"] == str(path))
     assert layer["points"] == layer["remaining"] == len(expected), layer
     tool("set_active", index=layer["index"])
-    count = save_to(readback, len(expected))
+    readback.write_text("previous staged version\n")
+    refused = rpc("tools/call", {"name": "pointcloud_opslaan", "arguments": {
+        "path": str(readback), "expected_source": str(source),
+    }})
+    assert refused.get("isError") and "not the active scan" in str(refused), refused
+    assert readback.read_text() == "previous staged version\n"
+    count = save_to(readback, len(expected), expected_source=path)
     assert xyz_coordinates(readback) == expected
     tool("remove", index=layer["index"])
     assert [layer["path"] for layer in tool("stand")["result"]["clouds"]] == [str(source)]

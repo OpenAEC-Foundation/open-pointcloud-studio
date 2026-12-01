@@ -674,6 +674,7 @@ fn table() -> Vec<Tool> {
         tool("clear_faces", Command, "Removes the faces detected in the active layer; answers with cleared false when it had none.", vec![]),
         tool("export", Job, "Exports the full active layer from its source, without deleted points. Answers with a job_id; the job reports the point count.", vec![
             required("path", path(POINT_FILE)),
+            optional("expected_source", path("Mounted source path expected to be active, as shown by status. A mismatch rejects the save before creating a job.")),
         ]),
         tool("export_section", Job, "Exports the points of the active layer inside the section box, without deleted points. Answers with a job_id.", vec![
             required("path", path(POINT_FILE)),
