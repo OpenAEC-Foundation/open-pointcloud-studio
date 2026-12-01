@@ -685,6 +685,17 @@ jobs:
       - name: Write and attach the verification record
         run: |
           record="open-pointcloud-studio_${NUMBER}_verification.md"
+          platforms=(windows macos-arm64 macos-x86_64 linux)
+          result=$RESULT
+          missing=()
+          for part in "${platforms[@]}"; do
+            for file in "$part.md" "identities-$part.txt"; do
+              if [[ ! -s "parts/$file" ]]; then
+                missing+=("$file")
+                result=failure
+              fi
+            done
+          done
           {
             echo "# Verification of Open Pointcloud Studio $TAG"
             echo
@@ -692,12 +703,17 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Result: $RESULT"
+            echo "- Result: $result"
             echo "- Written: $(date -u +%Y-%m-%dT%H:%MZ)"
             echo
+            if (( ${#missing[@]} )); then
+              echo "Missing or empty verification files:"
+              printf -- '- %s\n' "${missing[@]}"
+              echo
+            fi
             # The Windows part has the line ends of Windows; the record has one kind.
-            for part in windows macos-arm64 macos-x86_64 linux; do
-              if [[ -f "parts/$part.md" ]]; then
+            for part in "${platforms[@]}"; do
+              if [[ -s "parts/$part.md" ]]; then
                 tr -d '\r' < "parts/$part.md"
               else
                 printf '## %s\n\nNo record: the job did not get as far as writing one.\n' "$part"
@@ -718,7 +734,12 @@ jobs:
           sha256sum "$record" > "$record.sha256"
           cat "$record" >> "$GITHUB_STEP_SUMMARY"
           gh release upload "$TAG" "$record" "$record.sha256" --clobber --repo "$GITHUB_REPOSITORY"
-          [[ "$RESULT" == success ]]
+          published="$RUNNER_TEMP/published-record"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$published" \
+            --pattern "$record" --pattern "$record.sha256"
+          cmp "$record" "$published/$record"
+          cmp "$record.sha256" "$published/$record.sha256"
+          [[ "$result" == success ]]
 
   # The latest.json the OpenAEC Installer reads, made with the release kit of
   # the installer once the release is public (OpenAEC-Foundation/OpenAEC-Blueprint#33).
