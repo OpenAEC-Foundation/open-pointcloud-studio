@@ -1917,7 +1917,7 @@ layer with photo colours.
 | `mesh_to_plans_view` | `open`, optional `step`, `minimized` | Shows the Pointcloud to Drawing wizard as its card, on a step when one is named, or with `minimized: true` as a strip above the scene, or takes it away; answers with `mesh_to_plans` |
 | `mesh_to_plans_action` | `action`, optional `folder` | Does what a button of the Pointcloud to Drawing wizard does on the step it shows: `run`, `run_all`, `confirm`, `skip`, `cancel`, `back` or `next`; `folder` is the absolute folder of a new project. `resume` opens the project in the absolute `folder` instead. `run` and `run_all` return a job ID; answers with `mesh_to_plans` |
 | `mesh_to_plans_level` | optional `level`, `action`, `name`, `cut_height`, `floor_above_p` | Does what the page of step 0 of the Pointcloud to Drawing wizard does with the level whose id is `level`: selects it, gives it `name`, `cut_height` (0.3 to 3 m above its floor) and `floor_above_p`, then does `action`: `select` (the default), `show`, `set_peil`, `add`, `merge` or `remove`; answers with `mesh_to_plans` |
-| `export` | `path` | Exports the active source, honoring deleted points |
+| `export` | `path`, optional `expected_source` | Exports the active source, honoring deleted points. If supplied, the source path must match the active layer before the job starts. |
 | `export_section` | `path` | Exports only the current section of the active source, honoring deleted points |
 | `export_selection` | `path` | Exports exact selected points from the active source, including points outside the preview |
 | `export_minus_selection` | `path` | Exports the active source without selected or deleted points |
