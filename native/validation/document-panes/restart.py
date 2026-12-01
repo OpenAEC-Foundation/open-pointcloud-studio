@@ -286,8 +286,15 @@ with tempfile.TemporaryDirectory(prefix='ops-layout-restart-') as directory:
     (output/'saved-layout.json').write_text(json.dumps(saved,indent=2)+'\n')
     if args.recover_photo_window:
         main, satellite = workspace['windows']
+        assert main['id'] == 0 and satellite['id'] != 0
+        stored_satellite = saved['workspace']['windows'][1]
+        # The exit handler reads the final native geometry.
+        satellite['placement'] = stored_satellite['placement']
         assert saved['workspace'] == workspace
-        assert main['id'] == 0 and satellite['id'] != 0 and satellite['placement'] is None
+        if stored_satellite['placement'] is not None:
+            # Exercise the fallback even when the test monitor is still present.
+            stored_satellite['placement']['monitor'] = 'unavailable-test-output'
+            layout_path.write_text(json.dumps(saved))
         recovered_root = {
             'kind': 'split', 'axis': 'vertical', 'ratio': 0.5,
             'first': main['root'], 'second': satellite['root'],

@@ -6,6 +6,8 @@ pub(crate) mod runtime;
 pub(crate) mod snapshot;
 pub(crate) mod store;
 pub(crate) mod widget;
+#[cfg(target_os = "linux")]
+pub(crate) mod x11;
 
 use crate::view_tabs::TabId;
 use crate::{Message, Studio};
@@ -25,6 +27,10 @@ pub(crate) enum Action {
     NativeClosed(iced::window::Id),
     NativeCursor(iced::window::Id, bool),
     NativeFocused(iced::window::Id),
+    #[cfg(target_os = "linux")]
+    X11Window(u64, iced::window::Id, Option<u32>),
+    #[cfg(target_os = "linux")]
+    RestoreOnDisplay(Option<u32>),
     NativeResized(iced::window::Id, iced::Size),
     Input(String, Box<Message>),
     Focus(u64),
@@ -74,6 +80,22 @@ fn split_path(node: &pane_grid::Node, split: pane_grid::Split, path: &mut Vec<bo
 
 impl Studio {
     pub(crate) fn update_documents(&mut self, action: Action) -> Task<Message> {
+        #[cfg(target_os = "linux")]
+        match &action {
+            Action::RestoreOnDisplay(xid) => {
+                let paths = self.document_persistence.start_on_x11(*xid);
+                return self.open_paths(paths);
+            }
+            Action::X11Window(logical, native, xid) => {
+                if let (Some(docs), Some(xid)) = (&mut self.documents, xid) {
+                    if docs.native_windows.get(logical) == Some(native) {
+                        docs.x11_windows.insert(*logical, *xid);
+                    }
+                }
+                return Task::none();
+            }
+            _ => {}
+        }
         if matches!(action, Action::HoverTab) {
             return Task::none();
         }
@@ -126,6 +148,8 @@ impl Studio {
             match action {
                 Action::HoverTab | Action::Stored(_) => unreachable!("handled above"),
                 Action::Input(_, _) => unreachable!("scoped input is handled above"),
+                #[cfg(target_os = "linux")]
+                Action::RestoreOnDisplay(_) | Action::X11Window(..) => unreachable!(),
                 Action::SetLinked(pane, linked) => {
                     documents
                         .workspace
