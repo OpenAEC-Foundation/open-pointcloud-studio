@@ -3005,6 +3005,10 @@ impl CloudEntry {
         self.deleted.as_ref().map_or(0, |mask| mask.count)
     }
 
+    fn has_point_edits(&self) -> bool {
+        self.deleted_count() > 0 || !self.transform.is_identity() || self.colours.is_some()
+    }
+
     fn remaining_count(&self) -> u64 {
         self.cloud.total_points - self.deleted_count()
     }
@@ -5632,6 +5636,7 @@ impl Studio {
                 Task::none(),
             );
         };
+        let has_point_edits = entry.has_point_edits();
         let cloud = Arc::clone(&entry.cloud);
         let deleted = entry.deleted.as_ref().map(Arc::clone);
         let transform = entry.transform;
@@ -5725,22 +5730,21 @@ impl Studio {
                     tokio::task::spawn_blocking(move || {
                         let expected_count =
                             cloud.total_points - deleted.as_ref().map_or(0, |mask| mask.count);
-                        let result =
-                            if deleted.is_none() && transform.is_identity() && colours.is_none() {
-                                pointcloud_core::export_full(&cloud, &path, format)
-                            } else {
-                                export_edited_where(
-                                    &cloud,
-                                    &path,
-                                    format,
-                                    transform,
-                                    colours.as_deref(),
-                                    expected_count,
-                                    |ordinal, _| {
-                                        deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
-                                    },
-                                )
-                            };
+                        let result = if !has_point_edits {
+                            pointcloud_core::export_full(&cloud, &path, format)
+                        } else {
+                            export_edited_where(
+                                &cloud,
+                                &path,
+                                format,
+                                transform,
+                                colours.as_deref(),
+                                expected_count,
+                                |ordinal, _| {
+                                    deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
+                                },
+                            )
+                        };
                         let result = result.and_then(|()| {
                             if mode == ApiExportMode::Recap {
                                 recap::instructions(&path)?;
@@ -7482,28 +7486,27 @@ impl Studio {
                         .unwrap_or("pointcloud");
                     let suggested = format!("{stem}.{}", format.extension());
                     self.status = "Choose where to export the full cloud…".into();
+                    let has_point_edits = entry.has_point_edits();
                     let cloud = Arc::clone(&entry.cloud);
                     let deleted = entry.deleted.as_ref().map(Arc::clone);
                     let transform = entry.transform;
                     let colours = entry.colours.as_ref().map(Arc::clone);
                     return save_task(suggested, format, move |path| {
-                        let result =
-                            if deleted.is_none() && transform.is_identity() && colours.is_none() {
-                                pointcloud_core::export_full(&cloud, &path, format)
-                            } else {
-                                export_edited_where(
-                                    &cloud,
-                                    &path,
-                                    format,
-                                    transform,
-                                    colours.as_deref(),
-                                    cloud.total_points
-                                        - deleted.as_ref().map_or(0, |mask| mask.count),
-                                    |ordinal, _| {
-                                        deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
-                                    },
-                                )
-                            };
+                        let result = if !has_point_edits {
+                            pointcloud_core::export_full(&cloud, &path, format)
+                        } else {
+                            export_edited_where(
+                                &cloud,
+                                &path,
+                                format,
+                                transform,
+                                colours.as_deref(),
+                                cloud.total_points - deleted.as_ref().map_or(0, |mask| mask.count),
+                                |ordinal, _| {
+                                    deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
+                                },
+                            )
+                        };
                         result.map(|()| path).map_err(|error| error.to_string())
                     });
                 }
@@ -17109,6 +17112,7 @@ mod editing_tests {
             ));
         }
         let _ = studio.update(Message::DeleteSelection);
+        assert!(studio.clouds.iter().all(CloudEntry::has_point_edits));
         assert_eq!(
             studio
                 .clouds
@@ -17126,6 +17130,7 @@ mod editing_tests {
                 == 1
         }));
         let _ = studio.update(Message::UndoDelete);
+        assert!(studio.clouds.iter().all(|entry| !entry.has_point_edits()));
         assert_eq!(
             studio
                 .clouds
@@ -17135,6 +17140,7 @@ mod editing_tests {
             4
         );
         let _ = studio.update(Message::RedoDelete);
+        assert!(studio.clouds.iter().all(CloudEntry::has_point_edits));
         assert_eq!(
             studio
                 .clouds
