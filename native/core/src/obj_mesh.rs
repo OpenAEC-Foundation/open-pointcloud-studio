@@ -33,6 +33,17 @@ pub struct MeshGeometry {
     pub normals: Option<Vec<[f32; 3]>>,
 }
 
+impl MeshGeometry {
+    /// Append a polygon whose vertex indices and triangle budget the reader has checked.
+    pub(crate) fn push_polygon(&mut self, indices: &[u32]) -> Result<(), LoadError> {
+        triangulate_face(
+            indices.len(),
+            |corner| self.vertices[indices[corner] as usize],
+            |triangle| self.triangles.push(triangle.map(|corner| indices[corner])),
+        )
+    }
+}
+
 /// Atomically write the triangles currently held by the native viewer.
 pub fn write_obj_mesh(
     mesh: &MeshGeometry,
@@ -205,24 +216,24 @@ fn obj_index(raw: i64, defined: usize) -> Option<u32> {
     u32::try_from(index).ok()
 }
 
-/// Emit indices into the OBJ face, so each corner keeps its own normal.
+/// Emit indices into the face so callers can retain per-corner attributes.
 fn triangulate_face(
-    corners: &[(u32, Option<u32>)],
-    vertices: &[[f64; 3]],
+    corner_count: usize,
+    position: impl Fn(usize) -> [f64; 3],
     mut emit: impl FnMut([usize; 3]),
 ) -> Result<(), LoadError> {
-    if corners.len() == 3 {
+    if corner_count == 3 {
         emit([0, 1, 2]);
         return Ok(());
     }
 
     // Sum the fan's signed areas on all three coordinate planes. Dropping
     // the dominant normal axis works for horizontal, vertical and tilted faces.
-    let origin = vertices[corners[0].0 as usize];
-    let relative = |i: usize| difference(vertices[corners[i].0 as usize], origin);
+    let origin = position(0);
+    let relative = |i: usize| difference(position(i), origin);
     let fan_normal = |i| cross(relative(i), relative(i + 1));
     let mut normal = [0.0_f64; 3];
-    for i in 1..corners.len() - 1 {
+    for i in 1..corner_count - 1 {
         for (sum, value) in normal.iter_mut().zip(fan_normal(i)) {
             *sum += value;
         }
@@ -232,23 +243,25 @@ fn triangulate_face(
         .unwrap();
     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
     let winding = normal[axis].signum();
-    if (1..corners.len() - 1).all(|i| winding * fan_normal(i)[axis] >= 0.0) {
-        for i in 1..corners.len() - 1 {
+    if (1..corner_count - 1).all(|i| winding * fan_normal(i)[axis] >= 0.0) {
+        for i in 1..corner_count - 1 {
             emit([0, i, i + 1]);
         }
         return Ok(());
     }
 
-    let projected: Vec<_> = (0..corners.len())
+    let projected: Vec<_> = (0..corner_count)
         .flat_map(|i| {
             let p = relative(i);
             [p[u], p[v]]
         })
         .collect();
     let indices = earcutr::earcut(&projected, &[], 2)
-        .map_err(|e| LoadError::InvalidData(format!("OBJ face triangulation failed: {e}")))?;
+        .map_err(|e| LoadError::InvalidData(format!("Mesh face triangulation failed: {e}")))?;
     if indices.is_empty() {
-        return Err(LoadError::InvalidData("Cannot triangulate OBJ face".into()));
+        return Err(LoadError::InvalidData(
+            "Cannot triangulate mesh face".into(),
+        ));
     }
     for &[a, b, c] in indices.as_chunks::<3>().0 {
         // Earcut emits counterclockwise triangles in the projected plane.
@@ -490,17 +503,21 @@ pub fn read_obj_mesh(path: impl AsRef<Path>) -> Result<MeshGeometry, LoadError> 
                 if indices.len() - 2 > MAX_TRIANGLES - mesh.triangles.len() {
                     return Err(LoadError::InvalidData("OBJ triangle limit exceeded".into()));
                 }
-                triangulate_face(&indices, &mesh.vertices, |triangle| {
-                    let corners = triangle.map(|index| indices[index]);
-                    let positions = corners.map(|(vertex, _)| vertex);
-                    normal_faces.record(
-                        &mesh.triangles,
-                        positions,
-                        corners.map(|(_, normal)| normal),
-                    );
-                    mesh.triangles.push(positions);
-                    face_colors.push(active_material);
-                })?;
+                triangulate_face(
+                    indices.len(),
+                    |i| mesh.vertices[indices[i].0 as usize],
+                    |triangle| {
+                        let corners = triangle.map(|index| indices[index]);
+                        let positions = corners.map(|(vertex, _)| vertex);
+                        normal_faces.record(
+                            &mesh.triangles,
+                            positions,
+                            corners.map(|(_, normal)| normal),
+                        );
+                        mesh.triangles.push(positions);
+                        face_colors.push(active_material);
+                    },
+                )?;
             }
             _ => {}
         }

@@ -452,11 +452,7 @@ fn add_face(mesh: &mut MeshGeometry, indices: Vec<u32>) -> Result<(), LoadError>
     if mesh.triangles.len() + triangles > MAX_TRIANGLES {
         return Err(LoadError::InvalidData("PLY triangle limit exceeded".into()));
     }
-    for next in 1..indices.len() - 1 {
-        mesh.triangles
-            .push([indices[0], indices[next], indices[next + 1]]);
-    }
-    Ok(())
+    mesh.push_polygon(&indices)
 }
 
 fn is_vertex_indices(name: &str) -> bool {
