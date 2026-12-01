@@ -20,6 +20,7 @@ mod cloud_centroid;
 #[cfg(test)]
 mod cloud_parity;
 mod cloud_transform;
+mod display_sampling;
 mod document_panes;
 mod drawing;
 mod drawing_crop;
@@ -2757,7 +2758,8 @@ impl LodRefinement {
             );
             drawn = drawn.saturating_add(points.len());
         }
-        fill.points /= drawn.div_ceil(self.budget.max(1)).max(1);
+        fill.points =
+            display_sampling::DisplaySampling::new(drawn, self.budget).estimated(fill.points);
         fill
     }
 }
@@ -10151,7 +10153,8 @@ impl Studio {
             .filter(|entry| entry.visible)
             .map(CloudEntry::view_len)
             .sum();
-        shown.points /= drawn.div_ceil((self.budget as usize).max(1)).max(1);
+        shown.points = display_sampling::DisplaySampling::new(drawn, self.budget as usize)
+            .estimated(shown.points);
         shown
     }
 
@@ -10377,7 +10380,7 @@ impl Studio {
         let merge = DetailMerge::new(
             plan,
             budget,
-            drawn.div_ceil(budget.max(1)),
+            drawn,
             sources
                 .iter()
                 .map(|(index, _, _, _)| ShownSet::of(&self.clouds[*index]))
