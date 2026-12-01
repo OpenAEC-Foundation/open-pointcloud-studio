@@ -49,14 +49,13 @@ The script requires Pillow and NumPy. On Windows it requests
 a graceful close of the original main window with `WM_CLOSE`. On Linux and
 macOS it uses the managed SIGTERM handler.
 
-Satellite placements currently have no verified platform monitor identifier,
-so startup moves each satellite's pane tree beside the existing main panes.
-Tab ownership, active tabs, divider ratios and pane links survive. An empty
-main window takes the recovered tree directly. Run the two-pane probe with
-`--recover-photo-window --linked` to verify a torn-off photo and its model
-return side by side after a process restart. Monitor-aware
-placement and physical Windows/macOS multi-monitor checks remain
-acceptance work for issue #16.
+On Linux/X11 a clean exit saves a satellite's size and position relative to
+its RandR monitor. Startup reopens the window on that monitor when it is
+available. Missing or unknown monitors return their pane trees beside the
+main panes. Existing layouts without screen information use the same fallback.
+Run the two-pane probe with `--recover-photo-window --linked` to exercise a
+missing screen. Monitor placement on Wayland, Windows and macOS and physical
+multi-monitor verification remain open in #16.
 
 The recorded 2026-11-06 run passed 785 native tests (9 explicitly ignored),
 workspace/all-target Clippy with warnings denied and a full workspace build.
