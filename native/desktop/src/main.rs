@@ -17584,11 +17584,11 @@ mod lod_transition_tests {
         refinement.sample_pass().unwrap();
         let alone = refinement.fill();
         assert_eq!(alone.points, 5_000);
-        // Sets of visible clouds outside the request use the budget too, and
-        // past it the renderer draws every second point of all of them.
+        // The 5,000 sampled points share the 20,000-point viewport budget
+        // with 30,000 points from other visible clouds.
         refinement.drawn_elsewhere = 30_000;
         let crowded = refinement.fill();
-        assert_eq!(crowded.points, 2_500);
+        assert_eq!(crowded.points, 5_000 * 20_000 / 35_000);
         assert_eq!(crowded.cell_count(), alone.cell_count());
     }
 
