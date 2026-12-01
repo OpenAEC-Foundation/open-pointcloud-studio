@@ -361,6 +361,7 @@ mod tests {
 
     #[test]
     fn theme_menu_opens_selects_and_closes_without_committing() {
+        let _language = i18n::TestLanguage::hold(Language::English);
         let mut studio = Studio::default();
         let original = studio.ui_theme;
         let next = UiTheme::ALL
