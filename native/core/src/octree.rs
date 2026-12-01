@@ -1645,6 +1645,13 @@ fn cache_fingerprint_for(
         path, stamp.length, modified, config.leaf_points, config.preview_points, config.max_depth
     )
     .into_bytes();
+    // A previous PTS cache can contain fewer points than its source header declares.
+    if source
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pts"))
+    {
+        fingerprint.extend_from_slice(b"pts-declared-count-v1\n");
+    }
     // Only affected E57 files need new normalised preview/index records.
     // Preserve existing keys for other sources, including huge plain-float E57s.
     if super::is_e57(source) && e57_points::open_reader(source)?.repaired_limits {

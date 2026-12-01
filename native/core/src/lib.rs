@@ -1163,19 +1163,22 @@ fn read_text(
     pts: bool,
 ) -> Result<(), LoadError> {
     let reader = BufReader::new(File::open(path)?);
-    let mut first_content_line = true;
-    let mut seen_points = false;
+    let mut check_pts_header = pts;
+    let mut points_read = 0u64;
+    let mut declared_points = None;
     for (line_number, line) in reader.lines().enumerate() {
         let line = line?;
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
             continue;
         }
-        if pts && first_content_line && line.parse::<u64>().is_ok() {
-            first_content_line = false;
-            continue;
+        if check_pts_header {
+            check_pts_header = false;
+            declared_points = line.parse::<u64>().ok();
+            if declared_points.is_some() {
+                continue;
+            }
         }
-        first_content_line = false;
         let fields: Vec<&str> = line
             .split(|character: char| {
                 character.is_ascii_whitespace() || character == ',' || character == ';'
@@ -1192,7 +1195,7 @@ fn read_text(
             fields[..3].iter().map(|field| field.parse().ok()).collect();
         let Some(coordinates) = coordinates else {
             // Allow a single header row such as x,y,z,r,g,b.
-            if !seen_points && fields[0].eq_ignore_ascii_case("x") {
+            if points_read == 0 && fields[0].eq_ignore_ascii_case("x") {
                 continue;
             }
             return Err(LoadError::InvalidData(format!(
@@ -1235,7 +1238,12 @@ fn read_text(
             intensity,
             classification: None,
         })?;
-        seen_points = true;
+        points_read += 1;
+    }
+    if let Some(expected) = declared_points.filter(|&count| points_read < count) {
+        return Err(LoadError::InvalidData(format!(
+            "truncated PTS: header declares {expected} points, found {points_read}"
+        )));
     }
     Ok(())
 }
@@ -1723,6 +1731,23 @@ mod tests {
         assert_eq!(cloud.bounds.min, [1.0, 2.0, 3.0]);
         assert_eq!(cloud.bounds.max, [4.0, 5.0, 6.0]);
         assert!(cloud.has_rgb);
+    }
+
+    #[test]
+    fn pts_reports_a_short_count_and_keeps_headerless_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.pts");
+        for (contents, expected) in [("# scan\n3\n1 2 3\n\n// gap\n4 5 6\n", 2), ("3\n", 0)] {
+            std::fs::write(&path, contents).unwrap();
+            let error = visit_points(&path, &mut |_| Ok(())).unwrap_err();
+            assert!(error.to_string().contains(&format!(
+                "truncated PTS: header declares 3 points, found {expected}"
+            )));
+        }
+        for header in ["2\n", "", "1\n"] {
+            std::fs::write(&path, format!("{header}0 1 2\n3 4 5\n")).unwrap();
+            assert_eq!(open(&path, 1).unwrap().total_points, 2);
+        }
     }
 
     #[test]
