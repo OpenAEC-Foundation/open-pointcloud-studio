@@ -51,7 +51,7 @@ The files are on the [releases page](https://github.com/OpenAEC-Foundation/open-
 
 Every package also carries [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio), the open-source CAD application, which shows exported DXF and DWG drawings; it does not have to be installed separately. The release page also holds `open-cad-studio-source_SHORT.tar.gz`, the source it was built from, and `open-cad-studio-vendor_SHORT.tar.gz`, the crates it was built with from git repositories.
 
-Every file has a `.sha256` file beside it, except `SHA256SUMS` itself and OpenPGP signatures; see [Checking a download](#checking-a-download). Once a release is public, its page also gets `open-pointcloud-studio_VERSION_verification.md`: the record of the checks that the release workflow ran on the published files, with its `.sha256`. The cloud API is not a file of the release page but a container image; see [Cloud API](#cloud-api).
+Each package and archive has a `.sha256` file beside it. See [Checking a download](#checking-a-download). Once a release is public, its page also gets `open-pointcloud-studio_VERSION_verification.md`: the record of the checks that the release workflow ran on the published files, with its `.sha256`. The cloud API is not a file of the release page but a container image; see [Cloud API](#cloud-api).
 
 ### Windows
 
@@ -110,10 +110,24 @@ Get-Content open-pointcloud-studio_2026.44.0_x64-setup.exe.sha256
 
 On Linux and macOS the command answers `OK`. On Windows, compare the two outputs: the hash must be the same, apart from upper and lower case.
 
-`SHA256SUMS` holds the checksums of all packages and archives of the release. In a folder with the files you downloaded beside it, this checks each of them and skips the others:
+To verify a Linux download from v2026.48.0, place the package, `SHA256SUMS`, `SHA256SUMS.asc` and `open-pointcloud-studio-signing-key.asc` from the release in one directory. Inspect the public key first.
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS
+gpg --show-keys --with-fingerprint open-pointcloud-studio-signing-key.asc
+```
+
+Check that the file contains one primary key and its fingerprint is `13F6 D414 ADEE 4ED4 CD09 AC60 601D 86C9 3C50 4D29`. With that fingerprint confirmed, verify the signature on the manifest and check the files beside it. Look for your package name followed by `OK`.
+
+```bash
+gpg --dearmor < open-pointcloud-studio-signing-key.asc > studio-release-key.gpg
+gpgv --keyring ./studio-release-key.gpg SHA256SUMS.asc SHA256SUMS &&
+  sha256sum --ignore-missing -c SHA256SUMS
+```
+
+Both AppImages also have detached signatures. For the amd64 AppImage, download its `.asc` file and use the same verified keyring.
+
+```bash
+gpgv --keyring ./studio-release-key.gpg open-pointcloud-studio_2026.48.0_amd64.AppImage.asc open-pointcloud-studio_2026.48.0_amd64.AppImage
 ```
 
 The Linux packages and the Linux archives of the C library also carry a build attestation, kept by GitHub. With the [GitHub CLI](https://cli.github.com/), signed in with `gh auth login`, this checks that the release workflow of this repository attested the file and that it has not been changed since; the output names the tag the workflow ran for:
@@ -122,7 +136,7 @@ The Linux packages and the Linux archives of the C library also carry a build at
 gh attestation verify FILE --repo OpenAEC-Foundation/open-pointcloud-studio   --signer-workflow OpenAEC-Foundation/open-pointcloud-studio/.github/workflows/release.yml
 ```
 
-OpenPGP signatures of `SHA256SUMS` and of the AppImages follow once the organisation has its key; until then the release notes name none. [docs/ecosystem.md](docs/ecosystem.md#signing-per-file) lists the signature of every file and the command that checks it.
+[docs/ecosystem.md](docs/ecosystem.md#signing-per-file) lists the signature of every file and the command that checks it.
 
 ### Starting
 
