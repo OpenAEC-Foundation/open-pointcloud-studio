@@ -5231,7 +5231,26 @@ impl Studio {
             ApiCommand::SelectFace { id } => (self.api_select_face(id), Task::none()),
             ApiCommand::ExportFaces { path } => self.api_export_faces(path),
             ApiCommand::ClearFaces => (self.api_clear_faces(), Task::none()),
-            ApiCommand::Export { path } => self.api_export(path, ApiExportMode::Full),
+            ApiCommand::Export {
+                path,
+                expected_source,
+            } => {
+                let active_path = self
+                    .active
+                    .and_then(|index| self.clouds.get(index))
+                    .map(|entry| &entry.cloud.path);
+                if expected_source
+                    .as_ref()
+                    .is_some_and(|expected| Some(expected) != active_path)
+                {
+                    (
+                        json!({"ok": false, "error": "expected source is not the active scan"}),
+                        Task::none(),
+                    )
+                } else {
+                    self.api_export(path, ApiExportMode::Full)
+                }
+            }
             ApiCommand::ExportRecap { path } => self.api_export(path, ApiExportMode::Recap),
             ApiCommand::ExportSection { path } => self.api_export(path, ApiExportMode::Section),
             ApiCommand::ExportSelection { path } => self.api_export(path, ApiExportMode::Selected),

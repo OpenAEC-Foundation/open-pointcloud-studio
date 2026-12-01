@@ -394,6 +394,7 @@ pub enum ApiCommand {
     ClearFaces,
     Export {
         path: PathBuf,
+        expected_source: Option<PathBuf>,
     },
     ExportRecap {
         path: PathBuf,
