@@ -264,7 +264,7 @@ follows when that view is restored.
 | `select_face` | optional `id` (a number from `list_faces`, or null) | Highlights a face in the viewport and in the list in Properties, or takes the highlight off |
 | `export_faces` | `path` (`.json`, `.obj`, `.dxf`, `.dwg` or `.ifc`), optional `wait_seconds` | Saves the faces of the active layer in the format of the extension; job |
 | `clear_faces` | — | Removes the faces of the active layer |
-| `export` | `path`, optional `wait_seconds` | Exports the active layer; job |
+| `export` | `path`, optional `expected_source`, `wait_seconds` | Exports the active layer. Supplying the expected source path checks which layer is active before the job starts. |
 | `export_section` | `path`, optional `wait_seconds` | Exports the section box; job |
 | `export_selection` | `path`, optional `wait_seconds` | Exports the selected points; job |
 | `export_minus_selection` | `path`, optional `wait_seconds` | Exports all but the selected points; job |
