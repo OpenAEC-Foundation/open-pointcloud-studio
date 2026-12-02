@@ -98,9 +98,17 @@ impl Viewpoint {
     }
 }
 
-/// Recover the scanner pose from a cached PCD's bounded text header without
-/// decoding any of its ASCII, binary or LZF-compressed point records.
+pub(crate) struct CachedHeader {
+    pub(crate) poses: Vec<ScanPose>,
+    pub(crate) ascii: bool,
+}
+
 pub(crate) fn scan_poses(path: &Path) -> Result<Vec<ScanPose>, LoadError> {
+    Ok(cached_header(path)?.poses)
+}
+
+/// Read the storage mode and scanner pose without decoding any point records.
+pub(crate) fn cached_header(path: &Path) -> Result<CachedHeader, LoadError> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut viewpoint = Viewpoint::default();
     let mut has_viewpoint = false;
@@ -121,10 +129,15 @@ pub(crate) fn scan_poses(path: &Path) -> Result<Vec<ScanPose>, LoadError> {
                 has_viewpoint = true;
             }
             Some("DATA") => {
-                return Ok(viewpoint
-                    .scan_pose(has_viewpoint, height > 1)
-                    .into_iter()
-                    .collect())
+                return Ok(CachedHeader {
+                    poses: viewpoint
+                        .scan_pose(has_viewpoint, height > 1)
+                        .into_iter()
+                        .collect(),
+                    ascii: words
+                        .next()
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("ascii")),
+                });
             }
             _ => {}
         }
@@ -215,7 +228,7 @@ pub fn read(
     match mode.as_str() {
         "ascii" => {
             let mut line = String::new();
-            for _ in 0..points {
+            for point_index in 0..points {
                 loop {
                     line.clear();
                     if reader.read_line(&mut line)? == 0 {
@@ -226,6 +239,13 @@ pub fn read(
                     }
                 }
                 let values: Vec<&str> = line.split_whitespace().collect();
+                if values.len() < column {
+                    return Err(LoadError::InvalidData(format!(
+                        "truncated ASCII PCD at point {}: expected {column} values, found {}",
+                        point_index + 1,
+                        values.len()
+                    )));
+                }
                 let get = |name: &str| -> Result<Option<f64>, LoadError> {
                     let Some(field) = fields.iter().find(|field| field.name == name) else {
                         return Ok(None);
@@ -538,6 +558,28 @@ fn invalid(reason: &str) -> LoadError {
 #[cfg(test)]
 mod tests {
     use crate::ScanRange;
+
+    #[test]
+    fn ascii_records_require_all_components_of_trailing_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("descriptors.pcd");
+        let prefix =
+            "FIELDS x y z descriptor\nCOUNT 1 1 1 3\nPOINTS 2\nDATA ascii\n1 2 3 10 11 12\n";
+
+        std::fs::write(&path, format!("{prefix}4 5 6 13 14")).unwrap();
+        let err = crate::open(&path, 1).unwrap_err().to_string();
+        assert!(
+            err.contains("truncated ASCII PCD at point 2: expected 6 values, found 5"),
+            "{err}"
+        );
+
+        std::fs::write(&path, format!("{prefix}4 5 6 13 14 15")).unwrap();
+        let cloud = crate::open(&path, 2).unwrap();
+        assert_eq!(
+            cloud.points.iter().map(|p| p.xyz).collect::<Vec<_>>(),
+            [[1., 2., 3.], [4., 5., 6.]]
+        );
+    }
 
     #[test]
     fn the_file_is_one_scan_range_with_its_viewpoint() {

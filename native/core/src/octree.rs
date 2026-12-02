@@ -1703,6 +1703,14 @@ fn cache_fingerprint_for(
     {
         fingerprint.extend_from_slice(b"pts-declared-count-v1\n");
     }
+    // Older PCD caches can contain points decoded from incomplete ASCII records.
+    if source
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pcd"))
+        && pcd::cached_header(source).map_or(true, |header| header.ascii)
+    {
+        fingerprint.extend_from_slice(b"pcd-complete-records-v1\n");
+    }
     // Only affected E57 files need new normalised preview/index records.
     // Preserve existing keys for other sources, including huge plain-float E57s.
     if super::is_e57(source) && e57_points::open_reader(source)?.repaired_limits {
