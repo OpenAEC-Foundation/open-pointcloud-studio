@@ -13,7 +13,7 @@ python -m pip install 'laspy[lazrs]==2.7.0'
 python native/validation/mesh-deviation/dxf_reference.py survey.laz terrain.dxf
 ```
 
-The reader accepts triangular model-space MESH entities without subdivision and triangular POLYLINE polyface meshes. LINE entities represent cylinder axes and are skipped. Other entity types and non-triangular faces raise an error.
+The reader accepts triangular model-space MESH entities without subdivision, triangular POLYLINE polyface meshes and 3DFACE entities. A four-corner 3DFACE is split along the diagonal from the first to the third corner, as in Studio’s native DXF reader. LINE entities represent cylinder axes and are skipped. Other entity types and non-triangular MESH or polyface faces raise an error.
 
 ## Room scan
 
@@ -40,6 +40,8 @@ done
 | 14 detected planes | 215 | 0.601679 | 1.785007 | 12.453226 |
 
 For the cross-check, export the planes a second time with the same arguments and `planes.obj` as the output. Run `open-pointcloud-studio --mesh-deviation room_scan1.pcd FILE.obj` for each of the four OBJ files using the [Linux build of PR #86](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/actions/runs/45808338284). Across the twelve statistics the largest absolute difference observed was below 7 × 10⁻¹⁵ m. The plane row includes every measured point in the room. Studio assigned 60,088 points to detected planes and reports their per-plane fit separately.
+
+To cross-check the native DXF reader as well, save each OBJ triangle as a separate model-space 3DFACE with the same three vertices in the same order. Run both readers on this drawing and the source scan. For the four room models above, the twelve statistics from the independent reader matched its results on the original MESH and polyface drawings exactly. The largest absolute difference from Studio reading the 3DFACE drawings was below 7 × 10⁻¹⁵ m.
 
 ## AHN6 terrain
 

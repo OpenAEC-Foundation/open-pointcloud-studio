@@ -18,6 +18,16 @@ def triangles(path):
     faces = []
     for entity in ezdxf.readfile(path).modelspace():
         kind = entity.dxftype()
+        if kind == "3DFACE":
+            if not all(entity.dxf.hasattr(key) for key in ("vtx0", "vtx1", "vtx2")):
+                raise ValueError(f"Incomplete 3DFACE at handle {entity.dxf.handle}")
+            corners = entity.wcs_vertices()
+            offset = len(vertices)
+            vertices.extend(corners)
+            faces.append([offset, offset + 1, offset + 2])
+            if len(corners) == 4:
+                faces.append([offset, offset + 2, offset + 3])
+            continue
         if kind == "MESH" and entity.dxf.subdivision_levels == 0:
             mesh = MeshBuilder.from_mesh(entity)
         elif kind == "POLYLINE" and entity.is_poly_face_mesh:

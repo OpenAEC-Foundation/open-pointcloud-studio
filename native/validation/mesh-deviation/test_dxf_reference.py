@@ -11,6 +11,34 @@ import dxf_reference
 
 
 class ScanDistanceTest(unittest.TestCase):
+    def test_3dface_keeps_triangle_and_splits_quad_on_first_to_third_corner(self):
+        triangle = [(10, 0, 0), (11, 0, 0), (11, 1, 0)]
+        quad = [(20, 0, 0), (21, 0, 0), (21, 1, 1), (20, 1, 0)]
+        with tempfile.TemporaryDirectory() as directory:
+            drawing = Path(directory) / "faces.dxf"
+            doc = ezdxf.new()
+            doc.modelspace().add_3dface(triangle)
+            doc.modelspace().add_3dface(quad)
+            doc.saveas(drawing)
+            positions, faces = dxf_reference.triangles(drawing)
+        np.testing.assert_array_equal(positions[faces], [
+            triangle, quad[:3], [quad[0], quad[2], quad[3]],
+        ])
+
+    def test_3dface_requires_three_explicit_corners(self):
+        drawing_header = "0\nSECTION\n2\nENTITIES\n0\n3DFACE\n"
+        first_two = "10\n2\n20\n3\n11\n4\n21\n3\n"
+        third = "12\n2\n22\n5\n"
+        drawing_end = "0\nENDSEC\n0\nEOF\n"
+        with tempfile.TemporaryDirectory() as directory:
+            drawing = Path(directory) / "triangle.dxf"
+            drawing.write_text(drawing_header + first_two + third + drawing_end)
+            positions, faces = dxf_reference.triangles(drawing)
+            np.testing.assert_array_equal(positions[faces], [[(2, 3, 0), (4, 3, 0), (2, 5, 0)]])
+            drawing.write_text(drawing_header + first_two + drawing_end)
+            with self.assertRaisesRegex(ValueError, "Incomplete 3DFACE"):
+                dxf_reference.triangles(drawing)
+
     def test_global_percentile_with_single_point_last_batch(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
