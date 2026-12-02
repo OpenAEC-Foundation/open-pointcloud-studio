@@ -1972,7 +1972,12 @@ layer with photo colours.
 The destination extension of a point export selects PLY, XYZ, PTS, CSV, LAS,
 LAZ or E57. Export is atomic and scans the complete source rather than the
 viewport sample.
-`status.result.hidden_classes` lists disabled numeric classification codes.
+
+`status.result.sampled_classes` lists the distinct classification codes in the
+source previews of the open layers, in ascending order, as shown in the Project
+Browser. Large scans can contain other classes outside the preview. Hiding a
+class leaves it in this list. `status.result.hidden_classes` lists the codes
+disabled by the visibility filter.
 Color mode, point size, eye-dome settings, point budget and auto-index changes
 made through this API also update the native `settings.json` defaults after a
 short debounce, so they remain in effect when the app restarts.

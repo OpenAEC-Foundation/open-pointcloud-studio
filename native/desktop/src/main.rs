@@ -4285,6 +4285,7 @@ impl Studio {
                         "thin_pending": self.thin_pending,
                         "color_mode": self.effective_color_mode().to_string(),
                         "theme": self.ui_theme.key(),
+                        "sampled_classes": self.class_codes(),
                         "hidden_classes": (0..=u8::MAX)
                             .filter(|code| !self.class_visibility.allows(Some(*code)))
                             .collect::<Vec<_>>(),
