@@ -121,6 +121,31 @@ def reopen_version(path, source, readback, expected):
     return count
 
 
+def check_replaced_source(source, staged):
+    tool("thin", percent=50)
+    assert tool("wait_until_idle", timeout_seconds=60)["idle"]
+    save_to(staged, 500, expected_source=source)
+    previous = staged.read_bytes()
+
+    # Publish a different revision with the same path, size and timestamp.
+    stamp = source.stat()
+    rows = source.read_bytes().splitlines(keepends=True)
+    replacement = source.with_suffix(".tmp")
+    replacement.write_bytes(b"".join(reversed(rows)))
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(source)
+    assert source.stat().st_mtime_ns == stamp.st_mtime_ns
+
+    submitted = tool("opslaan", path=str(staged), expected_source=str(source))
+    reply = rpc("tools/call", {"name": "pointcloud_wait_for_job", "arguments": {
+        "id": submitted["job_id"], "timeout_seconds": 60,
+    }})
+    job = reply["structuredContent"]["job"]
+    assert reply.get("isError") and job["state"] == "failed", reply
+    assert "source changed" in job["error"], job
+    assert staged.read_bytes() == previous, "failed save replaced the staged version"
+
+
 with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
     directory = Path(directory)
     work = directory / "files"
@@ -212,6 +237,7 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
                 assert source.read_bytes() == source_bytes
                 tool("screenshot", path=str((args.output / "managed-window.png").resolve()), window=True)
                 assert (args.output / "managed-window.png").stat().st_size > 1000
+                check_replaced_source(source, staged)
                 # Exit while the usual 350 ms preference save is still queued.
                 tool("set_budget", points=2_700_000)
             assert request("DELETE", "/mcp")[0] == 200
