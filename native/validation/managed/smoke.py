@@ -196,6 +196,20 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
                 assert request("GET", "/gezond")[0] == 200, "Pausing MCP must not make a healthy GUI look crashed"
             else:
                 assert tool("stand")["result"]["clouds"] == []
+                classified = work / "classified.ply"
+                classified.write_text(
+                    "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\n"
+                    "property float y\nproperty float z\nproperty uchar classification\n"
+                    "end_header\n0 0 0 6\n1 0 0 2\n2 0 0 6\n"
+                )
+                tool("open", path=str(classified))
+                assert tool("wait_until_idle", timeout_seconds=60)["idle"]
+                tool("set_class_visible", code=6, visible=False)
+                status = tool("stand")["result"]
+                assert status["sampled_classes"] == [2, 6] and status["hidden_classes"] == [6], status
+                tool("set_class_visible", code=6, visible=True)
+                tool("remove", index=0)
+                assert tool("stand")["result"]["sampled_classes"] == []
                 tool("screenshot", path=str((args.output / "managed-empty.png").resolve()), window=True)
                 process_status = Path(f"/proc/{window.pid}/status")
                 if process_status.is_file():
