@@ -191,8 +191,11 @@ mod tests {
         // The second triangle faces -Z in source coordinates, or -Y in glTF.
         let last = &bytes[offset + 36..offset + 48];
         let decoded: Vec<_> = last
-            .chunks_exact(4)
-            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
             .collect();
         assert_eq!(decoded, [0., -1., 0.]);
 
