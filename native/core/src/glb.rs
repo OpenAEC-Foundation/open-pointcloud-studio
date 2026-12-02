@@ -1,6 +1,8 @@
 //! Binary glTF export for indexed triangle meshes, in metres with Y up.
+use crate::local_fit::{cross, difference, dot};
 use crate::{LoadError, MeshGeometry};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::io::Write;
 
 pub(crate) fn write(
@@ -36,13 +38,11 @@ pub(crate) fn write(
     ];
     let mut attributes = Map::from_iter([("POSITION".into(), json!(0))]);
     let mut offset = 12 * n;
-    let normals = mesh.normals.as_ref().filter(|rows| {
-        !rows.contains(&[0.0; 3])
-            || mesh
-                .triangles
-                .iter()
-                .flatten()
-                .all(|&index| rows[index as usize] != [0.0; 3])
+    let normals = mesh.normals.as_deref().filter(|rows| {
+        mesh.triangles
+            .iter()
+            .flatten()
+            .any(|&index| rows[index as usize] != [0.0; 3])
     });
     for (name, present) in [
         ("NORMAL", normals.is_some()),
@@ -83,15 +83,20 @@ pub(crate) fn write(
         write_vec(out, local(*point))?;
     }
     if let Some(normals) = normals {
-        for &[x, y, z] in normals {
-            let len = length([x, y, z]);
-            // glTF requires unit normals even for vertices outside every triangle.
-            let normal = if len == 0.0 {
-                [0.0, 1.0, 0.0]
+        let replacements = missing_normals(mesh, normals);
+        for (index, &source) in normals.iter().enumerate() {
+            let direction = if source == [0.0; 3] {
+                // A loose vertex or a collapsed face has no geometric direction.
+                replacements
+                    .get(&(index as u32))
+                    .copied()
+                    .unwrap_or([0., 0., 1.])
             } else {
-                [x, z, -y].map(|v| (f64::from(v) / len) as f32)
+                source.map(f64::from)
             };
-            write_vec(out, normal)?;
+            let length = dot(direction, direction).sqrt();
+            let [x, y, z] = direction;
+            write_vec(out, [x, z, -y].map(|v| (v / length) as f32))?;
         }
     }
     if let Some(colors) = &mesh.colors {
@@ -116,13 +121,33 @@ pub(crate) fn write(
     }
     Ok(())
 }
-fn length(normal: [f32; 3]) -> f64 {
-    normal
-        .into_iter()
-        .map(|v| f64::from(v).powi(2))
-        .sum::<f64>()
-        .sqrt()
+
+/// Use the largest adjacent triangle for an unset normal. Oppositely wound
+/// faces may cancel if averaged. Keep every authored direction as supplied.
+fn missing_normals(mesh: &MeshGeometry, normals: &[[f32; 3]]) -> HashMap<u32, [f64; 3]> {
+    let mut replacements = HashMap::new();
+    if !normals.contains(&[0.; 3]) {
+        return replacements;
+    }
+    for face in &mesh.triangles {
+        if face.iter().all(|&i| normals[i as usize] != [0.; 3]) {
+            continue;
+        }
+        let [a, b, c] = face.map(|i| mesh.vertices[i as usize]);
+        let direction = cross(difference(b, a), difference(c, a));
+        let area_squared = dot(direction, direction);
+        if area_squared > 0. {
+            for &index in face.iter().filter(|&&i| normals[i as usize] == [0.; 3]) {
+                let best = replacements.entry(index).or_insert(direction);
+                if area_squared > dot(*best, *best) {
+                    *best = direction;
+                }
+            }
+        }
+    }
+    replacements
 }
+
 fn write_vec(out: &mut impl Write, values: [f32; 3]) -> std::io::Result<()> {
     for value in values {
         out.write_all(&value.to_le_bytes())?;
@@ -165,6 +190,17 @@ mod tests {
         assert_eq!(normals, [1., 0., 0., 0., 0., -1., 0., 1., 0., 0., 1., 0.]);
 
         mesh.triangles.push([1, 2, 3]);
+        let (header, bytes) = export(&mesh);
+        assert!(header["meshes"][0]["primitives"][0]["attributes"]["NORMAL"].is_number());
+        // The second triangle faces -Z in source coordinates, or -Y in glTF.
+        let last = &bytes[offset + 36..offset + 48];
+        let decoded: Vec<_> = last
+            .chunks_exact(4)
+            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+            .collect();
+        assert_eq!(decoded, [0., -1., 0.]);
+
+        mesh.normals.as_mut().unwrap().fill([0.; 3]);
         let (header, _) = export(&mesh);
         assert!(header["meshes"][0]["primitives"][0]["attributes"]
             .get("NORMAL")
@@ -193,6 +229,22 @@ mod tests {
             f32::from_le_bytes(positions[offset..offset + 4].try_into().unwrap())
         };
         assert!((local_x(2) - local_x(1) - 0.001).abs() < 1e-8);
+    }
+
+    #[test]
+    fn missing_normal_uses_the_largest_adjacent_face_in_either_order() {
+        let mut mesh = MeshGeometry {
+            vertices: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 2.]],
+            triangles: vec![[0, 1, 2], [0, 1, 3], [0, 0, 0]],
+            colors: None,
+            normals: Some(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+        };
+        for _ in 0..2 {
+            let filled = missing_normals(&mesh, mesh.normals.as_deref().unwrap());
+            assert_eq!(filled.len(), 1);
+            assert_eq!(filled[&0], [0., -2., 0.]);
+            mesh.triangles.reverse();
+        }
     }
 
     #[test]
