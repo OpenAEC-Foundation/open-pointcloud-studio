@@ -4285,7 +4285,6 @@ impl Studio {
                         "thin_pending": self.thin_pending,
                         "color_mode": self.effective_color_mode().to_string(),
                         "theme": self.ui_theme.key(),
-                        "sampled_classes": self.class_codes(),
                         "hidden_classes": (0..=u8::MAX)
                             .filter(|code| !self.class_visibility.allows(Some(*code)))
                             .collect::<Vec<_>>(),
@@ -4333,6 +4332,7 @@ impl Studio {
                 answer.0["result"]["cad_viewer"] = self.cad_viewer.value();
                 answer.0["result"]["drawing"] = self.drawing.value();
                 answer.0["result"]["drawing_view"] = self.drawing_view.value();
+                answer.0["result"]["sampled_classes"] = json!(self.class_codes());
                 answer.0["result"]["project_browser"] = self.browser_value();
                 answer.0["result"]["view_tabs"] = self.tabs_value();
                 answer.0["result"]["sheets"] = self.layouts_value();
