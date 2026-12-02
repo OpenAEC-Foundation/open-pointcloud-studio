@@ -90,10 +90,19 @@ pub fn read(
                     axes,
                 }),
         );
-        for _ in 0..count {
-            let line = next_line(&mut lines)?
-                .ok_or_else(|| LoadError::InvalidData("truncated PTX point data".into()))?;
+        for point in 1..=count {
+            let line = next_line(&mut lines)?.ok_or_else(|| {
+                LoadError::InvalidData(format!(
+                    "truncated PTX point data in scan {scan}: missing point {point} of {count}"
+                ))
+            })?;
             let values = parse_values(&line, 3)?;
+            if matches!(values.len(), 5 | 6) {
+                let channels = values.len() - 4;
+                return Err(LoadError::InvalidData(format!(
+                    "incomplete PTX color in scan {scan}, point {point} of {count}: found {channels} of 3 RGB values"
+                )));
+            }
             if values[0] == 0.0 && values[1] == 0.0 && values[2] == 0.0 {
                 continue;
             }
@@ -369,6 +378,37 @@ pub(crate) mod tests {
                 [0.0, 0.0, 0.0, 1.0],
             ]));
         }
+    }
+
+    #[test]
+    fn incomplete_point_colors_identify_the_scan_and_grid_position() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("colors.ptx");
+        let header = "1\n2\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n0 0 0 1\n";
+        // An empty grid cell still counts towards the scanner's dimensions.
+        let prefix = format!("{header}1 1 1\n2 2 2 0.5\n{header}0 0 0 0\n");
+        for (row, error) in [
+            (
+                "3 3 3 0.5 10",
+                "incomplete PTX color in scan 2, point 2 of 2: found 1 of 3 RGB values",
+            ),
+            (
+                "3 3 3 0.5 10 20",
+                "incomplete PTX color in scan 2, point 2 of 2: found 2 of 3 RGB values",
+            ),
+            (
+                "",
+                "truncated PTX point data in scan 2: missing point 2 of 2",
+            ),
+        ] {
+            std::fs::write(&path, format!("{prefix}{row}")).unwrap();
+            let err = crate::open(&path, 10).unwrap_err();
+            assert!(err.to_string().contains(error), "{err}");
+        }
+        std::fs::write(&path, format!("{prefix}3 3 3 0.5 10 20 30")).unwrap();
+        let cloud = crate::open(&path, 10).unwrap();
+        assert_eq!(cloud.total_points, 3);
+        assert_eq!(cloud.points[2].rgb, Some([10, 20, 30]));
     }
 
     #[test]

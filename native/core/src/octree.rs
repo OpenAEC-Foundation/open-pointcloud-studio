@@ -1205,11 +1205,11 @@ fn is_ptx(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("ptx"))
 }
 
-// Legacy PTX metadata can describe points placed by an invalid registration matrix.
+// Older PTX readers accepted incomplete colors and invalid registration matrices.
 // Re-read the source once before trusting its preview or attaching its index.
 fn cloud_metadata_version(path: &Path) -> u8 {
     if is_ptx(path) {
-        4
+        5
     } else {
         1
     }
@@ -3579,7 +3579,7 @@ mod tests {
     }
 
     #[test]
-    fn ptx_previews_from_before_transform_validation_require_a_source_read() {
+    fn ptx_previews_from_older_readers_require_a_source_read() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let source = root.join("scan.PTX");
@@ -3599,9 +3599,9 @@ mod tests {
         for path in &paths {
             let header: serde_json::Value =
                 serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            assert_eq!(header["version"], 4);
+            assert_eq!(header["version"], 5);
         }
-        for old_version in [1, 2, 3] {
+        for old_version in 1..5 {
             for path in &paths {
                 let mut header: serde_json::Value =
                     serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
