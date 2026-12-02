@@ -16710,7 +16710,9 @@ mod editing_tests {
     fn mesh_normals_follow_nonuniform_and_reflected_scale() {
         let normal = [std::f32::consts::FRAC_1_SQRT_2; 2];
         let transformed =
-            transformed_mesh_normals(&[[normal[0], normal[1], 0.0]], [2.0, 1.0, 1.0]).unwrap();
+            transformed_mesh_normals(&[[normal[0], normal[1], 0.0], [0.; 3]], [2.0, 1.0, 1.0])
+                .unwrap();
+        assert_eq!(transformed[1], [0.; 3]);
         assert!((transformed[0][0] - 0.447_213_6).abs() < 1e-5);
         assert!((transformed[0][1] - 0.894_427_2).abs() < 1e-5);
         assert_eq!(

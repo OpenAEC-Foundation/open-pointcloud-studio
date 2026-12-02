@@ -45,6 +45,11 @@ impl CloudTransform {
         {
             return None;
         }
+        // Preserve the missing-normal marker so mesh export can fill just
+        // this vertex from the transformed faces.
+        if source == [0.; 3] {
+            return Some(source);
+        }
         let orientation = if self
             .scale
             .iter()
