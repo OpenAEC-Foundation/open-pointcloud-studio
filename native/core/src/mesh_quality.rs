@@ -88,15 +88,32 @@ pub fn mesh_source_deviation(
         .ok_or_else(|| crate::LoadError::InvalidData("mesh has no indexable triangles".into()))?;
     let mut points = Vec::with_capacity(DEVIATION_CHUNK);
     let mut distances = Vec::new();
+    let mut batch = Vec::with_capacity(DEVIATION_CHUNK);
+    let mut measure_batch = |points: &[[f64; 3]]| -> Result<(), crate::LoadError> {
+        batch.clear();
+        measure_points(&index, points, &mut batch);
+        // Only the accumulated distances grow with the scan. Reserve before appending.
+        distances.try_reserve(batch.len()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::OutOfMemory,
+                format!(
+                    "not enough memory to store mesh deviations for {} points; try a smaller scan section or free more memory",
+                    distances.len().saturating_add(batch.len())
+                ),
+            )
+        })?;
+        distances.extend_from_slice(&batch);
+        Ok(())
+    };
     crate::visit_points(source, &mut |point| {
         points.push(point.xyz);
         if points.len() == DEVIATION_CHUNK {
-            measure_points(&index, &points, &mut distances);
+            measure_batch(&points)?;
             points.clear();
         }
         Ok(())
     })?;
-    measure_points(&index, &points, &mut distances);
+    measure_batch(&points)?;
     if distances.is_empty() {
         return Err(crate::LoadError::InvalidData(
             "no finite source points to measure".into(),
