@@ -54,6 +54,10 @@ Een taak loopt door als je de kaart sluit: de knop **Mesh** blijft dan gemarkeer
 
 Open een geëxporteerde GLB in Blender 5.3 via **File → Import → glTF 2.0**. Kies in de instellingen van de weergave **Solid** bij het kleurtype **Attribute** om de oorspronkelijke vertexkleuren te zien.
 
+Wil je een Studio-GLB weer openen in Studio, selecteer dan de geïmporteerde mesh in Blender en kies **File → Export → Stanford PLY**. Exporteer alleen het geselecteerde object, gebruik Y als voorwaartse as en Z als verticale as, neem de vertexnormalen mee en kies sRGB voor de vertexkleuren. Open de PLY in Studio. Bewaar de oorspronkelijke GLB voor de exacte weergave. Bij de omzetting kunnen vertexkleuren iets veranderen en kunnen aangepaste normalen verloren gaan.
+
+Bewaar bij een Studio-mesh op landmeetkundige coördinaten de verplaatsing apart. Selecteer de geïmporteerde mesh, voer in de Python Console van Blender `tuple(bpy.context.active_object.location)` in en kopieer alle drie de waarden. Ga terug naar de 3D Viewport en druk in Object Mode op **Alt+G** om de locatie op nul te zetten voordat je de PLY exporteert. Open de PLY in Studio en geef de gekopieerde XYZ-waarden als de array `offset` mee aan het desktop-API-commando `translate`. Zo blijven kleine details dicht bij de oorsprong terwijl Blender de coördinaten met enkele precisie in de PLY schrijft.
+
 ![De kaart Puntenwolk meshen op de stap Methode met de vier methoden Gesloten mesh, Terreinmesh, 3D-oppervlak en Vlakken, en daaronder waar het op werkt: de actieve scan rooms.e57, de snedebox en de selectie](https://raw.githubusercontent.com/OpenAEC-Foundation/open-pointcloud-studio/main/docs/wiki/images/mesh-methoden.png)
 
 De resolutie, puntdichtheid en ruis bepalen de kwaliteit en rekentijd. **Vlakken** levert herkende geometrie; het is een andere uitkomst dan een doorlopend driehoeksmesh. [De uitgebreide gids](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/blob/main/docs/guide.md#mesh-pointcloud) beschrijft de grenzen van de methoden.
