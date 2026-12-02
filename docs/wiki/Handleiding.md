@@ -26,6 +26,13 @@ De knop **Weergave** onder de **kijkkubus**, rechtsboven in de 3D-weergave, open
 
 Klik links in de projectbrowser op een scan om die actief te maken; de eigenschappen van die scan verschijnen rechts. Voor scans vanaf één miljoen punten maakt de app een herbruikbare octree-index op schijf. De 3D-weergave leest uit die index detail voor de huidige camera. De zichtbare scanlagen delen het ingestelde aantal **Punten in beeld**. Verberg andere lagen om de actieve scan meer van dit budget te geven. Bij **Eigenschappen → Algemeen → In beeld** zie je hoeveel punten van de actieve scan voor de huidige weergave zijn geladen. Dat maakt ook scans van vele gigabytes hanteerbaar, afhankelijk van opslag, RAM en GPU. Een ongewijzigd bestand gebruikt bij een volgende opening de bestaande index.
 
+**Alle punten in een deel van een grote scan bekijken**
+
+1. Selecteer de scan in de Projectbrowser en zet de snedebox om het gebied dat je wilt bekijken.
+2. Kies **Bestand → Snedebox exporteren…** en sla de uitsnede op als een nieuw LAZ-bestand. Studio leest daarvoor de bronpunten binnen de box, ook als je maar een deel ervan op het scherm ziet.
+3. Open de LAZ als enige scan. Kies bij **Weergave → Punten in beeld** een waarde boven de tien miljoen die ook minstens gelijk is aan het aantal punten in de uitsnede. Bevat de uitsnede meer dan 50 miljoen punten, exporteer dan een kleinere box.
+4. Kies zo nodig **Index → Index bouwen** en druk op **F** voor **Alles tonen**. Selecteer de scan zodra het laden klaar is. Staat de hele uitsnede in beeld, zonder bewerkingen of verborgen klassen, dan kun je bij **Eigenschappen → Algemeen** controleren of **In beeld** gelijk is aan **Bronpunten**. Dan zijn alle punten van de uitsnede geladen.
+
 ## 3. Punten selecteren en meten
 
 Klik op een punt om het te selecteren of sleep een rechthoek rond een gebied. De groep SELECTIE heeft **Selecteer** (punt kiezen), **Vak selecteren**, **Selectie wissen**, **Geselecteerde punten verwijderen** en **Selectie exporteren**. **Rechtsklik** in de 3D-weergave opent het contextmenu. **Escape** verlaat het actieve gereedschap en heft ook de selectie op. **Delete** verbergt geselecteerde punten; **Ctrl+Z** en **Ctrl+Y** maken de laatste verwijdering of fotokleuring ongedaan of herhalen die.
