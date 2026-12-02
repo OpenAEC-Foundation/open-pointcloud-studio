@@ -159,6 +159,13 @@ See [index storage](#index-storage) to estimate disk use or select another volum
 
 The budget is a ceiling: a view that needs fewer points gets fewer. With the section box on, what the box shows stays within the budget as well, while the points of the view outside the box stay on the graphics card without being drawn, so that switching the box off shows them at once; up to about twice the budget is then held in memory and on the graphics card. See [Section box](#section-box).
 
+**To inspect every point in part of a large scan**
+
+1. Select the scan in the Project Browser and fit the section box around the area you need.
+2. Choose **File → Export section box…** and save a new LAZ file. Studio reads the source points inside the box even when the current view shows only a sample.
+3. Open the LAZ as the only scan. Set **Display → Points in view** above ten million and at least as high as the number of points in the crop. If the crop has more than 50 million points, export a smaller box.
+4. Choose **Index → Build index** if needed, then press **F** to frame the crop. When loading finishes, select the scan and compare **Properties → General → View sample** with **Source points**. With the whole crop in view and no edits or hidden classes, equal counts confirm that all its points are loaded.
+
 Points are drawn as small lit spheres. Close by they grow a little on screen so that their shading stays visible.
 
 Under **CLASSES** the project panel lists the classification codes that occur in the open clouds, with the standard LAS names. Each can be shown or hidden like a layer. A hidden class is also left out of selections and meshes.
