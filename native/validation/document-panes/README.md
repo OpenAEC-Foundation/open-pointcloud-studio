@@ -57,6 +57,15 @@ Run the two-pane probe with `--recover-photo-window --linked` to exercise a
 missing screen. Monitor placement on Wayland, Windows and macOS and physical
 multi-monitor verification remain open in #16.
 
+To check a covered photo window on Linux, start Studio under labwc with
+two virtual outputs and Mesa lavapipe selected via `VK_DRIVER_FILES`.
+Maximise the model window on the first output and move the detached photo
+to the second. Disable the second output with `wlr-randr`. Check that the
+photo is visible on the first output with its camera and blend intact.
+Close the photo to dock it, detach it again, then bring the maximised model
+in front of it and close the model. Both windows and the process should
+exit without bringing the photo back to the front.
+
 The recorded 2026-11-06 run passed 785 native tests (9 explicitly ignored),
 workspace/all-target Clippy with warnings denied and a full workspace build.
 The real station check used the 471-point BLK2GO section fixture, SHA-256
