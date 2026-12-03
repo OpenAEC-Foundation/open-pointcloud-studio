@@ -22,7 +22,7 @@ The Linux packages also carry a build attestation, kept by GitHub. With the GitH
 
 ### What Linux needs
 
-A C library of version 2.35 or newer and the C++ runtime of GCC 12 or newer, which Open CAD Studio uses (Ubuntu 22.04, Debian 12, Fedora 36 or later have both), X11 or Wayland, and a Vulkan driver or OpenGL ES 3 through EGL. File dialogs use the desktop portal, or `zenity` where there is none. The `.deb` installs what it needs.
+Studio needs a C library of version 2.35 or newer and X11 or Wayland. The bundled Open CAD Studio needs the C++ runtime of GCC 12 or newer. Ubuntu 22.04, Debian 12, Fedora 36 and later versions supply both runtimes. The 3D view requires a Vulkan driver. On Debian and Ubuntu, `mesa-vulkan-drivers` includes the lavapipe software renderer. File dialogs use the desktop portal, or `zenity` where there is none.
 
 A downloaded AppImage is not executable yet. Make it so once, with `chmod +x open-pointcloud-studio_@VERSION@_amd64.AppImage` or in the file manager under Properties > Permissions, and then start it. It needs FUSE to mount itself (`fusermount3` or `fusermount`); without it, start it as `./open-pointcloud-studio_@VERSION@_amd64.AppImage --appimage-extract-and-run`.
 
