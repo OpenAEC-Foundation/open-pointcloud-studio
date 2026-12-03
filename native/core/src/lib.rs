@@ -25,6 +25,7 @@ mod export;
 mod glb;
 pub mod grid2d;
 mod las_crs;
+mod las_output;
 pub mod local_fit;
 mod mesh_formats;
 mod mesh_photo;

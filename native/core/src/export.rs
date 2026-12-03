@@ -150,37 +150,6 @@ fn copy_full_source(cloud: &PointCloud, destination: &Path) -> Result<(), LoadEr
     Ok(())
 }
 
-/// Finalize the temporary LAS/LAZ with the extrema a reader gets from its records.
-pub(crate) fn finish_las_writer(mut writer: las::Writer<fs::File>) -> Result<(), LoadError> {
-    if let Err(error) = writer.close() {
-        // las-rs retries close in Drop and panics if it fails again.
-        std::mem::forget(writer);
-        return Err(error.into());
-    }
-    if writer.header().number_of_points() == 0 {
-        return Ok(());
-    }
-
-    // las-rs rounds the header outwards but rounds records to the nearest grid
-    // coordinate. Rounding the six original extrema as records avoids a second scan.
-    let bounds = writer.header().bounds();
-    let grid = *writer.header().transforms();
-    let stored = |coordinate, transform: las::Transform| -> Result<f64, las::Error> {
-        Ok(transform.direct(transform.inverse(coordinate)?))
-    };
-    let mut file = writer.into_inner()?;
-    let mut header = las::raw::Header::read_from(&mut file)?;
-    header.min_x = stored(bounds.min.x, grid.x)?;
-    header.max_x = stored(bounds.max.x, grid.x)?;
-    header.min_y = stored(bounds.min.y, grid.y)?;
-    header.max_y = stored(bounds.max.y, grid.y)?;
-    header.min_z = stored(bounds.min.z, grid.z)?;
-    header.max_z = stored(bounds.max.z, grid.z)?;
-    file.rewind()?;
-    header.write_to(file)?;
-    Ok(())
-}
-
 fn reencode_las_full(
     cloud: &PointCloud,
     destination: &Path,
@@ -213,9 +182,8 @@ fn reencode_las_full(
     builder.vlrs.retain(|vlr| {
         !(vlr.record_id == 22204 && vlr.user_id.eq_ignore_ascii_case("laszip encoded"))
     });
-    let options = las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes);
     let mut writer =
-        las::Writer::with_options(temporary.reopen()?, builder.into_header()?, options)?;
+        crate::las_output::LasOutput::new(temporary.reopen()?, builder.into_header()?)?;
     let read_result = (|| {
         let mut count = 0u64;
         let batch_limit = if format == ExportFormat::Laz {
@@ -238,7 +206,7 @@ fn reencode_las_full(
         }
         Ok::<u64, LoadError>(count)
     })();
-    let close_result = finish_las_writer(writer);
+    let close_result = writer.finish();
     let count = read_result?;
     close_result?;
     if count != cloud.total_points || SourceStamp::read(&cloud.path)? != expected_stamp {
@@ -1669,9 +1637,8 @@ pub fn merge_las_map_count(
         first.transforms().y,
         first.transforms().z,
     ];
-    let options = las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes);
     let mut writer =
-        las::Writer::with_options(temporary.reopen()?, builder.into_header()?, options)?;
+        crate::las_output::LasOutput::new(temporary.reopen()?, builder.into_header()?)?;
     let output_limit = if format == ExportFormat::Laz {
         PARALLEL_LAZ_BATCH_POINTS
     } else {
@@ -1740,7 +1707,7 @@ pub fn merge_las_map_count(
         progress(processed, total_points, written)?;
         Ok(())
     })();
-    let close_result = finish_las_writer(writer);
+    let close_result = writer.finish();
     stream_result?;
     close_result?;
     temporary
@@ -1757,7 +1724,7 @@ fn export_las_map_count(
     expected_stamp: SourceStamp,
     mut map: impl FnMut(u64, Point) -> Option<Point>,
 ) -> Result<u64, LoadError> {
-    use las::{point::Format, Builder, Color, Point as LasPoint, Transform, Vector, Writer};
+    use las::{point::Format, Builder, Color, Point as LasPoint, Transform, Vector};
 
     let parent = destination
         .parent()
@@ -1824,8 +1791,8 @@ fn export_las_map_count(
         y: transforms[1],
         z: transforms[2],
     };
-    let options = las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes);
-    let mut writer = Writer::with_options(temporary.reopen()?, builder.into_header()?, options)?;
+    let mut writer =
+        crate::las_output::LasOutput::new(temporary.reopen()?, builder.into_header()?)?;
     let batch_limit = if format == ExportFormat::Laz {
         PARALLEL_LAZ_BATCH_POINTS
     } else {
@@ -1924,7 +1891,7 @@ fn export_las_map_count(
         }
         Ok(())
     });
-    let close_result = finish_las_writer(writer);
+    let close_result = writer.finish();
     stream_result?;
     close_result?;
     if source_count != cloud.total_points {
