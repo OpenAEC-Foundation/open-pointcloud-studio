@@ -743,7 +743,20 @@ While the active scan holds a mesh, Properties has a **Surface mesh** section. T
 
 A mesh file can hold the same corner more than once: one vertex per face, or one per material colour of an OBJ file. For a mesh that was opened from a file, vertices at exactly the same position therefore count as one for these two figures, so a closed surface shows no open edges however the file numbers its vertices, and the same mesh gives the same figures in every format. Parts that touch in such a position are one part, as buildings from 3D BAG that share a corner are. **Vertices** stays the number the mesh holds.
 
-These figures say how the triangles hang together. They do not say how far the mesh lies from the points. Only a closed mesh measures that distance; the Run step of Mesh Pointcloud gives it, and Properties adds it under **Surface mesh** for as long as the scan holds that mesh.
+The closed mesh also measures distances during generation. The Run step and **Surface mesh** in Properties show that report.
+
+### Checking a terrain mesh after deleting points
+
+**Export mesh…** saves the terrain mesh currently attached to the scan. After deleting points, choose **Terrain mesh → Run again** to rebuild it from the remaining points before exporting.
+
+To measure how closely a terrain mesh follows the edited scan, use **File → Export full resolution…** to save the remaining points as `edited.las`. You can then build and check the terrain directly from that file, keeping the scan and mesh in the same coordinate system.
+
+```sh
+open-pointcloud-studio --mesh edited.las terrain.obj
+open-pointcloud-studio --mesh-deviation edited.las terrain.obj
+```
+
+In the JSON report, `samples` is the number of scan points measured. Each distance runs from a point to the nearest triangle. The report gives the mean, 95th percentile and maximum in the scan’s coordinate units. Points on trees or buildings also count when they remain in a terrain scan.
 
 ### Saving a mesh
 

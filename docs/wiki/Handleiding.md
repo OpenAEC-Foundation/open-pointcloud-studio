@@ -84,6 +84,17 @@ Klik **Mesh** in de groep OPPERVLAK en kies de methode die bij je scan past: **G
 
 Een taak loopt door als je de kaart sluit: de knop **Mesh** blijft dan gemarkeerd en opent de kaart weer op de stap **Uitvoeren**. De strook boven het model toont de stap van een gesloten mesh of een vlakkenherkenning; **Eigenschappen** toont de voortgang van een terreinmesh of 3D-oppervlak. Controleer het resultaat en sla een mesh op met **Mesh exporteren…** als OBJ, PLY, STL, GLB, DXF, DWG of IFC. Kies voor binair glTF een bestandsnaam die eindigt op `.glb`, bijvoorbeeld `kamer.glb`. **Oppervlak textureren…** schrijft een mesh met kleuren als OBJ met een MTL-bestand en PNG-textuurpagina's.
 
+**Terreinmesh na het verwijderen van punten.** Met **Mesh exporteren…** sla je de terreinmesh op die al bij de scan hoort. Kies na een verwijdering **Terreinmesh → Opnieuw uitvoeren** om de mesh uit de overgebleven punten te berekenen.
+
+Wil je de afstand tot het terrein meten? Sla de overgebleven punten via **Bestand → Volledige resolutie exporteren…** op als `bewerkt.las`. Met deze twee opdrachten maak en controleer je de terreinmesh in hetzelfde coördinatenstelsel als die scan.
+
+```sh
+open-pointcloud-studio --mesh bewerkt.las terrein.obj
+open-pointcloud-studio --mesh-deviation bewerkt.las terrein.obj
+```
+
+Het JSON-rapport geeft het aantal gemeten scanpunten (`samples`) en de gemiddelde, 95e-percentiel- en maximale afstand tot de dichtstbijzijnde driehoek, in de eenheid van de scan. Ook punten op bomen of gebouwen tellen mee als die nog in de scan zitten.
+
 Open een geëxporteerde GLB in Blender 5.3 via **File → Import → glTF 2.0**. Kies in de instellingen van de weergave **Solid** bij het kleurtype **Attribute** om de oorspronkelijke vertexkleuren te zien.
 
 Wil je een Studio-GLB weer openen in Studio, selecteer dan de geïmporteerde mesh in Blender en kies **File → Export → Stanford PLY**. Exporteer alleen het geselecteerde object, gebruik Y als voorwaartse as en Z als verticale as, neem de vertexnormalen mee en kies sRGB voor de vertexkleuren. Open de PLY in Studio. Bewaar de oorspronkelijke GLB voor de exacte weergave. Bij de omzetting kunnen vertexkleuren iets veranderen en kunnen aangepaste normalen verloren gaan.
