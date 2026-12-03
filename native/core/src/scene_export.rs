@@ -232,10 +232,11 @@ pub fn write_las_scene(
     let result = (|| -> Result<(), LoadError> {
         for (index, source) in sources.iter().enumerate() {
             let mut ordinal = 0;
-            let mut write_point = |point: Point, overlap: bool| {
+            let mut write_point = |point: Point, las_point: Option<&las::Point>| {
                 if include(index, ordinal, &point) {
                     let p = source.transform.xyz(point.xyz);
                     let class = point.classification.unwrap_or(0);
+                    let overlap = las_point.is_some_and(|p| p.is_overlap);
                     if legacy_geotiff && class > 31 {
                         return Err(LoadError::InvalidData("this GeoTIFF CRS needs a WKT conversion before merging classifications above 31 into LAS".into()));
                     }
@@ -254,6 +255,9 @@ pub fn write_las_scene(
                         } else {
                             class
                         })?,
+                        is_synthetic: las_point.is_some_and(|p| p.is_synthetic),
+                        is_key_point: las_point.is_some_and(|p| p.is_key_point),
+                        is_withheld: las_point.is_some_and(|p| p.is_withheld),
                         is_overlap: overlap || class == 12,
                         gps_time: Some(0.),
                         color: rgb.then(|| {
@@ -280,9 +284,11 @@ pub fn write_las_scene(
                 Ok(())
             };
             if crate::ops::is_las(&source.cloud.path) {
-                crate::read_las(&source.cloud.path, &mut write_point)?;
+                crate::read_las(&source.cloud.path, &mut |point, record| {
+                    write_point(point, Some(record))
+                })?;
             } else {
-                crate::visit_points(&source.cloud.path, &mut |point| write_point(point, false))?;
+                crate::visit_points(&source.cloud.path, &mut |point| write_point(point, None))?;
             }
             if ordinal != source.cloud.total_points {
                 return Err(LoadError::InvalidData("source point count changed".into()));
@@ -608,6 +614,69 @@ pub fn write_e57_scene(
 mod tests {
     use super::*;
     use crate::{photo_edits::PhotoEdits, FilePhoto, PhotoProjection, ScanImageFormat};
+
+    #[test]
+    fn normalized_las_scene_keeps_classification_flags_per_source_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("point.xyz");
+        std::fs::write(&text, "20 0 0\n").unwrap();
+        for (version, format, combinations) in [((1, 2), 3, 8), ((1, 4), 7, 16)] {
+            let input = dir.path().join("flags.las");
+            let mut builder = las::Builder::from(version);
+            builder.point_format = las::point::Format::new(format).unwrap();
+            let header = builder.into_header().unwrap();
+            let mut writer = las::Writer::from_path(&input, header).unwrap();
+            for bits in 0..combinations {
+                writer
+                    .write_point(las::Point {
+                        x: f64::from(bits),
+                        classification: las::point::Classification::Ground,
+                        is_synthetic: bits & 1 != 0,
+                        is_key_point: bits & 2 != 0,
+                        is_withheld: bits & 4 != 0,
+                        is_overlap: bits & 8 != 0,
+                        gps_time: Some(0.0),
+                        color: Some(las::Color::default()),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+            writer.close().unwrap();
+            let clouds = [&input, &text].map(|path| crate::open(path, 100).unwrap());
+            let sources = clouds.each_ref().map(|cloud| SceneSource {
+                cloud,
+                transform: Default::default(),
+            });
+            for (file, compressed) in [("merged.las", false), ("merged.laz", true)] {
+                let output = dir.path().join(file);
+                write_las_scene(
+                    &sources,
+                    &output,
+                    compressed,
+                    &mut |_, _, _| true,
+                    &mut |_, _| Ok(()),
+                )
+                .unwrap();
+                let mut reader = las::Reader::from_path(output).unwrap();
+                for bits in 0..combinations {
+                    let p = reader.read_point().unwrap().unwrap();
+                    assert_eq!(p.classification, las::point::Classification::Ground);
+                    assert_eq!(
+                        (p.is_synthetic, p.is_key_point, p.is_withheld, p.is_overlap),
+                        (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0)
+                    );
+                }
+                let text_point = reader.read_point().unwrap().unwrap();
+                assert!(
+                    !text_point.is_synthetic
+                        && !text_point.is_key_point
+                        && !text_point.is_withheld
+                        && !text_point.is_overlap
+                );
+                assert!(reader.read_point().unwrap().is_none());
+            }
+        }
+    }
 
     #[test]
     fn normalized_las_scene_refuses_to_discard_extra_bytes() {
