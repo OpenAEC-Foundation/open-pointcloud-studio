@@ -713,6 +713,36 @@ fn release_own_console() {
 #[cfg(not(windows))]
 fn release_own_console() {}
 
+/// On Wayland, lavapipe's FIFO presentation can block the UI thread when
+/// another Studio window covers the surface awaiting a frame callback.
+#[cfg(target_os = "linux")]
+fn configure_wayland_presentation() {
+    use std::env;
+
+    if env::var_os("ICED_PRESENT_MODE").is_some()
+        || !["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
+    {
+        return;
+    }
+    let Some(drivers) = env::var_os("VK_DRIVER_FILES").or_else(|| env::var_os("VK_ICD_FILENAMES"))
+    else {
+        return;
+    };
+    let mut manifests = env::split_paths(&drivers);
+    let Some(manifest) = manifests.next() else {
+        return;
+    };
+    let name = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if manifests.next().is_none() && name.starts_with("lvp_icd.") && name.ends_with(".json") {
+        env::set_var("ICED_PRESENT_MODE", "no_vsync");
+    }
+}
+
 fn main() -> iced::Result {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
@@ -1086,6 +1116,9 @@ fn main() -> iced::Result {
         eprintln!("Managed configuration: {error}");
         std::process::exit(2);
     }
+    // Set renderer defaults before starting the API or graphics threads.
+    #[cfg(target_os = "linux")]
+    configure_wayland_presentation();
     let api = match native_api::start(requested_port) {
         Ok(api) => Some(api),
         Err(error) => {
