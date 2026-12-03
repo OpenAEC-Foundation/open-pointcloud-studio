@@ -111,7 +111,7 @@ pub fn write_las_scene(
     include: &mut dyn FnMut(usize, u64, &Point) -> bool,
     progress: &mut dyn FnMut(u64, u64) -> Result<(), LoadError>,
 ) -> Result<u64, LoadError> {
-    use las::{Builder, Color, Transform, Vector, Writer};
+    use las::{Builder, Color, Transform, Vector};
     if sources.is_empty() {
         return Err(LoadError::InvalidData("choose at least one scan".into()));
     }
@@ -194,11 +194,8 @@ pub fn write_las_scene(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temporary = tempfile::NamedTempFile::new_in(parent)?;
-    let mut writer = Writer::with_options(
-        temporary.reopen()?,
-        builder.into_header()?,
-        las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes),
-    )?;
+    let mut writer =
+        crate::las_output::LasOutput::new(temporary.reopen()?, builder.into_header()?)?;
     let mut batch = Vec::with_capacity(400_000);
     let mut processed = 0;
     let mut written = 0;
@@ -260,7 +257,7 @@ pub fn write_las_scene(
         progress(processed, total)?;
         Ok(())
     })();
-    let closed = crate::export::finish_las_writer(writer);
+    let closed = writer.finish();
     result?;
     closed?;
     for source in sources {
