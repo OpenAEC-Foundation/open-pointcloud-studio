@@ -760,9 +760,9 @@ jobs:
       # draws, not that it works with any particular graphics driver.
       - name: Window test of the installed application
         run: |
-          mkdir -p screenshots
+          mkdir -p "$RUNNER_TEMP/package-screenshots"
           xvfb-run -a -s '-screen 0 1440x900x24' python3 native/packaging/gui-smoke.py \
-            /usr/bin/open-pointcloud-studio --version "$NUMBER" --screenshot "screenshots/deb-$ARCH.png"
+            /usr/bin/open-pointcloud-studio --version "$NUMBER" --screenshot "$RUNNER_TEMP/package-screenshots/deb-$ARCH.png"
       # The installed server as an MCP client outside the project sees it,
       # with the reference Python SDK of the protocol; its record goes to
       # the summary.
@@ -802,19 +802,19 @@ jobs:
         run: |
           xvfb-run -a -s '-screen 0 1440x900x24' python3 native/packaging/gui-smoke.py \
             "packages/open-pointcloud-studio_${NUMBER}_${ARCH}.AppImage" --version "$NUMBER" \
-            --screenshot "screenshots/appimage-$ARCH.png"
+            --screenshot "$RUNNER_TEMP/package-screenshots/appimage-$ARCH.png"
       - name: Managed native app on Wayland without a GPU or FUSE
         run: |
           bash native/packaging/managed-wayland-smoke.sh \
-            "$RUNNER_TEMP/appimage/squashfs-root/AppRun" "screenshots/managed-$ARCH"
+            "$RUNNER_TEMP/appimage/squashfs-root/AppRun" "$RUNNER_TEMP/package-screenshots/managed-$ARCH"
           bash native/packaging/managed-wayland-smoke.sh \
-            "$RUNNER_TEMP/appimage/squashfs-root/AppRun" "screenshots/managed-paused-$ARCH" --paused-access
+            "$RUNNER_TEMP/appimage/squashfs-root/AppRun" "$RUNNER_TEMP/package-screenshots/managed-paused-$ARCH" --paused-access
       - name: Keep the managed AppImage measurement for release notes
         uses: actions/upload-artifact@v4
         with:
           name: managed-linux-${{ matrix.arch }}
           overwrite: true
-          path: screenshots/managed-${{ matrix.arch }}/result.json
+          path: ${{ runner.temp }}/package-screenshots/managed-${{ matrix.arch }}/result.json
           if-no-files-found: error
       - name: Start the archive binary
         run: |
@@ -828,7 +828,7 @@ jobs:
         if: always()
         with:
           name: screenshots-linux-${{ matrix.arch }}
-          path: screenshots
+          path: ${{ runner.temp }}/package-screenshots
           if-no-files-found: ignore
 
   verify-macos:
@@ -931,24 +931,24 @@ jobs:
         if: matrix.window
         continue-on-error: true
         run: |
-          mkdir -p screenshots
+          mkdir -p "$RUNNER_TEMP/package-screenshots"
           python3 native/packaging/gui-smoke.py \
             "$RUNNER_TEMP/Applications/Open Pointcloud Studio.app/Contents/MacOS/open-pointcloud-studio" \
-            --version "$NUMBER" --screenshot screenshots/macos.png
+            --version "$NUMBER" --screenshot "$RUNNER_TEMP/package-screenshots/macos.png"
       # The only test of a file handed over by the system instead of on the
       # command line, as a double click or "Open With" does.
       - name: Window test of opening a document
         if: matrix.window
         continue-on-error: true
         run: |
-          mkdir -p screenshots
+          mkdir -p "$RUNNER_TEMP/package-screenshots"
           python3 native/packaging/gui-smoke.py \
             "$RUNNER_TEMP/Applications/Open Pointcloud Studio.app/Contents/MacOS/open-pointcloud-studio" \
-            --version "$NUMBER" --screenshot screenshots/macos-open-document.png \
+            --version "$NUMBER" --screenshot "$RUNNER_TEMP/package-screenshots/macos-open-document.png" \
             --open-with "$RUNNER_TEMP/Applications/Open Pointcloud Studio.app"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.window
         with:
           name: screenshots-macos-${{ matrix.half }}
-          path: screenshots
+          path: ${{ runner.temp }}/package-screenshots
           if-no-files-found: ignore
