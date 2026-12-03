@@ -49,6 +49,15 @@ Write the path out: most clients do not fill in `%LOCALAPPDATA%` or `~`. In
 JSON every backslash of a Windows path is written twice:
 `"C:\\Program Files\\Open Pointcloud Studio\\open-pointcloud-studio.exe"`.
 
+For Claude Code, run these commands from the project where you want to use Studio. Substitute the installed executable path from the table. The local scope keeps the entry private to this project.
+
+```sh
+claude mcp add --transport stdio --scope local open-pointcloud-studio -- /usr/bin/open-pointcloud-studio --mcp
+claude mcp get open-pointcloud-studio
+```
+
+A connected status confirms the stdio server started. To check that it reaches the intended Studio window, open a scan there and ask Claude Code to call the Studio `status` tool and report the active file and its point count. See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
 A development build works the same way:
 `cargo run -p open-pointcloud-studio-native -- --mcp` from `native/`, or the
 built `target/release/open-pointcloud-studio --mcp`.
@@ -264,7 +273,7 @@ follows when that view is restored.
 | `select_face` | optional `id` (a number from `list_faces`, or null) | Highlights a face in the viewport and in the list in Properties, or takes the highlight off |
 | `export_faces` | `path` (`.json`, `.obj`, `.dxf`, `.dwg` or `.ifc`), optional `wait_seconds` | Saves the faces of the active layer in the format of the extension; job |
 | `clear_faces` | — | Removes the faces of the active layer |
-| `export` | `path`, optional `wait_seconds` | Exports the active layer; job |
+| `export` | `path`, optional `expected_source`, `wait_seconds` | Exports the active layer. Supplying the expected source path checks which layer is active before the job starts. |
 | `export_section` | `path`, optional `wait_seconds` | Exports the section box; job |
 | `export_selection` | `path`, optional `wait_seconds` | Exports the selected points; job |
 | `export_minus_selection` | `path`, optional `wait_seconds` | Exports all but the selected points; job |
@@ -461,5 +470,11 @@ for fields and units.
 ## Managed native HTTP transport
 
 `--mcp-http` uses the desktop server's existing tool table, schemas and operations. It provides stateful Streamable HTTP on `POST /mcp`; JSON replies are supported, and `GET /mcp` returns 405 because no unsolicited SSE stream is provided. Initialize first, retain the returned `Mcp-Session-Id`, and end the session with DELETE. HTTP names have the `pointcloud_` prefix plus the `pointcloud_stand`/`pointcloud_opslaan` aliases. Stdio names and behavior are unchanged.
+
+To prepare a new Docs version, open the mounted input with `pointcloud_open` and wait for `pointcloud_wait_until_idle`. Pass the intended mounted input path as `expected_source` and a separate absolute output `path` to `pointcloud_opslaan` (for example, `{"expected_source":"/openaec/survey.pts","path":"/openaec/next.xyz"}`). The window checks the active scan before starting the save. If an import failed or another layer became active, a mismatch returns an error and preserves the destination. On versions whose tool schema lacks `expected_source`, check the active layer and its path with `pointcloud_stand` before saving. A successful `pointcloud_opslaan` submission returns a `job_id`. Pass that ID to `pointcloud_wait_for_job` and collect the file at `job.path` only when `job.state` is `complete`. A timeout means the host can wait again for the same job. A failed save must not publish a new version. The host handles the Docs version ID and upload. A save to the active source path fails in v2026.48.0.
+
+For a classified subset, read `result.sampled_classes` from `pointcloud_stand` to see the codes in the open layers’ previews. Use `pointcloud_set_class_visible` to change the filter. With the intended scan active, call `pointcloud_select_world` with the box bounds, wait for the selection job, then use `pointcloud_export_selection` to stage the selected records. Use `pointcloud_export_section` for a spatial crop. `pointcloud_opslaan` saves the full active layer with its point edits, including points outside the current view filters.
+
+Keep each mounted Docs revision at its own path for as long as its layer is open, for example `/openaec/doc-17/v3/survey.las` and `/openaec/doc-17/v4/survey.las`. In v2026.48.0, replacing the open input while preserving its size and modification time can apply the pending edits to the replacement. When the Linux exporter detects the replacement, the job reports `source changed since loading`. Open the intended revision and review its edits before submitting a fresh save.
 
 Configure `OPENAEC_MCP_POORT`, `OPENAEC_MCP_GEHEIM` and optionally `OPENAEC_MCP_ADRES`; see the repository README for authentication, internal-network deployment, managed window settings and the shared `XDG_CONFIG_HOME`. Sessions expire after 30 idle minutes and are limited to 16. At most eight HTTP tool calls are admitted at once, and a session serializes tool calls. Cancellation notifications can be handled while a tool waits. Request bodies are limited to 1 MiB. This desktop transport is distinct from the smaller headless cloud API's MCP endpoint.

@@ -79,17 +79,86 @@ def tool(name, **arguments):
     return json.loads(next(item["text"] for item in reply["content"] if item["type"] == "text"))
 
 
+def save_to(path, expected_points, *, expected_source=None):
+    arguments = {"path": str(path)}
+    if expected_source is not None:
+        arguments["expected_source"] = str(expected_source)
+    submitted = tool("opslaan", **arguments)
+    reply = tool("wait_for_job", id=submitted["job_id"], timeout_seconds=60)
+    assert not reply["timed_out"], reply
+    job = reply["job"]
+    assert job["state"] == "complete" and job["path"] == str(path), job
+    assert job["points"] == expected_points, job
+    return job["points"]
+
+
+def xyz_coordinates(path):
+    rows = [tuple(map(float, line.split())) for line in path.read_text().splitlines()]
+    assert all(len(row) == 3 for row in rows)
+    assert len(rows) == len(set(rows)), "duplicate coordinates in the synthetic grid"
+    return set(rows)
+
+
+def reopen_version(path, source, readback, expected):
+    tool("open", path=str(path))
+    idle = tool("wait_until_idle", timeout_seconds=60)
+    assert idle["idle"], idle
+    layers = tool("stand")["result"]["clouds"]
+    assert len(layers) == 2 and {layer["path"] for layer in layers} == {str(source), str(path)}, layers
+    layer = next(layer for layer in layers if layer["path"] == str(path))
+    assert layer["points"] == layer["remaining"] == len(expected), layer
+    tool("set_active", index=layer["index"])
+    readback.write_text("previous staged version\n")
+    refused = rpc("tools/call", {"name": "pointcloud_opslaan", "arguments": {
+        "path": str(readback), "expected_source": str(source),
+    }})
+    assert refused.get("isError") and "not the active scan" in str(refused), refused
+    assert readback.read_text() == "previous staged version\n"
+    count = save_to(readback, len(expected), expected_source=path)
+    assert xyz_coordinates(readback) == expected
+    tool("remove", index=layer["index"])
+    assert [layer["path"] for layer in tool("stand")["result"]["clouds"]] == [str(source)]
+    return count
+
+
+def check_replaced_source(source, staged):
+    tool("thin", percent=50)
+    assert tool("wait_until_idle", timeout_seconds=60)["idle"]
+    save_to(staged, 500, expected_source=source)
+    previous = staged.read_bytes()
+
+    # Publish a different revision with the same path, size and timestamp.
+    stamp = source.stat()
+    rows = source.read_bytes().splitlines(keepends=True)
+    replacement = source.with_suffix(".tmp")
+    replacement.write_bytes(b"".join(reversed(rows)))
+    os.utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    replacement.replace(source)
+    assert source.stat().st_mtime_ns == stamp.st_mtime_ns
+
+    submitted = tool("opslaan", path=str(staged), expected_source=str(source))
+    reply = rpc("tools/call", {"name": "pointcloud_wait_for_job", "arguments": {
+        "id": submitted["job_id"], "timeout_seconds": 60,
+    }})
+    job = reply["structuredContent"]["job"]
+    assert reply.get("isError") and job["state"] == "failed", reply
+    assert "source changed" in job["error"], job
+    assert staged.read_bytes() == previous, "failed save replaced the staged version"
+
+
 with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
     directory = Path(directory)
     work = directory / "files"
     work.mkdir()
     source = work / "sample.xyz"
     source.write_text("".join(f"{x/10} {y/10} {z/10}\n" for x in range(10) for y in range(10) for z in range(10)))
+    source_bytes = source.read_bytes()
     env = {**os.environ, "XDG_CONFIG_HOME": str(directory / "config"),
            "XDG_CACHE_HOME": str(directory / "cache"), "OPENAEC_BEHEERD": "1",
            "OPENAEC_MAP": str(work), "OPENAEC_TAAL": "en", "OPENAEC_THEMA": "dark",
            "OPENAEC_MCP_POORT": str(port), "OPENAEC_MCP_GEHEIM": secret,
            "OPENAEC_MCP_ADRES": "127.0.0.1"}
+    env.pop("OPS_INDEX_DIR", None)
     if args.paused_access:
         settings = directory / "config/open-pointcloud-studio-native/settings.json"
         settings.parent.mkdir(parents=True)
@@ -118,12 +187,29 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
             assert {"pointcloud_stand", "pointcloud_open", "pointcloud_opslaan", "pointcloud_registration_refine"} <= names
             assert all(name.startswith("pointcloud_") for name in names)
             idle_rss_kib = None
+            open_save_points = 0
+            staged_points = []
+            reopened_points = []
             if args.paused_access:
                 blocked = rpc("tools/call", {"name": "pointcloud_stand", "arguments": {}})
                 assert blocked.get("isError") and "paused" in str(blocked), blocked
                 assert request("GET", "/gezond")[0] == 200, "Pausing MCP must not make a healthy GUI look crashed"
             else:
                 assert tool("stand")["result"]["clouds"] == []
+                classified = work / "classified.ply"
+                classified.write_text(
+                    "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\n"
+                    "property float y\nproperty float z\nproperty uchar classification\n"
+                    "end_header\n0 0 0 6\n1 0 0 2\n2 0 0 6\n"
+                )
+                tool("open", path=str(classified))
+                assert tool("wait_until_idle", timeout_seconds=60)["idle"]
+                tool("set_class_visible", code=6, visible=False)
+                status = tool("stand")["result"]
+                assert status["sampled_classes"] == [2, 6] and status["hidden_classes"] == [6], status
+                tool("set_class_visible", code=6, visible=True)
+                tool("remove", index=0)
+                assert tool("stand")["result"]["sampled_classes"] == []
                 tool("screenshot", path=str((args.output / "managed-empty.png").resolve()), window=True)
                 process_status = Path(f"/proc/{window.pid}/status")
                 if process_status.is_file():
@@ -137,18 +223,48 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
                 assert status["language"] == "en"
                 assert status["clouds"][0]["points"] == 1000
                 destination = work / "saved.ply"
-                exported = tool("opslaan", path=str(destination))
-                tool("wait_for_job", id=exported["job_id"], timeout_seconds=60)
+                open_save_points = save_to(destination, 1000)
                 assert destination.is_file() and destination.stat().st_size > 1000
+                # The host can collect each completed version from this working path.
+                original = xyz_coordinates(source)
+                staged = work / "next-version.xyz"
+                tool("thin", percent=50)
+                tool("wait_until_idle", timeout_seconds=60)
+                staged_points.append(save_to(staged, 500))
+                edited_bytes = staged.read_bytes()
+                edited = xyz_coordinates(staged)
+                assert len(edited) == 500 and edited < original
+                # Inspect and close each mounted version before editing the original again.
+                mounted = work / "docs" / source.name
+                mounted.parent.mkdir()
+                readback = work / "readback.xyz"
+                mounted.write_bytes(edited_bytes)
+                reopened_points.append(reopen_version(mounted, source, readback, edited))
+                assert mounted.read_bytes() == edited_bytes
+                tool("undo_delete")
+                staged_points.append(save_to(staged, 1000))
+                assert xyz_coordinates(staged) == original
+                restored_bytes = staged.read_bytes()
+                mounted.write_bytes(restored_bytes)
+                reopened_points.append(reopen_version(mounted, source, readback, original))
+                assert mounted.read_bytes() == restored_bytes
+                assert source.read_bytes() == source_bytes
                 tool("screenshot", path=str((args.output / "managed-window.png").resolve()), window=True)
                 assert (args.output / "managed-window.png").stat().st_size > 1000
+                check_replaced_source(source, staged)
+                # Exit while the usual 350 ms preference save is still queued.
+                tool("set_budget", points=2_700_000)
             assert request("DELETE", "/mcp")[0] == 200
             assert request("POST", "/mcp", {"jsonrpc": "2.0", "id": 999, "method": "ping"})[0] == 404
             window.send_signal(signal.SIGTERM)
             assert window.wait(timeout=30) == 0
+            if not args.paused_access:
+                settings = directory / "config/open-pointcloud-studio-native/settings.json"
+                assert json.loads(settings.read_bytes())["budget"] == 2_700_000
             assert request("GET", "/gezond")[0] == 503
             report = {"ok": True, "server": initialized["serverInfo"], "tool_count": len(definitions),
-                      "open_save_points": 0 if args.paused_access else 1000, "mcp_paused": args.paused_access, "idle_rss_kib": idle_rss_kib, "unauthenticated_status": 401, "origin_status": 403,
+                      "open_save_points": open_save_points, "staged_version_points": staged_points,
+                      "reopened_version_points": reopened_points, "mcp_paused": args.paused_access, "idle_rss_kib": idle_rss_kib, "unauthenticated_status": 401, "origin_status": 403,
                       "health_after_window_exit": 503, "sigterm_exit": 0}
             (args.output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
             print(json.dumps(report))

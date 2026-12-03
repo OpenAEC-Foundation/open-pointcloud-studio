@@ -427,26 +427,9 @@ pub(crate) fn stated_points(path: &Path) -> Option<u64> {
             ["element", "vertex", count] => Some(count.parse().ok()),
             _ => None,
         }),
-        "pcd" => {
-            let (mut width, mut height) = (None, 1u64);
-            header_count(path, |words| {
-                let (key, value) = (words.first()?.to_ascii_uppercase(), words.get(1));
-                let number = || value.and_then(|value| value.parse::<u64>().ok());
-                match key.as_str() {
-                    "POINTS" => Some(number()),
-                    "WIDTH" => {
-                        width = number();
-                        None
-                    }
-                    "HEIGHT" => {
-                        height = number().unwrap_or(1);
-                        None
-                    }
-                    "DATA" => Some(width.and_then(|width| width.checked_mul(height))),
-                    _ => None,
-                }
-            })
-        }
+        "pcd" => super::pcd::cached_header(path)
+            .ok()
+            .map(|header| header.points),
         _ => None,
     }
 }
@@ -932,7 +915,7 @@ mod tests {
             "FIELDS x y z\nwidth 3\nHEIGHT 2\nPOINTS 5\nDATA ascii\n0 0 0\n",
         )
         .unwrap();
-        assert_eq!(stated_points(&pcd), Some(5));
+        assert_eq!(stated_points(&pcd), None);
         let e57 = directory.path().join("scans.e57");
         crate::e57_points::tests::write_scans(
             &e57,

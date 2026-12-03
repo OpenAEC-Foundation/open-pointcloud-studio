@@ -486,7 +486,6 @@ fn busy(studio: &mut Studio) -> Vec<&'static str> {
 
 #[test]
 fn a_cancelled_job_stops_within_one_poll() {
-    use std::time::{Duration, Instant};
     // The work the window gives a step, cancelled while it runs.
     let input = pipeline::JobInput {
         steps: WizardStep::ALL.to_vec(),
@@ -497,23 +496,29 @@ fn a_cancelled_job_stops_within_one_poll() {
         prepare_basis: None,
     };
     let control = pipeline::Control::default();
-    std::thread::scope(|scope| {
-        let worker = scope.spawn(|| pipeline::run(&input, &control));
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while control.snapshot().done < 2 {
-            assert!(Instant::now() < deadline, "the job did not start");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let asked = Instant::now();
-        control.cancel();
-        let ended = worker.join().unwrap();
-        let took = asked.elapsed();
+    let mut waits = 0;
+    let ended = pipeline::run_with_wait(&input, &control, |tick| {
+        // Cancel just as the third wait begins. The worker may finish this
+        // delay but must check the request before scheduling any more work.
         assert!(
-            matches!(ended, Err(pointcloud_core::LoadError::Cancelled)),
-            "{ended:?}"
+            !control.cancelling(),
+            "scheduled another wait after cancellation"
         );
-        assert!(took < pipeline::POLL, "stopped after {took:?}");
+        assert!(
+            tick < pipeline::POLL,
+            "worker delay {tick:?} exceeds the poll interval"
+        );
+        waits += 1;
+        if waits == 3 {
+            assert_eq!(control.snapshot().done, 2);
+            control.cancel();
+        }
     });
+    assert!(
+        matches!(ended, Err(pointcloud_core::LoadError::Cancelled)),
+        "{ended:?}"
+    );
+    assert_eq!(waits, 3);
     assert!(control.finished().is_empty());
     assert_eq!(control.snapshot().place, 0);
 }
@@ -1054,6 +1059,56 @@ fn a_step_that_runs_is_written_as_it_was_and_exit_writes_what_waits() {
     assert_eq!(saved.datum.north_deg, Some(12.0));
     assert_eq!(saved.status(WizardStep::Prepare), StepStatus::Confirmed);
     assert_eq!(saved.levels, studio.mesh_to_plans.prepare.levels);
+}
+
+#[test]
+fn a_failed_project_write_is_retried_before_exit_or_resume() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Office");
+    let file = project::project_file(&folder);
+    let other = project::project_file(&directory.path().join("Other"));
+    project::save(&other, &project::MeshToPlansProject::new("Other")).unwrap();
+    let mut studio = studio_with_confirmed_levels(&folder);
+    act(&mut studio, PrepareAction::North("12".into()));
+    studio.flush_mesh_to_plans();
+
+    // Replace this test project's directory with a file during its autosave.
+    let backup = directory.path().join("Offline");
+    std::fs::rename(&folder, &backup).unwrap();
+    std::fs::write(&folder, b"unavailable").unwrap();
+    act(&mut studio, PrepareAction::North("24".into()));
+    let revision = studio.mesh_to_plans.save_revision;
+    let _ = studio.update(wizard(WizardAction::Save(revision)));
+    for target in [&other, &file] {
+        let answer = send(
+            &mut studio,
+            command(json!({
+                "command": "mesh_to_plans_action", "action": "resume", "folder": target
+            })),
+        );
+        assert_eq!(answer["ok"], false);
+        assert_eq!(studio.mesh_to_plans.project.as_ref().unwrap().file, file);
+    }
+
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(backup, &folder).unwrap();
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(12.0));
+    let _ = studio.update(Message::Exit);
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(24.0));
+    assert_eq!(project::load(&other).unwrap().datum.north_deg, None);
+}
+
+#[test]
+fn resuming_the_current_project_reads_the_pending_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = project::project_file(directory.path());
+    let mut studio = studio_with_confirmed_levels(directory.path());
+    act(&mut studio, PrepareAction::North("12".into()));
+    studio.flush_mesh_to_plans();
+    act(&mut studio, PrepareAction::North("24".into()));
+    let _ = studio.update(wizard(WizardAction::Resume(file.clone())));
+    assert_eq!(project::load(&file).unwrap().datum.north_deg, Some(24.0));
+    assert_eq!(studio.mesh_to_plans.prepare.north, "24");
 }
 
 #[test]

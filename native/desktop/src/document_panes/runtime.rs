@@ -29,6 +29,8 @@ pub(crate) struct Runtime {
     pub active: String,
     pub outside_windows: HashSet<iced::window::Id>,
     pub native_windows: HashMap<u64, iced::window::Id>,
+    #[cfg(target_os = "linux")]
+    pub x11_windows: HashMap<u64, u32>,
     pub grids: HashMap<u64, iced::widget::pane_grid::State<u64>>,
 }
 impl Runtime {
@@ -87,6 +89,8 @@ impl Runtime {
             snapshots,
             active,
             outside_windows: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            x11_windows: HashMap::new(),
             native_windows: studio
                 .main_window
                 .map(|id| HashMap::from([(0, id)]))
@@ -387,20 +391,79 @@ impl Runtime {
     pub fn tear_off(&mut self, studio: &mut Studio, key: &str) -> Result<Task<Message>, String> {
         let focus = self.focus(studio, key)?;
         let window = self.workspace.tear_off(key, None)?;
+        let opened = self.open_satellite(window, None);
+        self.suspend_inactive();
+        Ok(Task::batch([focus, opened]))
+    }
+
+    pub fn open_satellite(
+        &mut self,
+        window: u64,
+        target: Option<super::layout::Placement>,
+    ) -> Task<Message> {
+        // The saved geometry is in pixels. Start small until the new window
+        // reports its scale, so the WM cannot auto-maximize a normal window.
+        let background = cfg!(target_os = "linux")
+            && target.is_some()
+            && self.workspace.window_of(self.workspace.active_pane) != Some(window);
+        let minimum = iced::Size::new(320., 240.);
         let (native, opened) = iced::window::open(iced::window::Settings {
-            size: iced::Size::new(900., 700.),
-            min_size: Some(iced::Size::new(320., 240.)),
+            size: if target.is_some() {
+                minimum
+            } else {
+                iced::Size::new(900., 700.)
+            },
+            visible: !background,
+            min_size: Some(minimum),
             exit_on_close_request: false,
             ..Default::default()
         });
         self.native_windows.insert(window, native);
-        self.suspend_inactive();
-        Ok(Task::batch([
-            focus,
-            opened
-                .map(super::Action::NativeFocused)
-                .map(Message::Documents),
-        ]))
+        #[cfg(target_os = "linux")]
+        let opened = opened.then(move |id| {
+            if background {
+                iced::window::run_with_handle(id, |handle| {
+                    let _ = super::x11::open_in_background(handle);
+                })
+                .then(move |()| {
+                    iced::window::change_mode(id, iced::window::Mode::Windowed)
+                        .chain(Task::done(id))
+                })
+            } else {
+                Task::done(id)
+            }
+        });
+        opened.then(move |id| {
+            let position = if let Some(target) = target.clone() {
+                iced::window::get_scale_factor(id).then(move |factor| {
+                    let [x, y] = target.position;
+                    let [w, h] = target.size;
+                    let frame = Task::batch([
+                        iced::window::move_to(id, iced::Point::new(x / factor, y / factor)),
+                        iced::window::resize(id, iced::Size::new(w / factor, h / factor)),
+                    ]);
+                    if target.maximized {
+                        frame.chain(iced::window::maximize(id, true))
+                    } else {
+                        frame
+                    }
+                })
+            } else {
+                Task::done(Message::Documents(super::Action::NativeFocused(id)))
+            };
+            #[cfg(target_os = "linux")]
+            let position = Task::batch([
+                position,
+                iced::window::run_with_handle(id, move |handle| {
+                    Message::Documents(super::Action::X11Window(
+                        window,
+                        id,
+                        super::x11::xid(handle),
+                    ))
+                }),
+            ]);
+            position
+        })
     }
     pub fn settle_windows(&mut self) -> Task<Message> {
         let gone: Vec<_> = self
@@ -413,6 +476,9 @@ impl Runtime {
             .into_iter()
             .filter_map(|id| self.native_windows.remove(&id))
             .collect();
+        #[cfg(target_os = "linux")]
+        self.x11_windows
+            .retain(|logical, _| self.native_windows.contains_key(logical));
         self.outside_windows
             .retain(|native| self.native_windows.values().any(|id| id == native));
         self.pointers

@@ -109,18 +109,28 @@ image=ghcr.io/openaec-foundation/open-pointcloud-studio-api@sha256:...   # from 
 bash deploy/aws/deploy.sh open-pointcloud-studio-api "$image" "$CERTIFICATE_ARN" "$SECRET_ARN" pointcloud-api.example.org
 ```
 
-This creates a change set and shows it; nothing runs yet. After looking at it:
+The preview displays the proposed changes and prints a command containing
+their change set ARN. After reviewing the changes, set `OPENAEC_SMOKE_KEY` to
+a key for the running service and execute the ARN from the preview:
 
 ```bash
-OPENAEC_SMOKE_KEY=<one of the keys> bash deploy/aws/deploy.sh open-pointcloud-studio-api \
-  "$image" "$CERTIFICATE_ARN" "$SECRET_ARN" pointcloud-api.example.org --execute
+bash deploy/aws/deploy.sh --execute-change-set "$CHANGE_SET_ARN"
 ```
 
-executes the change set, waits for the stack, and runs
-[`../cloud-api/smoke.sh`](../cloud-api/smoke.sh) against the load balancer of
-the stack under the host name, with its load step: two section drawings of
-the largest test file at once, then health. Further parameters go after the
-host name as `NAME=VALUE`, such as `DesiredCount=2`.
+The script executes that change set, waits for its stack, then runs
+[`../cloud-api/smoke.sh`](../cloud-api/smoke.sh) against the load balancer
+using the stack's service hostname. The load test makes two section drawings
+concurrently and checks the health endpoint again.
+
+For a one-step deployment, append `--execute` to the original command with
+the stack parameters. This creates and applies a fresh change set. Supply
+optional parameters such as `DesiredCount=2` when creating the change set.
+
+To stop the tasks, pass `DesiredCount=0 --execute`. This operation needs
+no smoke key. After applying the change, the script reads the task count
+from the stack and skips the HTTP test when the count is zero. To start
+serving again, pass a positive count and supply `OPENAEC_SMOKE_KEY` so
+the script can check the service through its load balancer.
 
 Then point the DNS record of the host name at the output
 `LoadBalancerDnsName` (a CNAME, or an alias record in Route 53), and run the

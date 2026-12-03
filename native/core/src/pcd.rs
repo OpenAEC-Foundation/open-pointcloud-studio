@@ -98,13 +98,42 @@ impl Viewpoint {
     }
 }
 
-/// Recover the scanner pose from a cached PCD's bounded text header without
-/// decoding any of its ASCII, binary or LZF-compressed point records.
+fn point_count(width: Option<u64>, height: u64, points: Option<u64>) -> Result<u64, LoadError> {
+    let count = if let Some(width) = width {
+        let grid = width
+            .checked_mul(height)
+            .ok_or_else(|| invalid("PCD point count overflow"))?;
+        if let Some(points) = points.filter(|points| *points != grid) {
+            return Err(LoadError::InvalidData(format!(
+                "inconsistent PCD point count: WIDTH {width} x HEIGHT {height} gives {grid}, but POINTS declares {points}"
+            )));
+        }
+        grid
+    } else {
+        points.unwrap_or(0)
+    };
+    if count == 0 {
+        return Err(invalid("PCD file has no points"));
+    }
+    Ok(count)
+}
+
+pub(crate) struct CachedHeader {
+    pub(crate) points: u64,
+    pub(crate) poses: Vec<ScanPose>,
+    pub(crate) ascii: bool,
+}
+
 pub(crate) fn scan_poses(path: &Path) -> Result<Vec<ScanPose>, LoadError> {
+    Ok(cached_header(path)?.poses)
+}
+
+/// Read the point count, storage mode and scanner pose without decoding any point records.
+pub(crate) fn cached_header(path: &Path) -> Result<CachedHeader, LoadError> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut viewpoint = Viewpoint::default();
     let mut has_viewpoint = false;
-    let mut height = 1u64;
+    let (mut width, mut height, mut points) = (None, 1u64, None);
     let mut header_bytes = 0usize;
     loop {
         let mut line = String::new();
@@ -115,16 +144,24 @@ pub(crate) fn scan_poses(path: &Path) -> Result<Vec<ScanPose>, LoadError> {
         }
         let mut words = line.split_whitespace();
         match words.next().map(str::to_ascii_uppercase).as_deref() {
+            Some("WIDTH") => width = Some(parse_u64(words.next())?),
+            Some("POINTS") => points = Some(parse_u64(words.next())?),
             Some("HEIGHT") => height = parse_u64(words.next())?,
             Some("VIEWPOINT") => {
                 viewpoint = Viewpoint::parse(words)?;
                 has_viewpoint = true;
             }
             Some("DATA") => {
-                return Ok(viewpoint
-                    .scan_pose(has_viewpoint, height > 1)
-                    .into_iter()
-                    .collect())
+                return Ok(CachedHeader {
+                    points: point_count(width, height, points)?,
+                    poses: viewpoint
+                        .scan_pose(has_viewpoint, height > 1)
+                        .into_iter()
+                        .collect(),
+                    ascii: words
+                        .next()
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("ascii")),
+                });
             }
             _ => {}
         }
@@ -138,7 +175,7 @@ pub fn read(
 ) -> Result<(), LoadError> {
     let mut reader = BufReader::new(File::open(path)?);
     let (mut names, mut sizes, mut kinds, mut counts) = (vec![], vec![], vec![], vec![]);
-    let (mut width, mut height, mut points) = (0u64, 1u64, 0u64);
+    let (mut width, mut height, mut points) = (None, 1u64, None);
     let mut viewpoint = Viewpoint::default();
     let mut has_viewpoint = false;
     let mode = loop {
@@ -157,9 +194,9 @@ pub fn read(
                     .collect()
             }
             "COUNT" => counts = words.map(parse_usize).collect::<Result<_, _>>()?,
-            "WIDTH" => width = parse_u64(words.next())?,
+            "WIDTH" => width = Some(parse_u64(words.next())?),
             "HEIGHT" => height = parse_u64(words.next())?,
-            "POINTS" => points = parse_u64(words.next())?,
+            "POINTS" => points = Some(parse_u64(words.next())?),
             "VIEWPOINT" => {
                 viewpoint = Viewpoint::parse(words)?;
                 has_viewpoint = true;
@@ -168,13 +205,9 @@ pub fn read(
             _ => {}
         }
     };
-    if points == 0 {
-        points = width
-            .checked_mul(height)
-            .ok_or_else(|| invalid("PCD point count overflow"))?;
-    }
-    if names.is_empty() || points == 0 {
-        return Err(invalid("PCD file has no points or fields"));
+    let points = point_count(width, height, points)?;
+    if names.is_empty() {
+        return Err(invalid("PCD file has no fields"));
     }
     // The file is one scan, with or without a station.
     scan_begin(viewpoint.scan_pose(has_viewpoint, height > 1));
@@ -215,7 +248,7 @@ pub fn read(
     match mode.as_str() {
         "ascii" => {
             let mut line = String::new();
-            for _ in 0..points {
+            for point_index in 0..points {
                 loop {
                     line.clear();
                     if reader.read_line(&mut line)? == 0 {
@@ -226,6 +259,13 @@ pub fn read(
                     }
                 }
                 let values: Vec<&str> = line.split_whitespace().collect();
+                if values.len() < column {
+                    return Err(LoadError::InvalidData(format!(
+                        "truncated ASCII PCD at point {}: expected {column} values, found {}",
+                        point_index + 1,
+                        values.len()
+                    )));
+                }
                 let get = |name: &str| -> Result<Option<f64>, LoadError> {
                     let Some(field) = fields.iter().find(|field| field.name == name) else {
                         return Ok(None);
@@ -257,6 +297,14 @@ pub fn read(
             }
         }
         "binary" => {
+            if let Some(bytes) = super::remaining_file_bytes(&mut reader)? {
+                let complete = bytes / record_size as u64;
+                if points > complete {
+                    return Err(LoadError::InvalidData(format!(
+                        "truncated binary PCD: header declares {points} points, but only {complete} complete {record_size}-byte records fit after the header"
+                    )));
+                }
+            }
             let mut record = vec![0u8; record_size];
             for _ in 0..points {
                 reader.read_exact(&mut record)?;
@@ -292,14 +340,20 @@ pub fn read(
 }
 
 fn read_compressed(
-    reader: &mut impl Read,
+    reader: &mut BufReader<File>,
     fields: &[Field],
     points: u64,
     viewpoint: Viewpoint,
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
 ) -> Result<(), LoadError> {
     let mut header = [0u8; 8];
-    reader.read_exact(&mut header)?;
+    reader.read_exact(&mut header).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            invalid("truncated binary_compressed PCD: expected an 8-byte size header")
+        } else {
+            error.into()
+        }
+    })?;
     let compressed_len = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
     let uncompressed_len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
     let points = usize::try_from(points).map_err(|_| invalid("PCD point count overflow"))?;
@@ -322,6 +376,13 @@ fn read_compressed(
     }
     if uncompressed_len != expected_len || compressed_len == 0 {
         return Err(invalid("PCD compressed payload has an invalid size"));
+    }
+    if let Some(available) = super::remaining_file_bytes(reader)? {
+        if available < compressed_len as u64 {
+            return Err(LoadError::InvalidData(format!(
+                "truncated binary_compressed PCD: expected {compressed_len} compressed bytes, found {available}"
+            )));
+        }
     }
     let mut output = tempfile::tempfile()?;
     {
@@ -519,6 +580,53 @@ mod tests {
     use crate::ScanRange;
 
     #[test]
+    fn conflicting_dimensions_are_rejected_before_records_or_stations_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("organised.pcd");
+        for mode in ["ascii", "binary", "binary_compressed"] {
+            for declared in [0, 3, 5] {
+                std::fs::write(&path, format!(
+                    "FIELDS x y z\nWIDTH 2\nHEIGHT 2\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {declared}\nDATA {mode}\n"
+                )).unwrap();
+                let error = super::read(&path, &mut |_| panic!("unexpected point"), &mut |_| {
+                    panic!("unexpected station")
+                })
+                .unwrap_err();
+                let expected =
+                    format!("WIDTH 2 x HEIGHT 2 gives 4, but POINTS declares {declared}");
+                assert!(error.to_string().contains(&expected), "{error}");
+                assert!(super::scan_poses(&path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(&expected));
+            }
+        }
+        assert!(super::point_count(Some(u64::MAX), 2, Some(1)).is_err());
+    }
+
+    #[test]
+    fn ascii_records_require_all_components_of_trailing_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("descriptors.pcd");
+        let prefix =
+            "FIELDS x y z descriptor\nCOUNT 1 1 1 3\nPOINTS 2\nDATA ascii\n1 2 3 10 11 12\n";
+
+        std::fs::write(&path, format!("{prefix}4 5 6 13 14")).unwrap();
+        let err = crate::open(&path, 1).unwrap_err().to_string();
+        assert!(
+            err.contains("truncated ASCII PCD at point 2: expected 6 values, found 5"),
+            "{err}"
+        );
+
+        std::fs::write(&path, format!("{prefix}4 5 6 13 14 15")).unwrap();
+        let cloud = crate::open(&path, 2).unwrap();
+        assert_eq!(
+            cloud.points.iter().map(|p| p.xyz).collect::<Vec<_>>(),
+            [[1., 2., 3.], [4., 5., 6.]]
+        );
+    }
+
+    #[test]
     fn the_file_is_one_scan_range_with_its_viewpoint() {
         let dir = tempfile::tempdir().unwrap();
         let fields = "FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 3\n";
@@ -683,6 +791,45 @@ mod tests {
         std::fs::write(&binary, bytes).unwrap();
         let cloud = super::super::open(&binary, 10).unwrap();
         assert_eq!(cloud.points[0].rgb, Some([0x11, 0x22, 0x33]));
+    }
+
+    #[test]
+    fn incomplete_binary_files_report_what_is_missing_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("incomplete.pcd");
+        let check = |mode: &str, records: u64, payload: &[u8], expected: &str| {
+            let mut bytes =
+                format!("FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS {records}\nDATA {mode}\n")
+                    .into_bytes();
+            bytes.extend_from_slice(payload);
+            std::fs::write(&path, bytes).unwrap();
+            let error = super::read(
+                &path,
+                &mut |_| panic!("visited a partial scan"),
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        };
+        check(
+            "binary",
+            500_000_000,
+            &[0; 29],
+            "500000000 points, but only 2 complete 12-byte records",
+        );
+        check(
+            "binary_compressed",
+            1,
+            &[0; 5],
+            "expected an 8-byte size header",
+        );
+        // The length check must run before the decoder sees this partial literal run.
+        check(
+            "binary_compressed",
+            1,
+            &[13, 0, 0, 0, 12, 0, 0, 0, 11, 0, 0],
+            "expected 13 compressed bytes, found 3",
+        );
     }
 
     #[test]

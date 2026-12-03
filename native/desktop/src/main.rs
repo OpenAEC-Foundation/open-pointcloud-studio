@@ -20,6 +20,7 @@ mod cloud_centroid;
 #[cfg(test)]
 mod cloud_parity;
 mod cloud_transform;
+mod display_sampling;
 mod document_panes;
 mod drawing;
 mod drawing_crop;
@@ -123,6 +124,7 @@ use ui_theme::UiTheme;
 pub(crate) const APP_NAME: &str = "Open Pointcloud Studio";
 /// Where the source code of the application is published.
 pub(crate) const SOURCE_URL: &str = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio";
+const SAMPLE_SCAN_URL: &str = "https://raw.githubusercontent.com/PointCloudLibrary/data/084fa0e260580cc765ded83de4ec3f495f1d6f1e/tutorials/room_scan1.pcd";
 /// The version as the status bar shows it.
 const VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 /// The name window managers and launchers know the application by, which is
@@ -146,6 +148,7 @@ fn title_for(active: Option<&str>) -> String {
 
 const LOAD_SAMPLE_LIMIT: usize = 100_000;
 const EXACT_VISIBLE_LOD_ZOOM: f32 = 0.05;
+const HIGH_DENSITY_LOD_THRESHOLD: usize = 10_000_000;
 const MAX_EXACT_VISIBLE_LOD_CANDIDATES: u64 = 2_000_000;
 const AUTO_INDEX_MIN_POINTS: u64 = 1_000_000;
 const ONE_PASS_IMPORT_MIN_BYTES: u64 = 64 * 1024 * 1024;
@@ -163,6 +166,7 @@ const ASPRS_CLASSIFICATIONS: &[(u8, &str)] = &[
     (9, i18n::key("Water")),
     (10, i18n::key("Rail")),
     (11, i18n::key("Road surface")),
+    (12, i18n::key("Overlap (legacy LAS)")),
     (13, i18n::key("Wire guard")),
     (14, i18n::key("Wire conductor")),
     (15, i18n::key("Transmission tower")),
@@ -394,6 +398,45 @@ fn export_edited_where(
     }
 }
 
+/// Keep point membership and the count written to format headers in sync,
+/// including when a selection still contains points hidden by later edits.
+struct ExportSelection<'a> {
+    mask: &'a SelectionMask,
+    deleted: Option<&'a DeletionMask>,
+    selected_only: bool,
+}
+
+impl ExportSelection<'_> {
+    fn write(
+        &self,
+        cloud: &PointCloud,
+        path: &Path,
+        format: ExportFormat,
+        transform: CloudTransform,
+        colours: Option<&PointColours>,
+    ) -> Result<u64, pointcloud_core::LoadError> {
+        let selected = self.mask.live_count(self.deleted);
+        let count = if self.selected_only {
+            selected
+        } else {
+            cloud.total_points - self.deleted.map_or(0, |mask| mask.count) - selected
+        };
+        export_edited_where(
+            cloud,
+            path,
+            format,
+            transform,
+            colours,
+            count,
+            |ordinal, _| {
+                self.mask.contains(ordinal) == self.selected_only
+                    && self.deleted.is_none_or(|mask| !mask.contains(ordinal))
+            },
+        )?;
+        Ok(count)
+    }
+}
+
 fn transformed_mesh_normals(normals: &[[f32; 3]], scale: [f64; 3]) -> Option<Vec<[f32; 3]>> {
     let transform = CloudTransform {
         scale,
@@ -614,6 +657,25 @@ fn format_count(value: impl ToString) -> String {
     grouped
 }
 
+/// Accept the dot-grouped counts Studio displays and comma-grouped counts
+/// pasted from an English report. Malformed groups must not change the budget.
+fn parse_point_budget(input: &str) -> Option<u32> {
+    let input = input.trim();
+    let value = if let Ok(value) = input.parse::<u32>() {
+        value
+    } else {
+        let value = input.replace(['.', ','], "").parse::<u32>().ok()?;
+        let grouped = format_count(value);
+        if input != grouped && input != grouped.replace('.', ",") {
+            return None;
+        }
+        value
+    };
+    (MIN_POINT_BUDGET..=MAX_POINT_BUDGET)
+        .contains(&value)
+        .then_some(value)
+}
+
 /// A count short enough for a list row: 10.0M, 544k, 812.
 fn compact_count(value: u64) -> String {
     if value >= 1_000_000 {
@@ -712,6 +774,36 @@ fn release_own_console() {
 
 #[cfg(not(windows))]
 fn release_own_console() {}
+
+/// On Wayland, lavapipe's FIFO presentation can block the UI thread when
+/// another Studio window covers the surface awaiting a frame callback.
+#[cfg(target_os = "linux")]
+fn configure_wayland_presentation() {
+    use std::env;
+
+    if env::var_os("ICED_PRESENT_MODE").is_some()
+        || !["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
+    {
+        return;
+    }
+    let Some(drivers) = env::var_os("VK_DRIVER_FILES").or_else(|| env::var_os("VK_ICD_FILENAMES"))
+    else {
+        return;
+    };
+    let mut manifests = env::split_paths(&drivers);
+    let Some(manifest) = manifests.next() else {
+        return;
+    };
+    let name = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if manifests.next().is_none() && name.starts_with("lvp_icd.") && name.ends_with(".json") {
+        env::set_var("ICED_PRESENT_MODE", "no_vsync");
+    }
+}
 
 fn main() -> iced::Result {
     let mut args = std::env::args_os().skip(1);
@@ -1021,6 +1113,13 @@ fn main() -> iced::Result {
             }
         }
     }
+    if first.as_deref() == Some(OsStr::new("--mesh-deviation")) {
+        cli::finish(
+            cli::mesh_deviation(&args.collect::<Vec<_>>()),
+            "Usage: open-pointcloud-studio --mesh-deviation SCAN MESH",
+        );
+        return Ok(());
+    }
     if first.as_deref() == Some(OsStr::new("--mesh")) {
         cli::finish(
             cli::mesh(&args.collect::<Vec<_>>()),
@@ -1086,6 +1185,9 @@ fn main() -> iced::Result {
         eprintln!("Managed configuration: {error}");
         std::process::exit(2);
     }
+    // Set renderer defaults before starting the API or graphics threads.
+    #[cfg(target_os = "linux")]
+    configure_wayland_presentation();
     let api = match native_api::start(requested_port) {
         Ok(api) => Some(api),
         Err(error) => {
@@ -1305,6 +1407,20 @@ fn main() -> iced::Result {
             },
             Message::SyncWindowChrome,
         );
+        #[cfg(target_os = "linux")]
+        if startup_files.is_empty() && studio.document_persistence.has_saved_screen() {
+            let open = open_window.then(|id| {
+                Task::batch([
+                    Task::done(Message::NativeWindowOpened(id)),
+                    iced::window::run_with_handle(id, |handle| {
+                        Message::Documents(document_panes::Action::RestoreOnDisplay(
+                            document_panes::x11::xid(handle),
+                        ))
+                    }),
+                ])
+            });
+            return (studio, Task::batch([open, chrome]));
+        }
         let task = Task::batch([
             open_window.map(Message::NativeWindowOpened),
             studio.open_with_document_layout(startup_files),
@@ -2063,6 +2179,8 @@ enum Message {
     PhotoSplitFinished,
     CompareModel(view_tabs::CompareAction),
     Budget(u32),
+    EditBudget(String),
+    ApplyBudget,
     FilterClass(u8, bool),
     SetSectionEnabled(bool),
     SectionMin(usize, f32),
@@ -2245,6 +2363,7 @@ struct Studio {
     /// Modifier keys held down, for range and toggle clicks in the project list.
     modifiers: iced::keyboard::Modifiers,
     budget: u32,
+    budget_input: Option<String>,
     filter_ground: bool,
     filter_vegetation: bool,
     filter_buildings: bool,
@@ -2321,6 +2440,7 @@ struct Studio {
     /// The program that opens exported DXF and DWG files.
     cad_viewer: cad_viewer::CadViewer,
     settings_revision: u64,
+    settings_dirty: bool,
     box_select: bool,
     pick_mode: bool,
     pan_tool: bool,
@@ -2433,10 +2553,12 @@ struct CloudEntry {
     /// Stable identity for asynchronous work started before a LAS preview
     /// replaces the initial header-only cloud.
     load_identity: Arc<PointCloud>,
+    las_grid: Option<pointcloud_core::LasCoordinateGrid>,
     /// Identifies a preview whose one-pass octree is still building.
     index_import_id: Option<u64>,
     transform: CloudTransform,
     centroid_cache: Option<CentroidCache>,
+    selected_count_cache: std::cell::RefCell<Option<SelectedCountCache>>,
     mesh: Option<Arc<MeshGeometry>>,
     /// The open edges and connected parts of `mesh`, counted when it was
     /// made or read.
@@ -2548,6 +2670,19 @@ struct LodRefinement {
 }
 
 impl LodRefinement {
+    fn exact_scan_limit(&self, layer_quota: usize) -> u64 {
+        let density_limit = if self.budget > HIGH_DENSITY_LOD_THRESHOLD {
+            layer_quota as u64
+        } else {
+            0
+        };
+        if self.deep_zoom {
+            density_limit.max(MAX_EXACT_VISIBLE_LOD_CANDIDATES)
+        } else {
+            density_limit
+        }
+    }
+
     fn sample_pass(&mut self) -> Result<(), String> {
         let results: Result<Vec<_>, String> = self
             .sources
@@ -2558,25 +2693,16 @@ impl LodRefinement {
                 let limit = self.requested[slot];
                 let section = self.section;
                 let projection = self.projection;
-                let deep_zoom = self.deep_zoom;
                 let projected =
                     |node_bounds| lod_node_span(*transform, section, projection, node_bounds);
                 // At a high requested density, read the visible leaves in full
                 // when their records fit this layer's share of the budget.
                 // The index counts candidates before opening any leaf files.
-                let high_density = self.budget > 10_000_000;
-                let exact = if deep_zoom || high_density {
+                let scan_limit = self.exact_scan_limit(limit);
+                let exact = if scan_limit > 0 {
                     tree.sample_visible_indexed_cancellable(
                         limit,
-                        if high_density {
-                            (limit as u64).max(if deep_zoom {
-                                MAX_EXACT_VISIBLE_LOD_CANDIDATES
-                            } else {
-                                0
-                            })
-                        } else {
-                            MAX_EXACT_VISIBLE_LOD_CANDIDATES
-                        },
+                        scan_limit,
                         |bounds| projected(bounds).is_some(),
                         |record| {
                             let xyz = transform.xyz(record.point.xyz);
@@ -2608,6 +2734,30 @@ impl LodRefinement {
     }
 
     fn next_limits(&self) -> Option<Vec<usize>> {
+        // A coarse preview can return fewer points than requested even when
+        // the final layer quota would allow an exact read of the visible leaves.
+        if self.pass == 0 && self.budget > HIGH_DENSITY_LOD_THRESHOLD {
+            let full = distribute_lod_budget(self.budget, &self.source_weights);
+            let can_refine =
+                self.sources
+                    .iter()
+                    .enumerate()
+                    .any(|(slot, (_, tree, transform, _))| {
+                        let first = self.requested[slot];
+                        let first_scan_limit = self.exact_scan_limit(first);
+                        self.samples[slot].len() < first
+                            && full[slot] as u64 > first_scan_limit
+                            && tree
+                                .visible_leaf_candidates(full[slot] as u64, |bounds| {
+                                    lod_node_span(*transform, self.section, self.projection, bounds)
+                                        .is_some()
+                                })
+                                .is_some_and(|count| count > first_scan_limit)
+                    });
+            if can_refine {
+                return Some(full);
+            }
+        }
         rebalance_lod_limits(
             self.budget,
             &self.source_weights,
@@ -2706,9 +2856,16 @@ impl LodRefinement {
             );
             drawn = drawn.saturating_add(points.len());
         }
-        fill.points /= drawn.div_ceil(self.budget.max(1)).max(1);
+        fill.points =
+            display_sampling::DisplaySampling::new(drawn, self.budget).estimated(fill.points);
         fill
     }
+}
+
+struct SelectedCountCache {
+    selection: std::sync::Weak<SelectionMask>,
+    deleted: std::sync::Weak<DeletionMask>,
+    count: u64,
 }
 
 struct CentroidCache {
@@ -2746,6 +2903,19 @@ struct EditBatch {
 }
 
 impl CloudEntry {
+    fn las_rounding_note(&self) -> Option<Element<'static, Message>> {
+        (self.las_grid.is_some() && !self.transform.is_identity()).then(|| {
+            container(
+                text(i18n::tr(
+                    "LAS and LAZ round edited coordinates to the nearest step on the source grid.",
+                ))
+                .size(12),
+            )
+            .padding([4, 8])
+            .into()
+        })
+    }
+
     /// Put another cloud of the same source in the layer. A selection or
     /// deletion made on a provisional cloud is sized for its stated count
     /// and does not carry over to a cloud with another count.
@@ -2854,8 +3024,38 @@ impl CloudEntry {
         self.transform.bounds(self.cloud.bounds)
     }
 
+    fn selected_count(&self) -> u64 {
+        let Some(selection) = &self.selection else {
+            return 0;
+        };
+        let Some(deleted) = self.deleted.as_ref().filter(|mask| mask.count > 0) else {
+            return selection.count;
+        };
+        // UI redraws reuse the count until either ordinal mask changes. Weak
+        // references also invalidate the cache when Arc::make_mut edits a mask.
+        let mut cache = self.selected_count_cache.borrow_mut();
+        if let Some(known) = cache.as_ref() {
+            if known.selection.as_ptr() == Arc::as_ptr(selection)
+                && known.deleted.as_ptr() == Arc::as_ptr(deleted)
+            {
+                return known.count;
+            }
+        }
+        let count = selection.live_count(Some(deleted));
+        *cache = Some(SelectedCountCache {
+            selection: Arc::downgrade(selection),
+            deleted: Arc::downgrade(deleted),
+            count,
+        });
+        count
+    }
+
     fn deleted_count(&self) -> u64 {
         self.deleted.as_ref().map_or(0, |mask| mask.count)
+    }
+
+    fn has_point_edits(&self) -> bool {
+        self.deleted_count() > 0 || !self.transform.is_identity() || self.colours.is_some()
     }
 
     fn remaining_count(&self) -> u64 {
@@ -2964,6 +3164,7 @@ impl Default for Studio {
             memory_usage: memory_usage::MemoryUsage::default(),
             modifiers: iced::keyboard::Modifiers::default(),
             budget: settings.budget,
+            budget_input: None,
             // The four class groups no longer have switches; classes are
             // shown or hidden one by one in the project panel.
             filter_ground: true,
@@ -3025,6 +3226,7 @@ impl Default for Studio {
                 settings.open_after_export,
             ),
             settings_revision: 0,
+            settings_dirty: false,
             box_select: false,
             pick_mode: false,
             pan_tool: false,
@@ -3278,9 +3480,11 @@ impl Studio {
         self.clouds.push(CloudEntry {
             cloud: Arc::clone(&header),
             load_identity: Arc::clone(&header),
+            las_grid: None,
             index_import_id: None,
             transform: CloudTransform::default(),
             centroid_cache: None,
+            selected_count_cache: Default::default(),
             mesh: None,
             mesh_topology: None,
             mesh_visible: true,
@@ -3949,8 +4153,19 @@ impl Studio {
         self.drop_kept_of_closed_scans();
         self.leave_walk();
         self.rebuild_photo_atlas();
-        self.undo_deletions.clear();
-        self.redo_deletions.clear();
+        let open = &self.clouds;
+        let still_open =
+            |source: &Arc<PointCloud>| open.iter().any(|entry| entry.matches_source(source));
+        for history in [&mut self.undo_deletions, &mut self.redo_deletions] {
+            history.retain_mut(|batch| {
+                batch.members.retain(|(source, _)| still_open(source));
+                batch.colours.retain(|(source, _)| still_open(source));
+                batch
+                    .photos
+                    .retain(|(path, _)| open.iter().any(|entry| &entry.cloud.path == path));
+                !(batch.members.is_empty() && batch.colours.is_empty() && batch.photos.is_empty())
+            });
+        }
         self.pending_delete = false;
         self.revision += 1;
         self.active = if self.clouds.is_empty() {
@@ -3993,6 +4208,7 @@ impl Studio {
     }
 
     fn queue_preferences_save(&mut self) -> Task<Message> {
+        self.settings_dirty = true;
         self.settings_revision = self.settings_revision.wrapping_add(1);
         let revision = self.settings_revision;
         Task::perform(
@@ -4002,6 +4218,14 @@ impl Studio {
             },
             Message::PersistSettings,
         )
+    }
+
+    fn flush_pending_preferences(&mut self) -> std::io::Result<()> {
+        if self.settings_dirty {
+            preferences::save(&self.preferences())?;
+            self.settings_dirty = false;
+        }
+        Ok(())
     }
 
     fn surface_mesh_config(&self) -> Result<SurfaceMeshConfig, String> {
@@ -4039,7 +4263,7 @@ impl Studio {
                             "path": entry.cloud.path,
                             "points": entry.cloud.total_points,
                             "remaining": entry.remaining_count(),
-                            "selected": entry.selection.as_ref().map_or(0, |mask| mask.count),
+                            "selected": entry.selected_count(),
                             "deleted": entry.deleted.as_ref().map_or(0, |mask| mask.count),
                             "visible": entry.visible,
                             "indexed": entry.index.is_some(),
@@ -4051,6 +4275,7 @@ impl Studio {
                             "view_sample": entry.view_len(),
                             "focus_sample": entry.focus_len(),
                             "bounds": {"min": entry.bounds().min, "max": entry.bounds().max},
+                            "las_grid": entry.las_grid,
                             "transform": {"scale": entry.transform.scale, "offset": entry.transform.offset},
                             "mesh": mesh_export::mesh_value(entry),
                             "faces": faces::layer_value(&self.clouds, index),
@@ -4140,6 +4365,7 @@ impl Studio {
                 answer.0["result"]["cad_viewer"] = self.cad_viewer.value();
                 answer.0["result"]["drawing"] = self.drawing.value();
                 answer.0["result"]["drawing_view"] = self.drawing_view.value();
+                answer.0["result"]["sampled_classes"] = json!(self.class_codes());
                 answer.0["result"]["project_browser"] = self.browser_value();
                 answer.0["result"]["view_tabs"] = self.tabs_value();
                 answer.0["result"]["sheets"] = self.layouts_value();
@@ -5220,7 +5446,26 @@ impl Studio {
             ApiCommand::SelectFace { id } => (self.api_select_face(id), Task::none()),
             ApiCommand::ExportFaces { path } => self.api_export_faces(path),
             ApiCommand::ClearFaces => (self.api_clear_faces(), Task::none()),
-            ApiCommand::Export { path } => self.api_export(path, ApiExportMode::Full),
+            ApiCommand::Export {
+                path,
+                expected_source,
+            } => {
+                let active_path = self
+                    .active
+                    .and_then(|index| self.clouds.get(index))
+                    .map(|entry| &entry.cloud.path);
+                if expected_source
+                    .as_ref()
+                    .is_some_and(|expected| Some(expected) != active_path)
+                {
+                    (
+                        json!({"ok": false, "error": "expected source is not the active scan"}),
+                        Task::none(),
+                    )
+                } else {
+                    self.api_export(path, ApiExportMode::Full)
+                }
+            }
             ApiCommand::ExportRecap { path } => self.api_export(path, ApiExportMode::Recap),
             ApiCommand::ExportSection { path } => self.api_export(path, ApiExportMode::Section),
             ApiCommand::ExportSelection { path } => self.api_export(path, ApiExportMode::Selected),
@@ -5460,6 +5705,7 @@ impl Studio {
                 Task::none(),
             );
         };
+        let has_point_edits = entry.has_point_edits();
         let cloud = Arc::clone(&entry.cloud);
         let deleted = entry.deleted.as_ref().map(Arc::clone);
         let transform = entry.transform;
@@ -5485,7 +5731,7 @@ impl Studio {
                     Task::none(),
                 );
             };
-            Some((Arc::clone(mask), entry.remaining_count()))
+            Some(Arc::clone(mask))
         } else {
             None
         };
@@ -5517,13 +5763,8 @@ impl Studio {
                 move |result| Message::ApiExported(completion_id.clone(), true, result),
             );
             (response, task)
-        } else if let Some((mask, remaining)) = selection {
+        } else if let Some(mask) = selection {
             let selected = mode == ApiExportMode::Selected;
-            let expected_count = if selected {
-                mask.count
-            } else {
-                remaining.saturating_sub(mask.count)
-            };
             self.status = if selected {
                 "Exporting selected points through native API…"
             } else {
@@ -5534,25 +5775,13 @@ impl Studio {
             let task = Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        export_edited_where(
-                            &cloud,
-                            &path,
-                            format,
-                            transform,
-                            colours.as_deref(),
-                            expected_count,
-                            |ordinal, _| {
-                                if selected {
-                                    mask.contains(ordinal)
-                                } else {
-                                    !mask.contains(ordinal)
-                                        && deleted
-                                            .as_ref()
-                                            .is_none_or(|bits| !bits.contains(ordinal))
-                                }
-                            },
-                        )
-                        .map(|()| (path, expected_count))
+                        ExportSelection {
+                            mask: &mask,
+                            deleted: deleted.as_deref(),
+                            selected_only: selected,
+                        }
+                        .write(&cloud, &path, format, transform, colours.as_deref())
+                        .map(|count| (path, count))
                         .map_err(|error| error.to_string())
                     })
                     .await
@@ -5570,22 +5799,21 @@ impl Studio {
                     tokio::task::spawn_blocking(move || {
                         let expected_count =
                             cloud.total_points - deleted.as_ref().map_or(0, |mask| mask.count);
-                        let result =
-                            if deleted.is_none() && transform.is_identity() && colours.is_none() {
-                                pointcloud_core::export_full(&cloud, &path, format)
-                            } else {
-                                export_edited_where(
-                                    &cloud,
-                                    &path,
-                                    format,
-                                    transform,
-                                    colours.as_deref(),
-                                    expected_count,
-                                    |ordinal, _| {
-                                        deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
-                                    },
-                                )
-                            };
+                        let result = if !has_point_edits {
+                            pointcloud_core::export_full(&cloud, &path, format)
+                        } else {
+                            export_edited_where(
+                                &cloud,
+                                &path,
+                                format,
+                                transform,
+                                colours.as_deref(),
+                                expected_count,
+                                |ordinal, _| {
+                                    deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
+                                },
+                            )
+                        };
                         let result = result.and_then(|()| {
                             if mode == ApiExportMode::Recap {
                                 recap::instructions(&path)?;
@@ -5972,8 +6200,8 @@ impl Studio {
                 extension.eq_ignore_ascii_case("las") || extension.eq_ignore_ascii_case("laz")
             });
         if is_las {
-            match pointcloud_core::open_las_header(&path) {
-                Ok(header_cloud) => {
+            match pointcloud_core::open_las_header_with_grid(&path) {
+                Ok((header_cloud, grid)) => {
                     self.status = format!(
                         "Opened {} points; building preview…",
                         header_cloud.total_points
@@ -5982,9 +6210,11 @@ impl Studio {
                     self.clouds.push(CloudEntry {
                         cloud: Arc::clone(&header_cloud),
                         load_identity: Arc::clone(&header_cloud),
+                        las_grid: Some(grid),
                         index_import_id: None,
                         transform: CloudTransform::default(),
                         centroid_cache: None,
+                        selected_count_cache: Default::default(),
                         mesh: None,
                         mesh_topology: None,
                         mesh_visible: true,
@@ -6747,6 +6977,9 @@ impl Studio {
                 // A change of the Pointcloud to Drawing project that waits for its
                 // moment is written before the window goes.
                 self.flush_mesh_to_plans();
+                if let Err(error) = self.flush_pending_preferences() {
+                    eprintln!("Could not save settings before exit: {error}");
+                }
                 self.stop_background_work();
                 return iced::exit();
             }
@@ -6814,7 +7047,7 @@ impl Studio {
             }
             Message::PersistSettings(revision) => {
                 if revision == self.settings_revision {
-                    if let Err(error) = preferences::save(&self.preferences()) {
+                    if let Err(error) = self.flush_pending_preferences() {
                         self.status = format!("Could not save settings: {error}");
                     }
                 }
@@ -7201,10 +7434,12 @@ impl Studio {
                     self.clouds.push(CloudEntry {
                         bag_source: is_bag3d_mesh(&cloud.path),
                         load_identity: Arc::clone(&cloud),
+                        las_grid: None,
                         index_import_id: None,
                         cloud,
                         transform: CloudTransform::default(),
                         centroid_cache: None,
+                        selected_count_cache: Default::default(),
                         mesh: None,
                         mesh_topology: None,
                         mesh_visible: true,
@@ -7320,28 +7555,27 @@ impl Studio {
                         .unwrap_or("pointcloud");
                     let suggested = format!("{stem}.{}", format.extension());
                     self.status = "Choose where to export the full cloud…".into();
+                    let has_point_edits = entry.has_point_edits();
                     let cloud = Arc::clone(&entry.cloud);
                     let deleted = entry.deleted.as_ref().map(Arc::clone);
                     let transform = entry.transform;
                     let colours = entry.colours.as_ref().map(Arc::clone);
                     return save_task(suggested, format, move |path| {
-                        let result =
-                            if deleted.is_none() && transform.is_identity() && colours.is_none() {
-                                pointcloud_core::export_full(&cloud, &path, format)
-                            } else {
-                                export_edited_where(
-                                    &cloud,
-                                    &path,
-                                    format,
-                                    transform,
-                                    colours.as_deref(),
-                                    cloud.total_points
-                                        - deleted.as_ref().map_or(0, |mask| mask.count),
-                                    |ordinal, _| {
-                                        deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
-                                    },
-                                )
-                            };
+                        let result = if !has_point_edits {
+                            pointcloud_core::export_full(&cloud, &path, format)
+                        } else {
+                            export_edited_where(
+                                &cloud,
+                                &path,
+                                format,
+                                transform,
+                                colours.as_deref(),
+                                cloud.total_points - deleted.as_ref().map_or(0, |mask| mask.count),
+                                |ordinal, _| {
+                                    deleted.as_ref().is_none_or(|mask| !mask.contains(ordinal))
+                                },
+                            )
+                        };
                         result.map(|()| path).map_err(|error| error.to_string())
                     });
                 }
@@ -7782,7 +8016,8 @@ impl Studio {
                     self.status = format!("Could not open 3DBAG license: {error}");
                 }
             }
-            Message::ExportSelection => {
+            Message::ExportSelection | Message::RemoveSelection => {
+                let selected_only = matches!(message, Message::ExportSelection);
                 if let Some(entry) = self.active.and_then(|index| self.clouds.get(index)) {
                     if let Some(mask) = entry.selection.as_ref().filter(|mask| mask.count > 0) {
                         let format = self.export_format;
@@ -7790,66 +8025,33 @@ impl Studio {
                             .cloud
                             .path
                             .file_stem()
-                            .and_then(|stem| stem.to_str())
+                            .and_then(|name| name.to_str())
                             .unwrap_or("pointcloud");
-                        let suggestion = format!("{stem}-selection.{}", format.extension());
+                        let suffix = if selected_only {
+                            "selection"
+                        } else {
+                            "without-selection"
+                        };
+                        let suggestion = format!("{stem}-{suffix}.{}", format.extension());
                         let cloud = Arc::clone(&entry.cloud);
                         let mask = Arc::clone(mask);
+                        let deleted = entry.deleted.clone();
                         let transform = entry.transform;
-                        let colours = entry.colours.as_ref().map(Arc::clone);
-                        self.status =
-                            format!("Choose where to export {} selected points…", mask.count);
+                        let colours = entry.colours.clone();
+                        self.status = if selected_only {
+                            "Choose where to export the selected points…"
+                        } else {
+                            "Choose where to export the points outside the selection…"
+                        }
+                        .into();
                         return save_task(suggestion, format, move |path| {
-                            export_edited_where(
-                                &cloud,
-                                &path,
-                                format,
-                                transform,
-                                colours.as_deref(),
-                                mask.count,
-                                |ordinal, _| mask.contains(ordinal),
-                            )
-                            .map(|()| path)
-                            .map_err(|error| error.to_string())
-                        });
-                    }
-                }
-            }
-            Message::RemoveSelection => {
-                if let Some(entry) = self.active.and_then(|index| self.clouds.get(index)) {
-                    if let Some(mask) = entry.selection.as_ref().filter(|mask| mask.count > 0) {
-                        let format = self.export_format;
-                        let stem = entry
-                            .cloud
-                            .path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("pointcloud");
-                        let suggestion = format!("{stem}-without-selection.{}", format.extension());
-                        let cloud = Arc::clone(&entry.cloud);
-                        let mask = Arc::clone(mask);
-                        let deleted = entry.deleted.as_ref().map(Arc::clone);
-                        let transform = entry.transform;
-                        let colours = entry.colours.as_ref().map(Arc::clone);
-                        let expected = entry.remaining_count().saturating_sub(mask.count);
-                        self.status =
-                            format!("Choose output file without {} selected points…", mask.count);
-                        return save_task(suggestion, format, move |path| {
-                            export_edited_where(
-                                &cloud,
-                                &path,
-                                format,
-                                transform,
-                                colours.as_deref(),
-                                expected,
-                                |ordinal, _| {
-                                    !mask.contains(ordinal)
-                                        && deleted
-                                            .as_ref()
-                                            .is_none_or(|bits| !bits.contains(ordinal))
-                                },
-                            )
-                            .map(|()| path)
+                            ExportSelection {
+                                mask: &mask,
+                                deleted: deleted.as_deref(),
+                                selected_only,
+                            }
+                            .write(&cloud, &path, format, transform, colours.as_deref())
+                            .map(|_| path)
                             .map_err(|error| error.to_string())
                         });
                     }
@@ -7890,12 +8092,18 @@ impl Studio {
                     };
                     match deleted.apply(selection) {
                         Ok(added) if added > 0 => {
+                            let changed = match &entry.deleted {
+                                Some(previous) if added < selection.count => {
+                                    Arc::new(previous.newly_deleted(selection, added))
+                                }
+                                _ => Arc::clone(selection),
+                            };
                             removed += added;
                             updates.push((
                                 index,
                                 Arc::new(deleted),
                                 Arc::clone(&entry.cloud),
-                                Arc::clone(selection),
+                                changed,
                             ));
                         }
                         Ok(_) => {}
@@ -8954,7 +9162,17 @@ impl Studio {
                 return Task::batch([self.sync_walk_station(), self.schedule_detail()]);
             }
             Message::MemoryTick => self.memory_usage.refresh(),
+            Message::EditBudget(value) => self.budget_input = Some(value),
+            Message::ApplyBudget => {
+                if let Some(input) = self.budget_input.take() {
+                    if let Some(value) = parse_point_budget(&input) {
+                        return self.update(Message::Budget(value));
+                    }
+                    self.status = i18n::tr("Enter a whole number from 1000 to 50000000.").into();
+                }
+            }
             Message::Budget(budget) => {
+                self.budget_input = None;
                 self.budget = budget;
                 self.revision += 1;
                 return Task::batch([self.schedule_detail(), self.queue_preferences_save()]);
@@ -9585,7 +9803,7 @@ impl Studio {
                 let annotating = self.views.leave_tool();
                 self.bag_map_drawing = false;
                 self.drag_rectangle = None;
-                let deselected = self.selected_total() > 0;
+                let deselected = self.clouds.iter().any(|entry| entry.selection.is_some());
                 if deselected {
                     self.pending_delete = false;
                     self.revision += 1;
@@ -9821,11 +10039,7 @@ impl Studio {
     }
 
     fn selected_total(&self) -> u64 {
-        self.clouds
-            .iter()
-            .filter_map(|entry| entry.selection.as_ref())
-            .map(|selection| selection.count)
-            .sum()
+        self.clouds.iter().map(CloudEntry::selected_count).sum()
     }
 
     fn cancel_selection(&mut self) -> bool {
@@ -10089,7 +10303,8 @@ impl Studio {
             .filter(|entry| entry.visible)
             .map(CloudEntry::view_len)
             .sum();
-        shown.points /= drawn.div_ceil((self.budget as usize).max(1)).max(1);
+        shown.points = display_sampling::DisplaySampling::new(drawn, self.budget as usize)
+            .estimated(shown.points);
         shown
     }
 
@@ -10315,7 +10530,7 @@ impl Studio {
         let merge = DetailMerge::new(
             plan,
             budget,
-            drawn.div_ceil(budget.max(1)),
+            drawn,
             sources
                 .iter()
                 .map(|(index, _, _, _)| ShownSet::of(&self.clouds[*index]))
@@ -10876,6 +11091,8 @@ impl Studio {
                 container::Style::default().background(ui_theme::colors(theme).border_subtle)
             })
         };
+        let current_budget = self.budget.to_string();
+        let budget_input = self.budget_input.as_deref().unwrap_or(&current_budget);
         let panel = column![
             text(i18n::tr("CAMERA")).size(10).font(fonts::MEDIUM),
             row![
@@ -10964,8 +11181,11 @@ impl Studio {
                     Message::Budget
                 )
                 .step(100_000_u32)
-                .width(130),
-                text(format!("{:.1}M", f64::from(self.budget) / 1_000_000.0)).size(11),
+                .width(Fill),
+                ui_style::text_input("", budget_input)
+                    .on_input(Message::EditBudget)
+                    .on_submit(Message::ApplyBudget)
+                    .width(74),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
@@ -11119,7 +11339,7 @@ impl Studio {
                         icon_svg(ToolIcon::Clear, 25.0),
                         "Clear selection",
                         Message::ClearSelection,
-                        selected > 0
+                        self.clouds.iter().any(|entry| entry.selection.is_some())
                     ),
                 ]
                 .spacing(0),
@@ -11680,6 +11900,25 @@ impl Studio {
             .width(Fill)
             .height(Fill)
         };
+        let canvas = if model_visible
+            && self.clouds.is_empty()
+            && self.imports.is_empty()
+            && !self.views.capturing()
+        {
+            canvas.push(
+                container(
+                    button(text(i18n::tr("Download sample room scan ↗")).size(13))
+                        .on_press(Message::OpenUrl(SAMPLE_SCAN_URL))
+                        .style(ui_style::link)
+                        .padding([4, 8]),
+                )
+                .center(Fill)
+                // The empty-view prompt is just above the centre of the canvas.
+                .padding(iced::Padding::default().top(36)),
+            )
+        } else {
+            canvas
+        };
         let canvas = if self.walk.is_some()
             && !photo_compare
             && !self.drawing_view.shown
@@ -11776,9 +12015,7 @@ impl Studio {
         let active_cloud = self.active.and_then(|index| self.clouds.get(index));
         let source_points = active_cloud.map_or(0, |entry| entry.cloud.total_points);
         let view_points = self.view_sample();
-        let selected_points = active_cloud
-            .and_then(|entry| entry.selection.as_ref())
-            .map_or(0, |selection| selection.count);
+        let selected_points = active_cloud.map_or(0, CloudEntry::selected_count);
         let indexed = active_cloud.is_some_and(|entry| entry.index.is_some());
         let filename = active_cloud.map_or(i18n::tr("No file loaded"), |entry| {
             display_name(&entry.cloud.path)
@@ -11830,6 +12067,12 @@ impl Studio {
             opencad_properties::property_row("Selected", format_count(selected_points)),
         ] {
             properties = properties.push(row);
+        }
+        if source_points > 0 {
+            properties = properties.push(opencad_properties::property_row(
+                "Index size (minimum)",
+                drawing::size_text(pointcloud_core::minimum_index_bytes(source_points)),
+            ));
         }
         if self.active.is_some() {
             properties = properties.push(self.transform_properties());
@@ -11951,28 +12194,23 @@ impl Studio {
                     entry.bounds().max[axis],
                 ));
             }
-            if !entry.transform.is_identity() {
-                let source_center = entry.cloud.bounds.center();
-                let edited_center = entry.bounds().center();
+            if let Some(grid) = entry.las_grid {
                 properties = properties
-                    .push(opencad_properties::section_header("Live transform"))
-                    .push(opencad_properties::property_row(
-                        "Scale XYZ",
-                        format!(
-                            "{:.3}, {:.3}, {:.3}",
-                            entry.transform.scale[0],
-                            entry.transform.scale[1],
-                            entry.transform.scale[2]
-                        ),
+                    .push(opencad_properties::coordinate_rows(
+                        "LAS coordinate grid",
+                        "Offset",
+                        grid.scale,
+                        grid.offset,
                     ))
-                    .push(opencad_properties::property_row(
+                    .push_maybe(entry.las_rounding_note());
+            }
+            if !entry.transform.is_identity() {
+                properties = properties
+                    .push(opencad_properties::coordinate_rows(
+                        "Live transform",
                         "Centre shift",
-                        format!(
-                            "{:.3}, {:.3}, {:.3}",
-                            edited_center[0] - source_center[0],
-                            edited_center[1] - source_center[1],
-                            edited_center[2] - source_center[2]
-                        ),
+                        entry.transform.scale,
+                        entry.transform.centre_shift(entry.cloud.bounds),
                     ))
                     .push(
                         container(
@@ -11986,7 +12224,7 @@ impl Studio {
             if let Some(point) = entry
                 .selection
                 .as_deref()
-                .filter(|selection| selection.count == 1)
+                .filter(|selection| selection.count == 1 && selected_points == 1)
                 .and_then(|selection| selection.highlights.first())
             {
                 let point = if entry
@@ -14802,9 +15040,9 @@ impl canvas::Program<Message> for PointViewport<'_> {
         let Some(overall_bounds) = combined_bounds(self.clouds) else {
             frame.fill_text(canvas::Text {
                 content: if self.loading_status.is_some() {
-                    "Importing point cloud…"
+                    i18n::tr("Importing point cloud…")
                 } else {
-                    "Open a point cloud to begin"
+                    i18n::tr("Drop a scan here or choose Open")
                 }
                 .into(),
                 position: UiPoint::new(bounds.width * 0.5, bounds.height * 0.5 - 14.0),
@@ -16710,7 +16948,9 @@ mod editing_tests {
     fn mesh_normals_follow_nonuniform_and_reflected_scale() {
         let normal = [std::f32::consts::FRAC_1_SQRT_2; 2];
         let transformed =
-            transformed_mesh_normals(&[[normal[0], normal[1], 0.0]], [2.0, 1.0, 1.0]).unwrap();
+            transformed_mesh_normals(&[[normal[0], normal[1], 0.0], [0.; 3]], [2.0, 1.0, 1.0])
+                .unwrap();
+        assert_eq!(transformed[1], [0.; 3]);
         assert!((transformed[0][0] - 0.447_213_6).abs() < 1e-5);
         assert!((transformed[0][1] - 0.894_427_2).abs() < 1e-5);
         assert_eq!(
@@ -16878,6 +17118,53 @@ mod editing_tests {
     }
 
     #[test]
+    fn undoing_an_overlapping_delete_only_restores_points_changed_by_that_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("selection.xyz");
+        std::fs::write(&path, "1 0 0\n2 0 0\n3 0 0\n4 0 0\n").unwrap();
+        let mut studio = Studio::default();
+        let cloud = Arc::new(pointcloud_core::open(&path, 4).unwrap());
+        let _ = studio.update(Message::Loaded(Ok(Arc::clone(&cloud))));
+        let mask = |bits: u64| {
+            let record = IndexedPoint {
+                ordinal: 0,
+                point: cloud.points[0],
+            };
+            let mut mask = SelectionMask::single(4, record).unwrap();
+            mask.bits[0] = bits;
+            mask.count = u64::from(bits.count_ones());
+            Arc::new(mask)
+        };
+        studio.clouds[0].selection = Some(mask(0b0011));
+        let _ = studio.update(Message::DeleteSelection);
+        let _ = studio.update(Message::UndoDelete);
+        studio.clouds[0].selection = Some(mask(0b1110));
+        assert_eq!(studio.selected_total(), 3);
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(studio.selected_total(), 2);
+        let _ = studio.update(Message::UndoDelete);
+        assert_eq!(studio.selected_total(), 3);
+        let _ = studio.update(Message::RedoDelete);
+        let _ = studio.update(Message::DeleteSelection);
+        assert_eq!(studio.clouds[0].remaining_count(), 0);
+        let _ = studio.update(Message::UndoDelete);
+        let deleted = studio.clouds[0].deleted.as_ref().unwrap();
+        assert!(deleted.contains(0) && deleted.contains(1));
+        assert!(!deleted.contains(2) && !deleted.contains(3));
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 0);
+        let _ = studio.update(Message::UndoDelete);
+        let _ = studio.update(Message::UndoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 4);
+        studio.clouds[0].selection = Some(mask(0b0011));
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(studio.selected_total(), 0);
+        let _ = studio.update(Message::Escape);
+        let _ = studio.update(Message::UndoDelete);
+        assert!(studio.clouds[0].selection.is_none());
+    }
+
+    #[test]
     fn delete_undo_redo_keep_source_ordinals_across_two_clouds() {
         let directory = tempfile::tempdir().unwrap();
         let mut studio = Studio::default();
@@ -16897,6 +17184,7 @@ mod editing_tests {
             ));
         }
         let _ = studio.update(Message::DeleteSelection);
+        assert!(studio.clouds.iter().all(CloudEntry::has_point_edits));
         assert_eq!(
             studio
                 .clouds
@@ -16914,6 +17202,7 @@ mod editing_tests {
                 == 1
         }));
         let _ = studio.update(Message::UndoDelete);
+        assert!(studio.clouds.iter().all(|entry| !entry.has_point_edits()));
         assert_eq!(
             studio
                 .clouds
@@ -16923,6 +17212,7 @@ mod editing_tests {
             4
         );
         let _ = studio.update(Message::RedoDelete);
+        assert!(studio.clouds.iter().all(CloudEntry::has_point_edits));
         assert_eq!(
             studio
                 .clouds
@@ -16945,6 +17235,17 @@ mod editing_tests {
         .unwrap();
         let reopened = pointcloud_core::open(destination, 10).unwrap();
         assert_eq!(reopened.total_points, 1);
+
+        // Closing one member of a shared edit keeps redo for the other.
+        let _ = studio.update(Message::UndoDelete);
+        let _ = studio.remove_clouds(vec![0]);
+        assert_eq!(studio.redo_deletions.last().unwrap().members.len(), 1);
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 1);
+        let _ = studio.update(Message::UndoDelete);
+        assert_eq!(studio.clouds[0].remaining_count(), 2);
+        let _ = studio.remove_clouds(vec![0]);
+        assert!(studio.redo_deletions.is_empty());
     }
 }
 
@@ -17072,6 +17373,46 @@ mod lod_transition_tests {
         ));
         assert!(studio.detail_pending);
         assert_eq!(studio.detail_urgent_revision, None);
+    }
+
+    #[test]
+    fn typing_a_point_budget_only_changes_the_view_on_a_valid_submission() {
+        let mut studio = Studio::default();
+        let _ = studio.update(Message::Budget(250_000));
+        let _ = studio.update(Message::EditBudget("50000".into()));
+        assert_eq!(studio.budget, 250_000);
+        let _ = studio.update(Message::ApplyBudget);
+        assert_eq!(studio.budget, 50_000);
+        assert!(studio.budget_input.is_none());
+
+        for (input, expected) in [
+            ("50.000.000", MAX_POINT_BUDGET),
+            ("1,000", MIN_POINT_BUDGET),
+            ("50.000", 50_000),
+        ] {
+            let _ = studio.update(Message::EditBudget(input.into()));
+            let _ = studio.update(Message::ApplyBudget);
+            assert_eq!(studio.budget, expected);
+        }
+        for input in [
+            "",
+            "499.5",
+            "999",
+            "50000001",
+            "50.000.001",
+            "50,00",
+            "1,000.000",
+            ".50000",
+        ] {
+            let _ = studio.update(Message::EditBudget(input.into()));
+            let _ = studio.update(Message::ApplyBudget);
+            assert_eq!(studio.budget, 50_000);
+            assert!(studio.budget_input.is_none());
+        }
+        let _ = studio.update(Message::EditBudget("80000".into()));
+        let _ = studio.update(Message::Budget(1_000_000));
+        let _ = studio.update(Message::ApplyBudget);
+        assert_eq!(studio.budget, 1_000_000);
     }
 
     #[test]
@@ -17238,6 +17579,52 @@ mod lod_transition_tests {
     }
 
     #[test]
+    fn selection_exports_exclude_deleted_ordinals_in_all_point_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("original.xyz");
+        std::fs::write(&source, "1 2 3\n4 5 6\n7 8 9\n10 11 12\n").unwrap();
+        let cloud = pointcloud_core::open(&source, 4).unwrap();
+        let pick = |ordinal: usize| {
+            SelectionMask::single(
+                4,
+                IndexedPoint {
+                    ordinal: ordinal as u64,
+                    point: cloud.points[ordinal],
+                },
+            )
+            .unwrap()
+        };
+        let mut deleted = DeletionMask::new(4).unwrap();
+        deleted.apply(&pick(1)).unwrap();
+        let mut selection = pick(1);
+        selection.bits[0] |= 1 << 3;
+        selection.count += 1;
+        for format in ExportFormat::ALL {
+            for selected_only in [true, false] {
+                let expected = if selected_only { vec![10] } else { vec![1, 7] };
+                let path = dir.path().join(format!("copy.{}", format.extension()));
+                let filter = ExportSelection {
+                    mask: &selection,
+                    deleted: Some(&deleted),
+                    selected_only,
+                };
+                let count = filter
+                    .write(&cloud, &path, format, CloudTransform::default(), None)
+                    .unwrap();
+                assert_eq!(count as usize, expected.len());
+                let output = pointcloud_core::open(path, 4).unwrap();
+                let mut xs: Vec<_> = output
+                    .points
+                    .iter()
+                    .map(|point| point.xyz[0].round() as i32)
+                    .collect();
+                xs.sort_unstable();
+                assert_eq!(xs, expected, "{format:?}, selected={selected_only}");
+            }
+        }
+    }
+
+    #[test]
     fn preview_tier_follows_the_nodes_in_view() {
         let directory = tempfile::tempdir().unwrap();
         let (cloud, tree) = leafy_scan(directory.path());
@@ -17286,6 +17673,20 @@ mod lod_transition_tests {
 
         let away = Projection::new(cloud.bounds, 0.0, 1.5, 1.0, [5_000.0, 0.0], 800.0, 600.0);
         assert_eq!(tier(away), None);
+    }
+
+    #[test]
+    fn high_density_finishes_after_a_distant_preview_underfills_the_first_pass() {
+        let directory = tempfile::tempdir().unwrap();
+        let (cloud, tree) = leafy_scan(directory.path());
+        let projection = from_above(&cloud, 8.0);
+        let mut detail = refinement_of(tree, projection, lod_pace::LOD_FIRST_PASS_MIN);
+        detail.budget = 12_000_000;
+        while detail.advance().unwrap().is_some() {}
+        let mut ordinals: Vec<_> = detail.samples[0].iter().map(|p| p.ordinal).collect();
+        ordinals.sort_unstable();
+        assert_eq!(ordinals.len(), cloud.points.len());
+        assert!(ordinals.iter().enumerate().all(|(i, &n)| n == i as u64));
     }
 
     #[test]
@@ -17460,11 +17861,11 @@ mod lod_transition_tests {
         refinement.sample_pass().unwrap();
         let alone = refinement.fill();
         assert_eq!(alone.points, 5_000);
-        // Sets of visible clouds outside the request use the budget too, and
-        // past it the renderer draws every second point of all of them.
+        // The 5,000 sampled points share the 20,000-point viewport budget
+        // with 30,000 points from other visible clouds.
         refinement.drawn_elsewhere = 30_000;
         let crowded = refinement.fill();
-        assert_eq!(crowded.points, 2_500);
+        assert_eq!(crowded.points, 5_000 * 20_000 / 35_000);
         assert_eq!(crowded.cell_count(), alone.cell_count());
     }
 

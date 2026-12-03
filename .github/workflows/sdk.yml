@@ -228,7 +228,7 @@ jobs:
         run: |
           $output = & $env:VC dumpbin /nologo /dependents "$env:RELEASE\ops_pointcloud.dll"
           if ($LASTEXITCODE -ne 0) { throw 'dumpbin failed' }
-          $dependencies = $output | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+          $dependencies = $output | Where-Object { $_ -match '^\s+\S+\.(?:dll|drv)\s*$' } | ForEach-Object { $_.Trim() }
           if (-not $dependencies) { throw 'dumpbin listed no dependencies' }
           $system = '^(kernel32|ntdll|bcrypt|bcryptprimitives|ucrtbase|ws2_32|advapi32|userenv|ole32|shell32|secur32|crypt32|ncrypt|user32|api-ms-win-.*)\.dll$'
           $foreign = $dependencies | Where-Object { $_ -notmatch $system }

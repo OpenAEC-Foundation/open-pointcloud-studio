@@ -22,11 +22,13 @@ pub(crate) struct Persistence {
 struct Restore {
     state: store::State,
     workspace: Workspace,
+    targets: BTreeMap<u64, super::layout::Placement>,
     active: String,
     queue: VecDeque<String>,
     waiting: Option<(String, Instant)>,
     initialized: bool,
-    started: Instant,
+    last_progress: Instant,
+    importing: (usize, u64),
 }
 impl Persistence {
     pub fn new() -> Self {
@@ -54,7 +56,37 @@ impl Persistence {
             },
         }
     }
+    #[cfg(target_os = "linux")]
+    pub fn has_saved_screen(&self) -> bool {
+        self.boot.as_ref().is_some_and(|s| {
+            s.workspace
+                .windows
+                .iter()
+                .skip(1)
+                .any(|w| w.placement.is_some())
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn start_on_x11(&mut self, xid: Option<u32>) -> Vec<PathBuf> {
+        let mut targets = BTreeMap::new();
+        if let (Some(state), Some(desktop)) = (&self.boot, xid.and_then(super::x11::Desktop::of)) {
+            for window in state.workspace.windows.iter().skip(1) {
+                if let Some(saved) = &window.placement {
+                    if let Some(screen) = desktop.screens.iter().find(|s| s.name == saved.monitor) {
+                        targets.insert(window.id, screen.target(saved));
+                    }
+                }
+            }
+        }
+        self.start_at(targets)
+    }
+
     pub fn start(&mut self) -> Vec<PathBuf> {
+        self.start_at(BTreeMap::new())
+    }
+
+    fn start_at(&mut self, targets: BTreeMap<u64, super::layout::Placement>) -> Vec<PathBuf> {
         let Some(state) = self.boot.take() else {
             return Vec::new();
         };
@@ -64,9 +96,8 @@ impl Persistence {
             .and_then(|pane| pane.active.clone())
             .unwrap_or_else(|| "model".into());
         let mut workspace = state.workspace.clone();
-        // No monitor identifier is guessed. Unverifiable satellite placements
-        // dock safely; platform inventory can retain verified screens later.
-        if let Err(error) = workspace.recover_monitors(&[]) {
+        let available: Vec<_> = targets.values().map(|p| p.monitor.clone()).collect();
+        if let Err(error) = workspace.recover_monitors(&available) {
             self.fail(error);
             return Vec::new();
         }
@@ -83,11 +114,13 @@ impl Persistence {
         self.restore = Some(Restore {
             state,
             workspace,
+            targets,
             active,
             queue,
             waiting: None,
             initialized: false,
-            started: Instant::now(),
+            last_progress: Instant::now(),
+            importing: (0, 0),
         });
         paths
     }
@@ -103,17 +136,39 @@ impl Persistence {
         let Some(mut restore) = self.restore.take() else {
             return Task::none();
         };
-        if restore.started.elapsed() > Duration::from_secs(180) {
+        // A saved camera is relative to the checked scene bounds. Import headers
+        // and progressive previews can already be visible while those bounds change.
+        if !restore.initialized {
+            let mut importing = (0, 0u64);
+            for job in studio.imports.values() {
+                if restore
+                    .state
+                    .sources
+                    .iter()
+                    .any(|source| source.path == job.path)
+                {
+                    importing.0 += 1;
+                    importing.1 += job.decoded.load(std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            if importing != restore.importing {
+                restore.importing = importing;
+                restore.last_progress = Instant::now();
+            }
+        }
+        if restore.last_progress.elapsed() > Duration::from_secs(180) {
             self.fail("some layout sources or documents could not be reopened");
             studio.status = self.error.clone().unwrap_or_default();
             return Task::none();
         }
-        if restore.state.sources.iter().any(|source| {
-            !studio
-                .clouds
-                .iter()
-                .any(|entry| entry.cloud.path == source.path)
-        }) {
+        if restore.importing.0 > 0
+            || restore.state.sources.iter().any(|source| {
+                !studio
+                    .clouds
+                    .iter()
+                    .any(|entry| entry.cloud.path == source.path)
+            })
+        {
             self.restore = Some(restore);
             return Task::none();
         }
@@ -256,6 +311,24 @@ impl Persistence {
                 studio.status = self.error.clone().unwrap_or_default();
             }
         }
+        if !restore.targets.is_empty() {
+            let opened = Task::batch(
+                restore
+                    .targets
+                    .into_iter()
+                    .map(|(window, target)| documents.open_satellite(window, Some(target))),
+            );
+            // Opening satellites can give the last one OS focus. Return it to
+            // the saved window as soon as all of the windows are ready.
+            let focus = documents
+                .workspace
+                .window_of(documents.workspace.active_pane)
+                .and_then(|window| documents.native_windows.get(&window).copied());
+            tasks.push(match focus {
+                Some(id) => opened.chain(iced::window::gain_focus(id)),
+                None => opened,
+            });
+        }
         documents.suspend_inactive();
         documents.refresh_grids();
         studio.documents = Some(documents);
@@ -302,6 +375,19 @@ impl Persistence {
         }
         let (Some(writer), Some(state)) = (&self.writer, state_for(studio)) else {
             return;
+        };
+        #[cfg(target_os = "linux")]
+        let state = {
+            let mut state = state;
+            if let Some(documents) = &studio.documents {
+                for window in state.workspace.windows.iter_mut().skip(1) {
+                    window.placement = documents
+                        .x11_windows
+                        .get(&window.id)
+                        .and_then(|&id| super::x11::Desktop::of(id)?.placement(id));
+                }
+            }
+            state
         };
         self.revision = self.revision.saturating_add(1);
         if let Err(error) = writer.save_if_newer(self.revision, &state) {

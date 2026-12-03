@@ -114,6 +114,18 @@ impl SelectionMask {
         })
     }
 
+    pub fn live_count(&self, deleted: Option<&DeletionMask>) -> u64 {
+        deleted.map_or(self.count, |mask| {
+            let overlap: u64 = self
+                .bits
+                .iter()
+                .zip(&mask.bits)
+                .map(|(&selected, &hidden)| u64::from((selected & hidden).count_ones()))
+                .sum();
+            self.count - overlap
+        })
+    }
+
     pub fn contains(&self, ordinal: u64) -> bool {
         let word = usize::try_from(ordinal / 64).ok();
         word.and_then(|index| self.bits.get(index))
@@ -263,6 +275,23 @@ impl DeletionMask {
                 .iter()
                 .zip(&selection.bits)
                 .any(|(deleted, selected)| deleted & selected != 0)
+    }
+
+    /// The undo record for a partially overlapping delete needs only the
+    /// ordinals which this edit changed. The prior deletion stays in force.
+    pub fn newly_deleted(&self, selection: &SelectionMask, added: u64) -> SelectionMask {
+        SelectionMask {
+            bits: selection
+                .bits
+                .iter()
+                .zip(&self.bits)
+                .map(|(selected, hidden)| selected & !hidden)
+                .collect(),
+            count: added,
+            highlights: Vec::new(),
+            highlights_source: true,
+            source_bounds: None,
+        }
     }
 
     pub fn apply(&mut self, selection: &SelectionMask) -> Result<u64, String> {
@@ -806,9 +835,9 @@ fn validate_pick(pointer: [f32; 2], radius: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// Prefer the point actually drawn under the cursor. The renderer strides the
+/// Prefer the point actually drawn under the cursor. The renderer samples the
 /// flattened visible-layer stream before class and section filtering, so the
-/// same stride and ordering are applied here before any full-source fallback.
+/// same sampling rate and ordering are applied here before any full-source fallback.
 /// The points read inside the section box are drawn whole beside that
 /// stream, and are looked at whole.
 pub(crate) fn pick_displayed(
@@ -826,21 +855,23 @@ pub(crate) fn pick_displayed(
         .filter(|view| view.visible)
         .map(PickView::len)
         .sum();
-    let stride = sampled.div_ceil(budget.max(1)).max(1);
-    let mut position = 0usize;
+    let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
     let mut best = None;
     for (index, view) in views.iter().enumerate() {
         if !view.visible {
             continue;
         }
-        for record in view.records().filter(|record| view.record_visible(*record)) {
+        for (position, record) in view
+            .records()
+            .filter(|record| view.record_visible(*record))
+            .enumerate()
+        {
             if position & 0xfff == 0 && cancel.load(Ordering::Relaxed) {
                 return Err(LoadError::Cancelled.to_string());
             }
-            if index == active && position.is_multiple_of(stride) {
+            if sampling.draw_next() && index == active {
                 consider_pick(record, projection, target, filter, None, &mut best);
             }
-            position += 1;
         }
         if index == active {
             for (seen, record) in view.focus_records().enumerate() {
@@ -860,7 +891,7 @@ pub(crate) fn pick_displayed(
 
 /// The drawn point nearest to the eye within `radius` pixels of `pointer`,
 /// over every visible layer: the surface under the pointer, in scene
-/// coordinates. The renderer's stride over the flattened layers is followed,
+/// coordinates. The renderer's sampling of the flattened layers is followed,
 /// so only points on screen are taken.
 pub(crate) fn pick_surface(
     views: &[PickView],
@@ -876,8 +907,7 @@ pub(crate) fn pick_surface(
         .filter(|view| view.visible)
         .map(PickView::len)
         .sum();
-    let stride = sampled.div_ceil(budget.max(1)).max(1);
-    let mut position = 0usize;
+    let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
     let mut best: Option<([f64; 3], f64)> = None;
     let mut consider = |record: IndexedPoint| {
         if !filter.accepts(&record.point) {
@@ -894,9 +924,7 @@ pub(crate) fn pick_surface(
     };
     for view in views.iter().filter(|view| view.visible) {
         for record in view.records().filter(|record| view.record_visible(*record)) {
-            let drawn = position.is_multiple_of(stride);
-            position += 1;
-            if drawn {
+            if sampling.draw_next() {
                 consider(record);
             }
         }
@@ -1454,12 +1482,30 @@ mod tests {
             transform: CloudTransform::default(),
             visible: true,
         };
+        let mut views = [prior, active];
         assert_eq!(
-            pick_displayed(&[prior, active], 1, 2, projection, target, filter, &cancel)
+            pick_displayed(&views, 1, 2, projection, target, filter, &cancel)
                 .unwrap()
                 .unwrap()
                 .ordinal,
             near.ordinal
+        );
+
+        // Four points across two layers, with room for three. Only the
+        // fourth point is under the pointer. A fixed stride of two omits it.
+        let away = views[0].detail.as_ref().unwrap()[0];
+        views[0].detail = Some(vec![away, away].into());
+        views[1].detail = Some(vec![away, far].into());
+        assert_eq!(
+            pick_displayed(&views, 1, 3, projection, target, filter, &cancel)
+                .unwrap()
+                .unwrap()
+                .ordinal,
+            far.ordinal
+        );
+        assert_eq!(
+            pick_surface(&views, 3, projection, target.pointer, target.radius, filter),
+            Some(far.point.xyz)
         );
     }
 

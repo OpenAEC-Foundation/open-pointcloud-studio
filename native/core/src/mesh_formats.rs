@@ -92,10 +92,7 @@ pub fn read_off_mesh(path: impl AsRef<Path>) -> Result<Option<MeshGeometry>, Loa
         if indices.len() != count || mesh.triangles.len() + count - 2 > MAX_TRIANGLES {
             return Err(bad_off_face());
         }
-        for next in 1..count - 1 {
-            mesh.triangles
-                .push([indices[0], indices[next], indices[next + 1]]);
-        }
+        mesh.push_polygon(&indices)?;
     }
     if SourceStamp::read(path)? != before {
         return Err(LoadError::InvalidData("OFF changed while loading".into()));
@@ -248,6 +245,29 @@ mod tests {
         assert_eq!(mesh.triangles, vec![[0, 1, 2], [0, 2, 3]]);
         std::fs::write(file.path(), "OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 3\n").unwrap();
         assert!(read_off_mesh(file.path()).is_err());
+    }
+
+    #[test]
+    fn concave_off_and_ply_faces_preserve_area_and_winding() {
+        let dir = tempfile::tempdir().unwrap();
+        let vertices = "0 0 0\n4 0 0\n4 4 0\n3 4 0\n3 1 0\n1 1 0\n1 4 0\n0 4 0\n";
+        let ply = "ply\nformat ascii 1.0\nelement vertex 8\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n";
+        for (name, header) in [("notch.off", "OFF\n8 1 0\n"), ("notch.ply", ply)] {
+            let path = dir.path().join(name);
+            for (face, winding) in [("8 0 1 2 3 4 5 6 7", 1.0), ("8 7 6 5 4 3 2 1 0", -1.0)] {
+                std::fs::write(&path, format!("{header}{vertices}{face}\n")).unwrap();
+                let mesh = crate::read_mesh_geometry(&path).unwrap().unwrap();
+                assert_eq!(mesh.triangles.len(), 6);
+                let mut twice_area = 0.0;
+                for face in mesh.triangles {
+                    let [a, b, c] = face.map(|i| mesh.vertices[i as usize]);
+                    let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                    assert!(area * winding > 0.0, "{name} triangle {face:?}");
+                    twice_area += area.abs();
+                }
+                assert_eq!(twice_area, 20.0);
+            }
+        }
     }
 
     #[test]

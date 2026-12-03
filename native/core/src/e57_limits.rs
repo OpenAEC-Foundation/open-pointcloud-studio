@@ -324,6 +324,82 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn supplementary_spherical_bounds_follow_complete_unchanged_cartesian_scans() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("stations.e57");
+        let mut writer = E57Writer::from_file(&path, "stations").unwrap();
+        for id in ["a", "b"] {
+            let mut scan = writer
+                .add_pointcloud(
+                    id,
+                    vec![
+                        Record::CARTESIAN_X_F64,
+                        Record::CARTESIAN_Y_F64,
+                        Record::CARTESIAN_Z_F64,
+                    ],
+                )
+                .unwrap();
+            scan.set_transform(Some(e57::Transform::default()));
+            for x in [1., 2.] {
+                scan.add_point(vec![
+                    RecordValue::Double(x),
+                    RecordValue::Double(0.),
+                    RecordValue::Double(0.),
+                ])
+                .unwrap();
+            }
+            scan.set_spherical_bounds(Some(e57::SphericalBounds {
+                range_min: Some(1.),
+                range_max: Some(2.),
+                ..Default::default()
+            }));
+            scan.finalize().unwrap();
+        }
+        writer.finalize().unwrap();
+        drop(writer);
+        let cloud = crate::open(&path, 4).unwrap();
+        // Only the second station loses a point. Scaling changes the local range of both.
+        for scale in [1., 2.] {
+            let layer = directory.path().join("layer.e57");
+            let written = crate::export_e57_uniform_affine_where(
+                &cloud,
+                &layer,
+                Some(3),
+                scale,
+                [0.; 3],
+                |ordinal, _| ordinal != 2,
+            )
+            .unwrap();
+            assert_eq!(written, Some(3));
+            let scene = directory.path().join("scene.e57");
+            crate::scene_export::write_e57_scene(
+                &[crate::scene_export::SceneSource {
+                    cloud: &cloud,
+                    transform: crate::scene_transform::SceneTransform {
+                        scale,
+                        ..Default::default()
+                    },
+                }],
+                &scene,
+                true,
+                &mut |_, ordinal, _| ordinal != 2,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+            for export in [layer, scene] {
+                let scans = E57Reader::from_file(export).unwrap().pointclouds();
+                assert_eq!([scans[0].records, scans[1].records], [2, 1]);
+                let range = scans[0]
+                    .spherical_bounds
+                    .as_ref()
+                    .map(|b| (b.range_min, b.range_max));
+                assert_eq!(range, (scale == 1.).then_some((Some(1.), Some(2.))));
+                assert!(scans[1].spherical_bounds.is_none());
+            }
+        }
+    }
+
+    #[test]
     fn sensor_grid_frame_survives_filtering_and_scene_export() {
         for explicit in [false, true] {
             let directory = tempfile::tempdir().unwrap();

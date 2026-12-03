@@ -5,6 +5,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod posed;
+pub(crate) use posed::write as write_scan_blocks;
+
+pub(crate) fn has_scan_blocks(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pcd") || ext.eq_ignore_ascii_case("ptx"))
+}
 
 fn point_values(cloud: &PointCloud, point: Point, xyz: [f64; 3]) -> Vec<e57::RecordValue> {
     use e57::RecordValue;
@@ -41,11 +48,27 @@ struct SceneCrs {
     metadata: Option<String>,
     vlrs: Vec<las::Vlr>,
 }
-fn scene_crs(sources: &[SceneSource<'_>]) -> Result<SceneCrs, LoadError> {
+
+/// Ignore layout outside WKT strings. Spaces inside a quoted name belong
+/// to the identifier. A doubled quote closes and immediately reopens it.
+fn coordinate_key(declaration: &str) -> String {
+    let mut key = String::with_capacity(declaration.len());
+    let mut quoted = false;
+    for ch in declaration.chars() {
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        if quoted || !ch.is_whitespace() {
+            key.push(ch);
+        }
+    }
+    key
+}
+
+fn scene_crs<'a>(clouds: impl IntoIterator<Item = &'a PointCloud>) -> Result<SceneCrs, LoadError> {
     let mut common = SceneCrs::default();
-    for source in sources {
-        let extension = source
-            .cloud
+    for cloud in clouds {
+        let extension = cloud
             .path
             .extension()
             .and_then(|e| e.to_str())
@@ -53,28 +76,21 @@ fn scene_crs(sources: &[SceneSource<'_>]) -> Result<SceneCrs, LoadError> {
             .to_ascii_lowercase();
         let mut current = SceneCrs::default();
         if extension == "e57" {
-            if let Some(system) = crate::e57_points::open_reader(&source.cloud.path)?
+            if let Some(system) = crate::e57_points::open_reader(&cloud.path)?
                 .coordinate_metadata()
                 .filter(|s| !s.trim().is_empty())
             {
-                current.key = Some(system.split_whitespace().collect::<String>());
+                current.key = Some(coordinate_key(system));
                 current.metadata = Some(system.into());
             }
         } else if extension == "las" || extension == "laz" {
-            let reader = las::Reader::from_path(&source.cloud.path)?;
-            current.vlrs = reader
-                .header()
-                .vlrs()
-                .iter()
-                .filter(|v| v.user_id == "LASF_Projection")
-                .cloned()
-                .collect();
+            current.vlrs = crate::las_crs::projection_records(&cloud.path)?;
             current.vlrs.sort_by_key(|v| v.record_id);
             if let Some(wkt) = current.vlrs.iter().find(|v| v.record_id == 2112) {
                 let value = String::from_utf8_lossy(&wkt.data)
                     .trim_end_matches('\0')
                     .to_owned();
-                current.key = Some(value.split_whitespace().collect::<String>());
+                current.key = Some(coordinate_key(&value));
                 current.metadata = Some(value);
             } else if !current.vlrs.is_empty() {
                 current.key = Some(format!(
@@ -101,6 +117,20 @@ fn scene_crs(sources: &[SceneSource<'_>]) -> Result<SceneCrs, LoadError> {
     Ok(common)
 }
 
+/// E57 stores the CRS as text. A binary LAS projection without a WKT
+/// declaration cannot be copied into that field.
+pub(super) fn e57_coordinate_metadata<'a>(
+    clouds: impl IntoIterator<Item = &'a PointCloud>,
+) -> Result<Option<String>, LoadError> {
+    let crs = scene_crs(clouds)?;
+    if crs.metadata.is_none() && !crs.vlrs.is_empty() {
+        return Err(LoadError::InvalidData(
+            "E57 export needs the source LAS coordinate system in WKT; convert the CRS metadata to WKT or export LAS/LAZ to keep the original projection records".into(),
+        ));
+    }
+    Ok(crs.metadata)
+}
+
 /// A normalised LAS 1.4 scene for inputs with different record layouts.
 /// Common coordinates, colours, intensity and classification are retained;
 /// E57 camera imagery is available only in the E57 scene writer.
@@ -111,7 +141,7 @@ pub fn write_las_scene(
     include: &mut dyn FnMut(usize, u64, &Point) -> bool,
     progress: &mut dyn FnMut(u64, u64) -> Result<(), LoadError>,
 ) -> Result<u64, LoadError> {
-    use las::{Builder, Color, Transform, Vector, Writer};
+    use las::{Builder, Color, Transform, Vector};
     if sources.is_empty() {
         return Err(LoadError::InvalidData("choose at least one scan".into()));
     }
@@ -129,6 +159,17 @@ pub fn write_las_scene(
                 "merge destination must differ from every source".into(),
             ));
         }
+        let path = &source.cloud.path;
+        if crate::ops::is_las(path) {
+            let raw =
+                las::raw::Header::read_from(std::io::BufReader::new(std::fs::File::open(path)?))?;
+            if las::Builder::new(raw)?.point_format.extra_bytes != 0 {
+                return Err(LoadError::InvalidData(format!(
+                    "this LAS/LAZ scene merge would discard extra point dimensions from {}; export the scan separately to preserve them",
+                    path.display()
+                )));
+            }
+        }
         total = total
             .checked_add(source.cloud.total_points)
             .ok_or_else(|| LoadError::InvalidData("point count overflows".into()))?;
@@ -141,7 +182,7 @@ pub fn write_las_scene(
         }
     }
     let rgb = sources.iter().any(|s| s.cloud.has_rgb);
-    let crs = scene_crs(sources)?;
+    let crs = scene_crs(sources.iter().map(|source| source.cloud))?;
     let mut builder = Builder::from((1, 4));
     builder.generating_software = "Open Pointcloud Studio".into();
     builder.point_format = las::point::Format::new(if rgb { 7 } else { 6 })?;
@@ -183,23 +224,23 @@ pub fn write_las_scene(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temporary = tempfile::NamedTempFile::new_in(parent)?;
-    let mut writer = Writer::with_options(
-        temporary.reopen()?,
-        builder.into_header()?,
-        las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes),
-    )?;
+    let mut writer =
+        crate::las_output::LasOutput::new(temporary.reopen()?, builder.into_header()?)?;
     let mut batch = Vec::with_capacity(400_000);
     let mut processed = 0;
     let mut written = 0;
     let result = (|| -> Result<(), LoadError> {
         for (index, source) in sources.iter().enumerate() {
             let mut ordinal = 0;
-            crate::visit_points(&source.cloud.path, &mut |point| {
+            let mut write_point = |point: Point, overlap: bool| {
                 if include(index, ordinal, &point) {
                     let p = source.transform.xyz(point.xyz);
                     let class = point.classification.unwrap_or(0);
                     if legacy_geotiff && class > 31 {
-                        return Err(LoadError::InvalidData("this GeoTIFF CRS needs a WKT conversion before merging classifications above 31 into LAS; use E57 instead".into()));
+                        return Err(LoadError::InvalidData("this GeoTIFF CRS needs a WKT conversion before merging classifications above 31 into LAS".into()));
+                    }
+                    if legacy_geotiff && overlap && class != 12 {
+                        return Err(LoadError::InvalidData("this GeoTIFF CRS needs a WKT conversion before merging a separate LAS overlap flag and classification".into()));
                     }
                     batch.push(las::Point {
                         x: p[0],
@@ -213,7 +254,7 @@ pub fn write_las_scene(
                         } else {
                             class
                         })?,
-                        is_overlap: class == 12,
+                        is_overlap: overlap || class == 12,
                         gps_time: Some(0.),
                         color: rgb.then(|| {
                             let c = point.rgb.unwrap_or([0; 3]);
@@ -237,7 +278,12 @@ pub fn write_las_scene(
                     progress(processed, total)?;
                 }
                 Ok(())
-            })?;
+            };
+            if crate::ops::is_las(&source.cloud.path) {
+                crate::read_las(&source.cloud.path, &mut write_point)?;
+            } else {
+                crate::visit_points(&source.cloud.path, &mut |point| write_point(point, false))?;
+            }
             if ordinal != source.cloud.total_points {
                 return Err(LoadError::InvalidData("source point count changed".into()));
             }
@@ -249,12 +295,7 @@ pub fn write_las_scene(
         progress(processed, total)?;
         Ok(())
     })();
-    let closed = writer.close();
-    if closed.is_err() {
-        std::mem::forget(writer);
-    } else {
-        drop(writer);
-    }
+    let closed = writer.finish();
     result?;
     closed?;
     for source in sources {
@@ -302,14 +343,16 @@ pub fn write_e57_scene(
         temporary.reopen()?,
         &format!("{{{}}}", uuid::Uuid::new_v4()),
     )?;
-    writer.set_coordinate_metadata(scene_crs(sources)?.metadata);
+    writer.set_coordinate_metadata(e57_coordinate_metadata(
+        sources.iter().map(|source| source.cloud),
+    )?);
     writer.register_extension(e57::Extension::new(
         "opsStudio",
         "https://open-aec.com/e57/point-attributes/1",
     ))?;
     let mut processed = 0;
+    let mut group_sections = crate::e57_groups::GroupSections::default();
     let mut written = 0;
-    let mut coordinate_system: Option<String> = None;
     let mut extensions = HashMap::from([(
         "opsStudio".to_owned(),
         "https://open-aec.com/e57/point-attributes/1".to_owned(),
@@ -319,19 +362,6 @@ pub fn write_e57_scene(
         if crate::is_e57(&source.cloud.path) && preserve_images {
             let mut reader = crate::e57_points::open_reader(&source.cloud.path)?;
             let mut raw = crate::e57_points::open_reader(&source.cloud.path)?;
-            if let Some(system) = reader
-                .coordinate_metadata()
-                .filter(|s| !s.trim().is_empty())
-            {
-                if coordinate_system
-                    .as_deref()
-                    .is_some_and(|old| old != system)
-                {
-                    return Err(LoadError::InvalidData("scans state different coordinate reference systems; align/reproject them before merging".into()));
-                }
-                coordinate_system = Some(system.into());
-                writer.set_coordinate_metadata(coordinate_system.clone());
-            }
             for extension in reader.extensions() {
                 match extensions.get(&extension.namespace) {
                     Some(url) if *url == extension.url => {}
@@ -349,7 +379,14 @@ pub fn write_e57_scene(
             }
             let mut guids = HashMap::new();
             let mut ordinal = 0;
-            for scan in reader.pointclouds() {
+            let descriptors = crate::e57_groups::descriptors(reader.xml())?;
+            for (scan_index, scan) in reader.pointclouds().into_iter().enumerate() {
+                let mut groups = descriptors
+                    .get(scan_index)
+                    .and_then(Option::as_ref)
+                    .map(|d| d.read(&mut raw, &scan))
+                    .transpose()?;
+                let scan_start = written;
                 let guid = format!("{{{}}}", uuid::Uuid::new_v4());
                 if let Some(old) = &scan.guid {
                     guids.insert(old.clone(), guid.clone());
@@ -404,7 +441,7 @@ pub fn write_e57_scene(
                 simple.apply_pose(true);
                 simple.intensity_to_color(false);
                 let mut records = raw.pointcloud_raw(&scan)?;
-                for point in crate::e57_points::complete_points(simple) {
+                for (raw_index, point) in (0u64..).zip(crate::e57_points::complete_points(simple)) {
                     let point = point?;
                     let mut values = records.next().ok_or_else(|| {
                         LoadError::InvalidData("E57 stream length mismatch".into())
@@ -429,6 +466,9 @@ pub fn write_e57_scene(
                                 }
                             }
                         }
+                        if let Some(group) = &mut groups {
+                            group.advance(raw_index, written - scan_start);
+                        }
                         output.add_point(values)?;
                         written += 1;
                     }
@@ -441,8 +481,14 @@ pub fn write_e57_scene(
                 if records.next().is_some() {
                     return Err(LoadError::InvalidData("E57 stream length mismatch".into()));
                 }
+                if source.transform.scale == 1.0 && written - scan_start == scan.records {
+                    crate::e57_write::keep_local_bounds(&mut output, &scan);
+                }
                 output.set_index_bounds(scan.index_bounds.clone());
                 output.finalize()?;
+                if let Some(group) = groups {
+                    group.write(&mut writer, guid, written - scan_start, &mut group_sections)?;
+                }
             }
             if ordinal != source.cloud.total_points {
                 return Err(LoadError::InvalidData("source point count changed".into()));
@@ -490,22 +536,14 @@ pub fn write_e57_scene(
                 });
             }
             let guid = format!("{{{}}}", uuid::Uuid::new_v4());
-            let has_scan_blocks = source
-                .cloud
-                .path
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("pcd") || extension.eq_ignore_ascii_case("ptx")
-                });
-            if preserve_images && has_scan_blocks {
+            if preserve_images && has_scan_blocks(&source.cloud.path) {
                 let before = processed;
-                written += posed::write(
+                written += write_scan_blocks(
                     &mut writer,
                     source,
                     prototype,
                     &guid,
-                    &mut |ordinal, point| include(source_index, ordinal, point),
+                    &mut |ordinal, point| include(source_index, ordinal, &point).then_some(point),
                     &mut |read| progress(before + read, total),
                 )?;
                 processed += source.cloud.total_points;
@@ -556,7 +594,7 @@ pub fn write_e57_scene(
         source.cloud.validate_source()?;
     }
     progress(processed, total)?;
-    writer.finalize_customized_xml(|xml| Ok(xml.replace("readius", "radius")))?;
+    crate::e57_write::finalize_with_groups(writer, &temporary, &group_sections)?;
     for source in sources {
         source.cloud.validate_source()?;
     }
@@ -570,6 +608,45 @@ pub fn write_e57_scene(
 mod tests {
     use super::*;
     use crate::{photo_edits::PhotoEdits, FilePhoto, PhotoProjection, ScanImageFormat};
+
+    #[test]
+    fn normalized_las_scene_refuses_to_discard_extra_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let las = dir.path().join("survey.LAS");
+        let mut builder = las::Builder::from((1, 2));
+        builder.point_format.extra_bytes = 2;
+        let mut writer = las::Writer::from_path(&las, builder.into_header().unwrap()).unwrap();
+        writer
+            .write_point(las::Point {
+                x: 1.0,
+                extra_bytes: vec![1, 2],
+                ..Default::default()
+            })
+            .unwrap();
+        writer.close().unwrap();
+        let xyz = dir.path().join("second.xyz");
+        std::fs::write(&xyz, "2 3 4\n").unwrap();
+        let clouds = [xyz, las].map(|p| crate::open(p, 10).unwrap());
+        let sources = clouds.each_ref().map(|cloud| SceneSource {
+            cloud,
+            transform: SceneTransform::default(),
+        });
+        for (filename, compressed) in [("out.las", false), ("out.laz", true)] {
+            let out = dir.path().join(filename);
+            std::fs::write(&out, b"previous export").unwrap();
+            let error = write_las_scene(
+                &sources,
+                &out,
+                compressed,
+                &mut |_, _, _| true,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("extra point dimensions"));
+            assert!(error.to_string().contains("survey.LAS"));
+            assert_eq!(std::fs::read(out).unwrap(), b"previous export");
+        }
+    }
 
     #[test]
     fn mixed_export_keeps_pcd_and_each_ptx_station_without_inventing_origins() {

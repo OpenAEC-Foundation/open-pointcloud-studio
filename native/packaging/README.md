@@ -24,7 +24,8 @@ it. `YYYY.W.N` is the version, such as `2026.43.0` (see
 | `open-cad-studio-source_SHORT.tar.gz` | the source of the Open CAD Studio that every package carries: every file of the pinned commit, `SHORT` being its first eight characters |
 | `open-cad-studio-vendor_SHORT.tar.gz` | the crates that commit takes from git repositories, vendored |
 | `SHA256SUMS` | the checksums of all the files above in one list; it has no `.sha256` of its own |
-| `SHA256SUMS.asc`, `open-pointcloud-studio_YYYY.W.N_amd64.AppImage.asc`, `_arm64.AppImage.asc` | OpenPGP signatures, once the organisation has its key (see [Signatures](#signatures)) |
+| `SHA256SUMS.asc`, `open-pointcloud-studio_YYYY.W.N_amd64.AppImage.asc`, `_arm64.AppImage.asc` | Detached OpenPGP signatures of the manifest and both AppImages (see [Signatures](#signatures)) |
+| `open-pointcloud-studio-signing-key.asc` | Public OpenPGP key for offline verification |
 | `open-pointcloud-studio_YYYY.W.N_verification.md` | added after the release is public: the record of the checks of the published files ([Verification record](#verification-record)) |
 
 Every package carries Open CAD Studio, the CAD program that shows exported
@@ -272,9 +273,9 @@ library are signed when the secrets of the organisation's code-signing
 account are configured; the step *Report the signatures* says what each
 file carries, with its signer, issuer, thumbprint and timestamp, and the
 release notes repeat it.
-On a release run, the publish job refuses a release whose application is
-signed while its library is not, on Windows or macOS; a draft run only
-warns.
+Before publication, `require-signatures.sh` requires all five signing results
+to pass. They cover the Windows and macOS applications and SDK libraries,
+and the Linux OpenPGP signatures. A draft-only run reports each missing result.
 
 The Windows programs and the DLL are built with the static C runtime
 (`-C target-feature=+crt-static`, set for the build steps only, so that it
@@ -282,13 +283,15 @@ reaches neither other builds under `native/` nor the cache of Open CAD
 Studio unseen), and the step *Check the runtime dependencies* fails on a DLL
 that a clean Windows does not have.
 
-OpenPGP signatures of `SHA256SUMS` and of the two AppImages follow once the
-organisation has its key. `sign-linux.sh` reads the secret signing subkey
+The v2026.48.0 release includes the signed `SHA256SUMS`, a detached
+signature for each AppImage and the public key. The
+[download instructions](../../README.md#checking-a-download) give the
+fingerprint and verification commands. `sign-linux.sh` reads the signing subkey
 from the secret `OPENAEC_GPG_PRIVATE_KEY`, its passphrase from
 `OPENAEC_GPG_PASSPHRASE` and the fingerprint from the variable
 `OPENAEC_GPG_FINGERPRINT`, refuses a key with another fingerprint, and
-verifies each signature it writes. While any of them is missing it signs
-nothing and the notes name no signature.
+verifies each signature it writes. Missing input yields `gpg_signed=false`,
+which blocks public release.
 
 Updates through the OpenAEC Installer
 ([OpenAEC-Blueprint#33](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint/issues/33)):
@@ -296,12 +299,14 @@ after the Authenticode and OpenPGP signing, `sign-updates.sh` writes a
 minisign `.sig` beside the Windows setup and each AppImage, with the updater
 key in the secrets `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; without them it signs nothing. The
-`.sig` files go on the release (`signature-assets.sh`). Once the release is
-public, the job *updater-manifest* makes `latest.json` with the
+`.sig` files go on the release (`signature-assets.sh`). Once the platform checks on the
+published downloads pass and their verification report is attached, the job
+*updater-manifest* makes `latest.json` with the
 [release kit](https://github.com/OpenAEC-Foundation/openaec-installer/tree/main/release-kit)
 of the installer: it checks every `.sig` against the variable
 `UPDATER_PUBKEY` and the tag against `native/Cargo.toml`, and attaches
-`latest.json` last. The installer then checks the signature before it
+`latest.json` last. The job downloads the published manifest and compares its
+bytes with the generated file. The installer then checks the signature before it
 updates silently, with `/VERYSILENT` for this Inno Setup installer.
 
 ### The image of the cloud API

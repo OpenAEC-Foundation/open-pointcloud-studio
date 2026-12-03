@@ -1,6 +1,8 @@
 //! Binary glTF export for indexed triangle meshes, in metres with Y up.
+use crate::local_fit::{cross, difference, dot};
 use crate::{LoadError, MeshGeometry};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::io::Write;
 
 pub(crate) fn write(
@@ -10,7 +12,11 @@ pub(crate) fn write(
 ) -> Result<(), LoadError> {
     // Keep survey coordinates in the node transform so nearby vertices retain
     // their separation when consumers upload the local positions as floats.
-    let [ox, oy, oz] = mesh.vertices[0];
+    // Importers can store the node translation as f32. Put its rounding
+    // remainder in the local vertices so it survives that conversion.
+    // A loose vertex can be far from the surface. Anchor to a triangle corner.
+    let anchor = mesh.triangles[0][0] as usize;
+    let [ox, oy, oz] = mesh.vertices[anchor].map(|value| f64::from(value as f32));
     let local = |[x, y, z]: [f64; 3]| [(x - ox) as f32, (z - oz) as f32, (oy - y) as f32];
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -32,10 +38,12 @@ pub(crate) fn write(
     ];
     let mut attributes = Map::from_iter([("POSITION".into(), json!(0))]);
     let mut offset = 12 * n;
-    let normals = mesh
-        .normals
-        .as_ref()
-        .filter(|rows| rows.iter().all(|v| length(*v) > 0.0));
+    let normals = mesh.normals.as_deref().filter(|rows| {
+        mesh.triangles
+            .iter()
+            .flatten()
+            .any(|&index| rows[index as usize] != [0.0; 3])
+    });
     for (name, present) in [
         ("NORMAL", normals.is_some()),
         ("COLOR_0", mesh.colors.is_some()),
@@ -75,9 +83,20 @@ pub(crate) fn write(
         write_vec(out, local(*point))?;
     }
     if let Some(normals) = normals {
-        for &[x, y, z] in normals {
-            let len = length([x, y, z]);
-            write_vec(out, [x, z, -y].map(|v| (f64::from(v) / len) as f32))?;
+        let replacements = missing_normals(mesh, normals);
+        for (index, &source) in normals.iter().enumerate() {
+            let direction = if source == [0.0; 3] {
+                // A loose vertex or a collapsed face has no geometric direction.
+                replacements
+                    .get(&(index as u32))
+                    .copied()
+                    .unwrap_or([0., 0., 1.])
+            } else {
+                source.map(f64::from)
+            };
+            let length = dot(direction, direction).sqrt();
+            let [x, y, z] = direction;
+            write_vec(out, [x, z, -y].map(|v| (v / length) as f32))?;
         }
     }
     if let Some(colors) = &mesh.colors {
@@ -102,13 +121,33 @@ pub(crate) fn write(
     }
     Ok(())
 }
-fn length(normal: [f32; 3]) -> f64 {
-    normal
-        .into_iter()
-        .map(|v| f64::from(v).powi(2))
-        .sum::<f64>()
-        .sqrt()
+
+/// Use the largest adjacent triangle for an unset normal. Oppositely wound
+/// faces may cancel if averaged. Keep every authored direction as supplied.
+fn missing_normals(mesh: &MeshGeometry, normals: &[[f32; 3]]) -> HashMap<u32, [f64; 3]> {
+    let mut replacements = HashMap::new();
+    if !normals.contains(&[0.; 3]) {
+        return replacements;
+    }
+    for face in &mesh.triangles {
+        if face.iter().all(|&i| normals[i as usize] != [0.; 3]) {
+            continue;
+        }
+        let [a, b, c] = face.map(|i| mesh.vertices[i as usize]);
+        let direction = cross(difference(b, a), difference(c, a));
+        let area_squared = dot(direction, direction);
+        if area_squared > 0. {
+            for &index in face.iter().filter(|&&i| normals[i as usize] == [0.; 3]) {
+                let best = replacements.entry(index).or_insert(direction);
+                if area_squared > dot(*best, *best) {
+                    *best = direction;
+                }
+            }
+        }
+    }
+    replacements
 }
+
 fn write_vec(out: &mut impl Write, values: [f32; 3]) -> std::io::Result<()> {
     for value in values {
         out.write_all(&value.to_le_bytes())?;
@@ -120,12 +159,104 @@ fn write_vec(out: &mut impl Write, values: [f32; 3]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn a_loose_vertex_with_no_normal_keeps_the_surface_normals() {
+        let mut mesh = MeshGeometry {
+            vertices: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+            triangles: vec![[0, 1, 2]],
+            normals: Some(vec![[1., 0., 0.], [0., 2., 0.], [0., 0., 3.], [0.; 3]]),
+            colors: None,
+        };
+        let export = |mesh: &MeshGeometry| {
+            let mut glb = Vec::new();
+            write(mesh, &[], &mut glb).unwrap();
+            let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+            let header: Value = serde_json::from_slice(&glb[20..20 + len]).unwrap();
+            (header, glb.split_off(28 + len))
+        };
+        let (header, bytes) = export(&mesh);
+        let primitive = &header["meshes"][0]["primitives"][0];
+        let accessor = primitive["attributes"]["NORMAL"].as_u64().unwrap() as usize;
+        let view = header["accessors"][accessor]["bufferView"]
+            .as_u64()
+            .unwrap() as usize;
+        let offset = header["bufferViews"][view]["byteOffset"].as_u64().unwrap() as usize;
+        let normals: Vec<_> = bytes[offset..offset + 48]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        assert_eq!(normals, [1., 0., 0., 0., 0., -1., 0., 1., 0., 0., 1., 0.]);
+
+        mesh.triangles.push([1, 2, 3]);
+        let (header, bytes) = export(&mesh);
+        assert!(header["meshes"][0]["primitives"][0]["attributes"]["NORMAL"].is_number());
+        // The second triangle faces -Z in source coordinates, or -Y in glTF.
+        let last = &bytes[offset + 36..offset + 48];
+        let decoded: Vec<_> = last
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect();
+        assert_eq!(decoded, [0., -1., 0.]);
+
+        mesh.normals.as_mut().unwrap().fill([0.; 3]);
+        let (header, _) = export(&mesh);
+        assert!(header["meshes"][0]["primitives"][0]["attributes"]
+            .get("NORMAL")
+            .is_none());
+    }
+
+    #[test]
+    fn unused_leading_vertex_preserves_millimetre_survey_edges() {
+        let mesh = MeshGeometry {
+            vertices: vec![
+                [0.; 3],
+                [600000.007, 500000.009, 12.],
+                [600000.008, 500000.009, 12.],
+                [600000.007, 500001.009, 12.],
+            ],
+            triangles: vec![[1, 2, 3]],
+            colors: None,
+            normals: None,
+        };
+        let mut glb = Vec::new();
+        write(&mesh, &[], &mut glb).unwrap();
+        let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let positions = &glb[28 + json_len..];
+        let local_x = |index: usize| {
+            let offset = index * 12;
+            f32::from_le_bytes(positions[offset..offset + 4].try_into().unwrap())
+        };
+        assert!((local_x(2) - local_x(1) - 0.001).abs() < 1e-8);
+    }
+
+    #[test]
+    fn missing_normal_uses_the_largest_adjacent_face_in_either_order() {
+        let mut mesh = MeshGeometry {
+            vertices: vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 2.]],
+            triangles: vec![[0, 1, 2], [0, 1, 3], [0, 0, 0]],
+            colors: None,
+            normals: Some(vec![[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+        };
+        for _ in 0..2 {
+            let filled = missing_normals(&mesh, mesh.normals.as_deref().unwrap());
+            assert_eq!(filled.len(), 1);
+            assert_eq!(filled[&0], [0., -2., 0.]);
+            mesh.triangles.reverse();
+        }
+    }
+
+    #[test]
     fn survey_mesh_has_local_positions_and_aligned_gltf_attributes() {
         let mesh = MeshGeometry {
             vertices: vec![
-                [600000., 500000., 12.],
-                [600000.001, 500000., 12.],
-                [600000., 500001., 12.],
+                [600000.007, 500000.009, 12.],
+                [600000.008, 500000.009, 12.],
+                [600000.007, 500001.009, 12.],
             ],
             triangles: vec![[0, 1, 2]],
             colors: Some(vec![[128, 0, 255]; 3]),
@@ -151,8 +282,9 @@ mod tests {
         assert_eq!(word(end) as usize, glb.len() - end - 8);
         let base = end + 8;
         let float = |offset| f32::from_bits(word(base + offset));
-        assert!((float(12) - 0.001).abs() < 1e-8);
-        assert_eq!(float(32), -1.);
+        assert!((float(0) - 0.007).abs() < 1e-8);
+        assert!((float(12) - float(0) - 0.001).abs() < 1e-8);
+        assert!((float(32) + 1.009).abs() < 1e-7);
         assert_eq!(float(40), 1.);
         assert!((float(72) - 0.21586).abs() < 0.00001);
         assert_eq!(word(base + 116), 2);

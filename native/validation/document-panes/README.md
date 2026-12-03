@@ -39,17 +39,32 @@ switches and the shared section are kept. Original scan bytes and unsaved point
 edits are not stored in this file. Invalid or unsupported layout files are kept
 and never overwritten by a fallback session.
 
-Run `restart.py BINARY --output DIRECTORY` in the same isolated compositor to
-verify two independent processes using one profile. It checks source reopening,
+Run `restart.py BINARY --output DIRECTORY` in a graphical desktop session to
+verify two independent processes using one temporary profile. It checks source reopening,
 layout and camera restoration, photo blend, and zero changed interior pixels.
 Add `--station-source /absolute/path/section.e57` to repeat with a real calibrated
-station panorama. The script uses managed SIGTERM handling for a graceful close
-and requires Pillow and NumPy.
+station panorama. Use `--photo-source /absolute/path/scan.e57 --recover-photo-window`
+to check the model camera after reopening a scan with an embedded spherical panorama.
+The script requires Pillow and NumPy. On Windows it requests
+a graceful close of the original main window with `WM_CLOSE`. On Linux and
+macOS it uses the managed SIGTERM handler.
 
-Satellite placements currently have no verified platform monitor identifier,
-so startup safely docks their documents into the main window. Monitor-aware
-placement and physical Windows/macOS multi-monitor checks remain
-acceptance work for issue #16.
+On Linux/X11 a clean exit saves a satellite's size and position relative to
+its RandR monitor. Startup reopens the window on that monitor when it is
+available. Missing or unknown monitors return their pane trees beside the
+main panes. Existing layouts without screen information use the same fallback.
+Run the two-pane probe with `--recover-photo-window --linked` to exercise a
+missing screen. Monitor placement on Wayland, Windows and macOS and physical
+multi-monitor verification remain open in #16.
+
+To check a covered photo window on Linux, start Studio under labwc with
+two virtual outputs and Mesa lavapipe selected via `VK_DRIVER_FILES`.
+Maximise the model window on the first output and move the detached photo
+to the second. Disable the second output with `wlr-randr`. Check that the
+photo is visible on the first output with its camera and blend intact.
+Close the photo to dock it, detach it again, then bring the maximised model
+in front of it and close the model. Both windows and the process should
+exit without bringing the photo back to the front.
 
 The recorded 2026-11-06 run passed 785 native tests (9 explicitly ignored),
 workspace/all-target Clippy with warnings denied and a full workspace build.

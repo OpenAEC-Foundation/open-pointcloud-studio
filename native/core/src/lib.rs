@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -15,13 +15,17 @@ pub mod cad3d;
 mod closed_mesh;
 mod drawing;
 mod dxf;
+mod e57_groups;
 mod e57_limits;
 mod e57_parallel;
 mod e57_points;
 mod e57_quick;
+mod e57_write;
 mod export;
 mod glb;
 pub mod grid2d;
+mod las_crs;
+mod las_output;
 pub mod local_fit;
 mod mesh_formats;
 mod mesh_photo;
@@ -99,9 +103,9 @@ pub use export::{
 };
 pub use mesh_formats::{read_off_mesh, read_stl_mesh};
 pub use mesh_quality::{
-    mesh_deviation, mesh_deviation_progress, mesh_topology, mesh_topology_by_position,
-    mesh_topology_progress, open_boundary_vertices, open_boundary_vertices_progress, MeshDeviation,
-    MeshTopology,
+    mesh_deviation, mesh_deviation_progress, mesh_source_deviation, mesh_topology,
+    mesh_topology_by_position, mesh_topology_progress, open_boundary_vertices,
+    open_boundary_vertices_progress, MeshDeviation, MeshTopology,
 };
 pub use mesh_simplify::{simplify_mesh, simplify_mesh_progress, SimplifiedMesh};
 pub use mesh_texture::{
@@ -120,8 +124,8 @@ pub use obj_mesh::{
     MAX_VERTICES as MAX_MESH_VERTICES,
 };
 pub use octree::{
-    disk_caches, set_disk_caches, IndexConfig, IndexProgress, IndexStage, IndexedNode,
-    IndexedPoint, OctreeIndex,
+    disk_caches, minimum_index_bytes, set_disk_caches, IndexConfig, IndexProgress, IndexStage,
+    IndexedNode, IndexedPoint, OctreeIndex,
 };
 pub use oriented_box::{bounds_corners, normalized_degrees, OrientedBox};
 pub use ply_mesh::read_ply_mesh;
@@ -411,15 +415,39 @@ impl PointCloud {
 struct SourceStamp {
     length: u64,
     modified: Option<SystemTime>,
+    // A Docs mount can atomically replace a scan and preserve its mtime.
+    #[cfg(unix)]
+    file_id: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
 }
 
 impl SourceStamp {
     fn read(path: &Path) -> Result<Self, LoadError> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
         let metadata = fs::metadata(path)?;
         Ok(Self {
             length: metadata.len(),
             modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            file_id: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
         })
+    }
+}
+
+/// Bytes after the buffered cursor when the source reports a usable file size.
+/// For streams and generated files with unknown size, readers check records as they go.
+fn remaining_file_bytes(reader: &mut BufReader<File>) -> std::io::Result<Option<u64>> {
+    let metadata = reader.get_ref().metadata()?;
+    if metadata.is_file() && metadata.len() > 0 {
+        Ok(Some(
+            metadata.len().saturating_sub(reader.stream_position()?),
+        ))
+    } else {
+        Ok(None)
     }
 }
 
@@ -859,6 +887,20 @@ pub fn read_scan_images(
 /// Open LAS/LAZ metadata immediately, before the preview sampling pass finishes.
 /// The caller may replace this cloud with `open`'s fully checked result later.
 pub fn open_las_header(path: impl AsRef<Path>) -> Result<PointCloud, LoadError> {
+    open_las_header_with_grid(path).map(|(cloud, _)| cloud)
+}
+
+/// The per-axis coefficients that map a stored LAS integer to a source coordinate.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct LasCoordinateGrid {
+    pub scale: [f64; 3],
+    pub offset: [f64; 3],
+}
+
+/// Read the header-only cloud and its coordinate grid from the same LAS/LAZ header.
+pub fn open_las_header_with_grid(
+    path: impl AsRef<Path>,
+) -> Result<(PointCloud, LasCoordinateGrid), LoadError> {
     let path = path.as_ref();
     let extension = path
         .extension()
@@ -886,7 +928,13 @@ pub fn open_las_header(path: impl AsRef<Path>) -> Result<PointCloud, LoadError> 
     {
         return Err(LoadError::InvalidData("empty or invalid LAS header".into()));
     }
-    Ok(PointCloud {
+    let transforms = header.transforms();
+    let axes = [transforms.x, transforms.y, transforms.z];
+    let grid = LasCoordinateGrid {
+        scale: axes.map(|axis| axis.scale),
+        offset: axes.map(|axis| axis.offset),
+    };
+    let cloud = PointCloud {
         path: path.to_path_buf(),
         total_points: count,
         bounds,
@@ -901,7 +949,8 @@ pub fn open_las_header(path: impl AsRef<Path>) -> Result<PointCloud, LoadError> 
         provisional: false,
         source_stamp: Some(stamp),
         scan_ranges_known: true,
-    })
+    };
+    Ok((cloud, grid))
 }
 
 /// Sample LAS/LAZ in bounded, evenly spaced source ranges. Header bounds and
@@ -941,6 +990,7 @@ pub fn open_las_preview(
             "LAZ chunks of varying size cannot be sampled in place".into(),
         ));
     }
+    let format = *reader.header().point_format();
     for block in 0..blocks {
         let start = if blocks == 1 {
             0
@@ -952,7 +1002,7 @@ pub fn open_las_preview(
             .min(count - start)
             .min(target - cloud.points.len() as u64);
         for (offset, point) in reader.read_points(length)?.into_iter().enumerate() {
-            cloud.points.push(convert_las_point(&point));
+            cloud.points.push(convert_las_point(&point, format));
             cloud.point_ordinals.push(if compressed && count > target {
                 u64::MAX
             } else {
@@ -992,7 +1042,7 @@ fn visit_points_with_poses(
         .unwrap_or_default()
         .to_ascii_lowercase();
     match extension.as_str() {
-        "las" | "laz" => read_las(path, push),
+        "las" | "laz" => read_las(path, &mut |point, _overlap| push(point)),
         "ply" => ply::read(path, push),
         "obj" => mesh_points::read_obj(path, push),
         "off" => mesh_points::read_off(path, push),
@@ -1001,7 +1051,7 @@ fn visit_points_with_poses(
         "pcd" => pcd::read(path, push, scan_begin),
         "dxf" => dxf::read(path, push),
         "e57" => e57_points::read(path, push, scan_begin),
-        "xyz" | "asc" | "txt" | "csv" | "pts" => read_text(path, push, extension == "pts"),
+        "xyz" | "asc" | "txt" | "csv" | "pts" => read_text(path, push, &extension),
         _ => Err(LoadError::UnsupportedFormat(extension)),
     }
 }
@@ -1095,7 +1145,7 @@ impl Collector {
 
 fn read_las(
     path: &Path,
-    push: &mut impl FnMut(Point) -> Result<(), LoadError>,
+    push: &mut impl FnMut(Point, bool) -> Result<(), LoadError>,
 ) -> Result<(), LoadError> {
     let mut reader = las::Reader::from_path(path)?;
     // The LAZ reader only uses its parallel decompressor for read_points_into;
@@ -1111,9 +1161,10 @@ fn read_las(
 
 fn read_las_batches(
     reader: &mut las::Reader,
-    push: &mut impl FnMut(Point) -> Result<(), LoadError>,
+    push: &mut impl FnMut(Point, bool) -> Result<(), LoadError>,
     batch_limit: usize,
 ) -> Result<(), LoadError> {
+    let format = *reader.header().point_format();
     let mut batch = Vec::with_capacity(batch_limit);
     loop {
         batch.clear();
@@ -1121,13 +1172,13 @@ fn read_las_batches(
             break;
         }
         for point in &batch {
-            push(convert_las_point(point))?;
+            push(convert_las_point(point, format), point.is_overlap)?;
         }
     }
     Ok(())
 }
 
-fn convert_las_point(point: &las::Point) -> Point {
+fn convert_las_point(point: &las::Point, format: las::point::Format) -> Point {
     let rgb = point.color.map(|color| {
         let channels = [color.red, color.green, color.blue];
         if channels.iter().all(|channel| *channel <= 255) {
@@ -1140,29 +1191,122 @@ fn convert_las_point(point: &las::Point) -> Point {
         xyz: [point.x, point.y, point.z],
         rgb,
         intensity: Some(point.intensity),
-        classification: Some(u8::from(point.classification)),
+        // las-rs exposes legacy class 12 as Unclassified plus an overlap flag.
+        // Extended records encode the class and the flag independently.
+        classification: Some(if !format.is_extended && point.is_overlap {
+            12
+        } else {
+            u8::from(point.classification)
+        }),
+    }
+}
+
+/// Open a text scan at its first content byte, after any leading UTF-8 BOM.
+fn open_text_scan(path: &Path) -> std::io::Result<BufReader<File>> {
+    let mut input = BufReader::new(File::open(path)?);
+    let utf8_bom = "\u{feff}".as_bytes();
+    if input.fill_buf()?.starts_with(utf8_bom) {
+        input.consume(utf8_bom.len());
+    }
+    Ok(input)
+}
+
+#[derive(Clone, Copy)]
+struct TextColumns {
+    intensity: Option<usize>,
+    rgb: Option<[usize; 3]>,
+    classification: Option<usize>,
+}
+
+impl TextColumns {
+    // Legacy text layouts infer intensity and RGB from the row width after
+    // excluding the named CSV classification field, wherever it occurs.
+    fn positional(width: usize, classification: Option<usize>) -> Self {
+        let count = width - usize::from(classification.is_some());
+        let index = |i| i + usize::from(classification.is_some_and(|class| class <= i));
+        let has_intensity = count == 4 || count >= 7;
+        let start = if has_intensity { 4 } else { 3 };
+        Self {
+            intensity: has_intensity.then(|| index(3)),
+            rgb: (count >= 6).then(|| [index(start), index(start + 1), index(start + 2)]),
+            classification,
+        }
+    }
+
+    fn csv_header(fields: &[&str], line: usize) -> Result<Option<Self>, LoadError> {
+        let mut intensity = None;
+        let mut classification = None;
+        let mut channels = [None; 3];
+        let mut custom_labels = false;
+        let mut duplicate = None;
+        for (index, &name) in fields.iter().enumerate().skip(3) {
+            let slot = match name.to_ascii_lowercase().as_str() {
+                "intensity" => &mut intensity,
+                "classification" => &mut classification,
+                "red" | "r" => &mut channels[0],
+                "green" | "g" => &mut channels[1],
+                "blue" | "b" => &mut channels[2],
+                _ => {
+                    custom_labels = true;
+                    continue;
+                }
+            };
+            if slot.is_some() {
+                duplicate = Some(name);
+            } else {
+                *slot = Some(index);
+            }
+        }
+        // Keep positional parsing for legacy/custom headers and bare XYZ.
+        if custom_labels || fields.len() == 3 {
+            return Ok(classification.map(|i| Self::positional(fields.len(), Some(i))));
+        }
+        if let Some(name) = duplicate {
+            return Err(LoadError::InvalidData(format!(
+                "duplicate CSV attribute {name} on line {line}"
+            )));
+        }
+        let rgb = match channels {
+            [Some(r), Some(g), Some(b)] => Some([r, g, b]),
+            [None, None, None] => None,
+            _ => {
+                return Err(LoadError::InvalidData(format!(
+                    "incomplete RGB header on line {line}"
+                )))
+            }
+        };
+        Ok(Some(Self {
+            intensity,
+            rgb,
+            classification,
+        }))
     }
 }
 
 fn read_text(
     path: &Path,
     push: &mut impl FnMut(Point) -> Result<(), LoadError>,
-    pts: bool,
+    extension: &str,
 ) -> Result<(), LoadError> {
-    let reader = BufReader::new(File::open(path)?);
-    let mut first_content_line = true;
-    let mut seen_points = false;
+    let mut csv_header = None;
+    let mut coordinate_columns = [0, 1, 2];
+    let reader = open_text_scan(path)?;
+    let mut check_pts_header = extension == "pts";
+    let mut points_read = 0u64;
+    let mut declared_points = None;
     for (line_number, line) in reader.lines().enumerate() {
         let line = line?;
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
             continue;
         }
-        if pts && first_content_line && line.parse::<u64>().is_ok() {
-            first_content_line = false;
-            continue;
+        if check_pts_header {
+            check_pts_header = false;
+            declared_points = line.parse::<u64>().ok();
+            if declared_points.is_some() {
+                continue;
+            }
         }
-        first_content_line = false;
         let fields: Vec<&str> = line
             .split(|character: char| {
                 character.is_ascii_whitespace() || character == ',' || character == ';'
@@ -1175,21 +1319,65 @@ fn read_text(
                 line_number + 1
             )));
         }
-        let coordinates: Option<Vec<f64>> =
-            fields[..3].iter().map(|field| field.parse().ok()).collect();
-        let Some(coordinates) = coordinates else {
-            // Allow a single header row such as x,y,z,r,g,b.
-            if !seen_points && fields[0].eq_ignore_ascii_case("x") {
+        if points_read == 0 {
+            let mut is_header = fields[0].eq_ignore_ascii_case("x");
+            if extension == "csv" {
+                let axes = ["x", "y", "z"];
+                let positions = axes.map(|axis| {
+                    fields[..3]
+                        .iter()
+                        .position(|name| name.eq_ignore_ascii_case(axis))
+                });
+                if let [Some(x), Some(y), Some(z)] = positions {
+                    coordinate_columns = [x, y, z];
+                    is_header = true;
+                } else if fields[..3]
+                    .iter()
+                    .all(|name| axes.iter().any(|axis| name.eq_ignore_ascii_case(axis)))
+                {
+                    return Err(LoadError::InvalidData(format!(
+                        "duplicate coordinate axis on line {}",
+                        line_number + 1
+                    )));
+                }
+                if is_header {
+                    csv_header = TextColumns::csv_header(&fields, line_number + 1)?
+                        .map(|columns| (fields.len(), columns));
+                }
+            }
+            if is_header {
                 continue;
             }
+        }
+        let [Ok(x), Ok(y), Ok(z)] = coordinate_columns.map(|i| fields[i].parse::<f64>()) else {
             return Err(LoadError::InvalidData(format!(
                 "invalid coordinate on line {}",
                 line_number + 1
             )));
         };
-        let has_intensity = fields.len() == 4 || fields.len() >= 7;
-        let intensity = if has_intensity {
-            let raw = fields[3].parse::<f64>().map_err(|_| {
+        let columns = if let Some((width, columns)) = csv_header {
+            if fields.len() != width {
+                return Err(LoadError::InvalidData(format!(
+                    "expected {width} CSV fields on line {}",
+                    line_number + 1
+                )));
+            }
+            columns
+        } else {
+            TextColumns::positional(fields.len(), None)
+        };
+        let classification = if let Some(index) = columns.classification {
+            Some(fields[index].parse::<u8>().map_err(|_| {
+                LoadError::InvalidData(format!(
+                    "invalid classification on line {}",
+                    line_number + 1
+                ))
+            })?)
+        } else {
+            None
+        };
+        let intensity = if let Some(index) = columns.intensity {
+            let raw = fields[index].parse::<f64>().map_err(|_| {
                 LoadError::InvalidData(format!("invalid intensity on line {}", line_number + 1))
             })?;
             let normalized = if raw < 0.0 {
@@ -1203,26 +1391,30 @@ fn read_text(
         } else {
             None
         };
-        let rgb = if fields.len() >= 6 {
-            let start = if has_intensity { 4 } else { 3 };
-            let channels: Vec<u8> = fields[start..start + 3]
-                .iter()
-                .map(|field| field.parse().ok())
-                .collect::<Option<Vec<u8>>>()
-                .ok_or_else(|| {
-                    LoadError::InvalidData(format!("invalid RGB color on line {}", line_number + 1))
-                })?;
-            Some([channels[0], channels[1], channels[2]])
+        let rgb = if let Some(indices) = columns.rgb {
+            let [r, g, b] = indices.map(|index| fields[index].parse::<u8>());
+            let (Ok(r), Ok(g), Ok(b)) = (r, g, b) else {
+                return Err(LoadError::InvalidData(format!(
+                    "invalid RGB color on line {}",
+                    line_number + 1
+                )));
+            };
+            Some([r, g, b])
         } else {
             None
         };
         push(Point {
-            xyz: [coordinates[0], coordinates[1], coordinates[2]],
+            xyz: [x, y, z],
             rgb,
             intensity,
-            classification: None,
+            classification,
         })?;
-        seen_points = true;
+        points_read += 1;
+    }
+    if let Some(expected) = declared_points.filter(|&count| points_read < count) {
+        return Err(LoadError::InvalidData(format!(
+            "truncated PTS: header declares {expected} points, found {points_read}"
+        )));
     }
     Ok(())
 }
@@ -1713,6 +1905,163 @@ mod tests {
     }
 
     #[test]
+    fn utf8_bom_preserves_text_scan_headers_and_the_first_point() {
+        let dir = tempfile::tempdir().unwrap();
+        for (extension, text) in [
+            (
+                "csv",
+                "x,y,z,intensity,red,green,blue,classification\r\n12,23,34,291,65,66,67,42\r\n",
+            ),
+            ("pts", "1\r\n12 23 34 291 65 66 67\r\n"),
+            ("xyz", "12 23 34\r\n"),
+        ] {
+            let path = dir.path().join(format!("scan.{extension}"));
+            std::fs::write(&path, text).unwrap();
+            let expected = open(&path, 10).unwrap();
+            std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
+            assert_same_cloud(&expected, &open(&path, 10).unwrap());
+        }
+    }
+
+    #[test]
+    fn classified_csv_keeps_intensity_and_rgb_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("points.CSV");
+        for (header, row, class, intensity, rgb) in [
+            ("classification", "0", 0, None, None),
+            ("intensity,classification", "0.5,12", 12, Some(32768), None),
+            ("Classification,intensity", "5,0.5", 5, Some(32768), None),
+            (
+                "red,green,blue,classification",
+                "1,2,3,255",
+                255,
+                None,
+                Some([1, 2, 3]),
+            ),
+            (
+                "intensity,red,green,blue,classification",
+                "0.5,1,2,3,42",
+                42,
+                Some(32768),
+                Some([1, 2, 3]),
+            ),
+        ] {
+            std::fs::write(&file, format!("x,y,z,{header}\n1,2,3,{row}\n")).unwrap();
+            let cloud = open(&file, 10).unwrap();
+            let point = cloud.points[0];
+            assert_eq!(point.classification, Some(class));
+            assert_eq!(point.intensity, intensity);
+            assert_eq!(point.rgb, rgb);
+        }
+        for row in ["1,2,3", "1,2,3,256", "1,2,3,-1"] {
+            std::fs::write(&file, format!("x,y,z,classification\n{row}\n")).unwrap();
+            assert!(open(&file, 10).unwrap_err().to_string().contains("line 2"));
+        }
+    }
+
+    #[test]
+    fn csv_reads_the_declared_order_of_the_coordinate_axes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("survey.csv");
+        let labels = ["X", "y", "Z"];
+        let xyz = [208499.663, 475000.202, 6.41];
+        for [a, b, c] in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let csv = format!(
+                "{},{},{},b,r,g,classification\n{},{},{},92,81,86,2\n",
+                labels[a], labels[b], labels[c], xyz[a], xyz[b], xyz[c]
+            );
+            std::fs::write(&file, csv).unwrap();
+            let point = open(&file, 10).unwrap().points[0];
+            assert_eq!(point.xyz, xyz);
+            assert_eq!(point.rgb, Some([81, 86, 92]));
+            assert_eq!(point.classification, Some(2));
+        }
+        std::fs::write(&file, "# survey\nx,z,x\n1,2,3\n").unwrap();
+        assert!(open(&file, 10)
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate coordinate axis on line 2"));
+    }
+
+    #[test]
+    fn csv_reads_named_attributes_in_source_column_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ordered.csv");
+        for (attributes, values, intensity, class) in [
+            ("B,g,R", "67,66,65", None, None),
+            (
+                "red,green,blue,intensity",
+                "65,66,67,100",
+                Some(25700),
+                None,
+            ),
+            (
+                "b,classification,red,intensity,G",
+                "67,42,65,0.5,66",
+                Some(32768),
+                Some(42),
+            ),
+        ] {
+            std::fs::write(&file, format!("x,y,z,{attributes}\n12,23,34,{values}\n")).unwrap();
+            let point = open(&file, 10).unwrap().points[0];
+            assert_eq!(point.xyz, [12., 23., 34.]);
+            assert_eq!(point.rgb, Some([65, 66, 67]));
+            assert_eq!(point.intensity, intensity);
+            assert_eq!(point.classification, class);
+        }
+    }
+
+    #[test]
+    fn csv_checks_named_headers_and_keeps_legacy_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cloud.csv");
+        for (text, error) in [
+            (
+                "x,y,z,r,red,b\n1,2,3,4,5,6\n",
+                "duplicate CSV attribute red on line 1",
+            ),
+            ("x,y,z,r,b\n1,2,3,4,5\n", "incomplete RGB header on line 1"),
+            (
+                "x,y,z,b,g,r\n1,2,3,4,5\n",
+                "expected 6 CSV fields on line 2",
+            ),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert!(open(&file, 10).unwrap_err().to_string().contains(error));
+        }
+        let text = "x,y,z,signal,classification,c1,c2,c3\n1,2,3,0.5,42,65,66,67\n";
+        std::fs::write(&file, text).unwrap();
+        let point = open(&file, 10).unwrap().points[0];
+        assert_eq!(point.rgb, Some([65, 66, 67]));
+        assert_eq!(point.intensity, Some(32768));
+        assert_eq!(point.classification, Some(42));
+    }
+
+    #[test]
+    fn pts_reports_a_short_count_and_keeps_headerless_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scan.pts");
+        for (contents, expected) in [("# scan\n3\n1 2 3\n\n// gap\n4 5 6\n", 2), ("3\n", 0)] {
+            std::fs::write(&path, contents).unwrap();
+            let error = visit_points(&path, &mut |_| Ok(())).unwrap_err();
+            assert!(error.to_string().contains(&format!(
+                "truncated PTS: header declares 3 points, found {expected}"
+            )));
+        }
+        for header in ["2\n", "", "1\n"] {
+            std::fs::write(&path, format!("{header}0 1 2\n3 4 5\n")).unwrap();
+            assert_eq!(open(&path, 1).unwrap().total_points, 2);
+        }
+    }
+
+    #[test]
     fn parses_pts_intensity_before_rgb() {
         let path = std::env::temp_dir().join(format!("pointcloud-core-{}.pts", std::process::id()));
         std::fs::write(&path, "1\n1 2 3 128 10 20 30\n").unwrap();
@@ -1732,6 +2081,18 @@ mod tests {
             ));
             let mut builder = las::Builder::from((1, 2));
             builder.point_format = las::point::Format::new(2).unwrap();
+            builder.transforms.x = las::Transform {
+                scale: 0.125,
+                offset: 10.5,
+            };
+            builder.transforms.y = las::Transform {
+                scale: 0.0625,
+                offset: -1.25,
+            };
+            builder.transforms.z = las::Transform {
+                scale: 0.015625,
+                offset: 48.5,
+            };
             let header = builder.into_header().unwrap();
             let mut writer = las::Writer::from_path(&path, header).unwrap();
             writer
@@ -1751,7 +2112,9 @@ mod tests {
                 .unwrap();
             drop(writer);
 
-            let quick = open_las_header(&path).unwrap();
+            let (quick, grid) = open_las_header_with_grid(&path).unwrap();
+            assert_eq!(grid.scale, [0.125, 0.0625, 0.015625]);
+            assert_eq!(grid.offset, [10.5, -1.25, 48.5]);
             assert_eq!(quick.total_points, 1);
             assert_eq!(quick.bounds.min, [12.0, 34.0, 56.0]);
             assert!(quick.points.is_empty());
@@ -1810,7 +2173,7 @@ mod tests {
             let mut points = Vec::new();
             read_las_batches(
                 &mut reader,
-                &mut |point| {
+                &mut |point, _overlap| {
                     points.push(point);
                     Ok(())
                 },
@@ -1828,7 +2191,7 @@ mod tests {
             let mut visited = Vec::new();
             let stopped = read_las_batches(
                 &mut reader,
-                &mut |point| {
+                &mut |point, _overlap| {
                     visited.push(point.xyz[0]);
                     if visited.len() == 3 {
                         Err(LoadError::Cancelled)
