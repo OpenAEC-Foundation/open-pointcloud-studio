@@ -1707,9 +1707,16 @@ fn cache_fingerprint_for(
     if source
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pcd"))
-        && pcd::cached_header(source).map_or(true, |header| header.ascii)
     {
-        fingerprint.extend_from_slice(b"pcd-complete-records-v1\n");
+        match pcd::cached_header(source) {
+            Ok(header) if header.ascii => {
+                fingerprint.extend_from_slice(b"pcd-complete-records-v1\n")
+            }
+            Ok(_) => {}
+            // A legacy index can hide conflicting counts. Let the full reader
+            // validate the source if its short header cannot be verified.
+            Err(_) => fingerprint.extend_from_slice(b"pcd-unverified-header-v1\n"),
+        }
     }
     // Only affected E57 files need new normalised preview/index records.
     // Preserve existing keys for other sources, including huge plain-float E57s.

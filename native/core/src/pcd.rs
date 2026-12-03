@@ -98,7 +98,28 @@ impl Viewpoint {
     }
 }
 
+fn point_count(width: Option<u64>, height: u64, points: Option<u64>) -> Result<u64, LoadError> {
+    let count = if let Some(width) = width {
+        let grid = width
+            .checked_mul(height)
+            .ok_or_else(|| invalid("PCD point count overflow"))?;
+        if let Some(points) = points.filter(|points| *points != grid) {
+            return Err(LoadError::InvalidData(format!(
+                "inconsistent PCD point count: WIDTH {width} x HEIGHT {height} gives {grid}, but POINTS declares {points}"
+            )));
+        }
+        grid
+    } else {
+        points.unwrap_or(0)
+    };
+    if count == 0 {
+        return Err(invalid("PCD file has no points"));
+    }
+    Ok(count)
+}
+
 pub(crate) struct CachedHeader {
+    pub(crate) points: u64,
     pub(crate) poses: Vec<ScanPose>,
     pub(crate) ascii: bool,
 }
@@ -107,12 +128,12 @@ pub(crate) fn scan_poses(path: &Path) -> Result<Vec<ScanPose>, LoadError> {
     Ok(cached_header(path)?.poses)
 }
 
-/// Read the storage mode and scanner pose without decoding any point records.
+/// Read the point count, storage mode and scanner pose without decoding any point records.
 pub(crate) fn cached_header(path: &Path) -> Result<CachedHeader, LoadError> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut viewpoint = Viewpoint::default();
     let mut has_viewpoint = false;
-    let mut height = 1u64;
+    let (mut width, mut height, mut points) = (None, 1u64, None);
     let mut header_bytes = 0usize;
     loop {
         let mut line = String::new();
@@ -123,6 +144,8 @@ pub(crate) fn cached_header(path: &Path) -> Result<CachedHeader, LoadError> {
         }
         let mut words = line.split_whitespace();
         match words.next().map(str::to_ascii_uppercase).as_deref() {
+            Some("WIDTH") => width = Some(parse_u64(words.next())?),
+            Some("POINTS") => points = Some(parse_u64(words.next())?),
             Some("HEIGHT") => height = parse_u64(words.next())?,
             Some("VIEWPOINT") => {
                 viewpoint = Viewpoint::parse(words)?;
@@ -130,6 +153,7 @@ pub(crate) fn cached_header(path: &Path) -> Result<CachedHeader, LoadError> {
             }
             Some("DATA") => {
                 return Ok(CachedHeader {
+                    points: point_count(width, height, points)?,
                     poses: viewpoint
                         .scan_pose(has_viewpoint, height > 1)
                         .into_iter()
@@ -151,7 +175,7 @@ pub fn read(
 ) -> Result<(), LoadError> {
     let mut reader = BufReader::new(File::open(path)?);
     let (mut names, mut sizes, mut kinds, mut counts) = (vec![], vec![], vec![], vec![]);
-    let (mut width, mut height, mut points) = (0u64, 1u64, 0u64);
+    let (mut width, mut height, mut points) = (None, 1u64, None);
     let mut viewpoint = Viewpoint::default();
     let mut has_viewpoint = false;
     let mode = loop {
@@ -170,9 +194,9 @@ pub fn read(
                     .collect()
             }
             "COUNT" => counts = words.map(parse_usize).collect::<Result<_, _>>()?,
-            "WIDTH" => width = parse_u64(words.next())?,
+            "WIDTH" => width = Some(parse_u64(words.next())?),
             "HEIGHT" => height = parse_u64(words.next())?,
-            "POINTS" => points = parse_u64(words.next())?,
+            "POINTS" => points = Some(parse_u64(words.next())?),
             "VIEWPOINT" => {
                 viewpoint = Viewpoint::parse(words)?;
                 has_viewpoint = true;
@@ -181,13 +205,9 @@ pub fn read(
             _ => {}
         }
     };
-    if points == 0 {
-        points = width
-            .checked_mul(height)
-            .ok_or_else(|| invalid("PCD point count overflow"))?;
-    }
-    if names.is_empty() || points == 0 {
-        return Err(invalid("PCD file has no points or fields"));
+    let points = point_count(width, height, points)?;
+    if names.is_empty() {
+        return Err(invalid("PCD file has no fields"));
     }
     // The file is one scan, with or without a station.
     scan_begin(viewpoint.scan_pose(has_viewpoint, height > 1));
@@ -558,6 +578,31 @@ fn invalid(reason: &str) -> LoadError {
 #[cfg(test)]
 mod tests {
     use crate::ScanRange;
+
+    #[test]
+    fn conflicting_dimensions_are_rejected_before_records_or_stations_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("organised.pcd");
+        for mode in ["ascii", "binary", "binary_compressed"] {
+            for declared in [0, 3, 5] {
+                std::fs::write(&path, format!(
+                    "FIELDS x y z\nWIDTH 2\nHEIGHT 2\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {declared}\nDATA {mode}\n"
+                )).unwrap();
+                let error = super::read(&path, &mut |_| panic!("unexpected point"), &mut |_| {
+                    panic!("unexpected station")
+                })
+                .unwrap_err();
+                let expected =
+                    format!("WIDTH 2 x HEIGHT 2 gives 4, but POINTS declares {declared}");
+                assert!(error.to_string().contains(&expected), "{error}");
+                assert!(super::scan_poses(&path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(&expected));
+            }
+        }
+        assert!(super::point_count(Some(u64::MAX), 2, Some(1)).is_err());
+    }
 
     #[test]
     fn ascii_records_require_all_components_of_trailing_fields() {
