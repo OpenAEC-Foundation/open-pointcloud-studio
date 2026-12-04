@@ -985,7 +985,9 @@ Faces belong to the points they were found in. They are marked out of date, in P
 - a scan that took part, other than the one that keeps the faces, was closed;
 - the faces were made from several scans with **All visible scans**, and one of those scans was moved, scaled or reset afterwards. The faces follow the scan that keeps them and the points of the other scans do not, so the scans no longer stand together as they did. Moving the scan back does not take the mark away.
 
-Faces that are out of date stay in the scene and in the list and can still be exported; an OBJ file and the result of an export job say that they are. Detect again to bring them up to date. Restoring the points does not do that, because the application does not compare the points with those the faces were made from.
+**Export faces…** saves the last detection. To include a point deletion in the export, choose **Faces → Run again** and wait for detection to finish. Restoring points also leaves the out-of-date mark in place until the next detection.
+
+If you export the earlier detection, the OBJ and IFC files include a note and the export job reports `stale: true`. For JSON, DXF and DWG, check the project panel for **Faces (out of date)** before sharing the file. The geometry in these files can still include faces supported by the deleted points.
 
 Moving or scaling a scan does not make faces that were made from that scan alone out of date: they follow the scan. A scan that is scaled by different factors along its axes loses its cylinders from the list and the scene for as long as it is, because they are no longer round. Changing the section box, the classes shown or the colours leaves the faces as they are. Closing the scan that keeps the faces removes them with it.
 

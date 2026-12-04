@@ -84,6 +84,8 @@ Klik **Mesh** in de groep OPPERVLAK en kies de methode die bij je scan past: **G
 
 Een taak loopt door als je de kaart sluit: de knop **Mesh** blijft dan gemarkeerd en opent de kaart weer op de stap **Uitvoeren**. De strook boven het model toont de stap van een gesloten mesh of een vlakkenherkenning; **Eigenschappen** toont de voortgang van een terreinmesh of 3D-oppervlak. Controleer het resultaat en sla een mesh op met **Mesh exporteren…** als OBJ, PLY, STL, GLB, DXF, DWG of IFC. Kies voor binair glTF een bestandsnaam die eindigt op `.glb`, bijvoorbeeld `kamer.glb`. **Oppervlak textureren…** schrijft een mesh met kleuren als OBJ met een MTL-bestand en PNG-textuurpagina's.
 
+**Herkende vlakken na het verwijderen van punten.** Zie je **Vlakken (verouderd)** in het projectpaneel, dan bewaart **Vlakken exporteren…** de vorige detectie. Kies **Vlakken → Opnieuw uitvoeren** en wacht tot de berekening klaar is om de vlakken uit de overgebleven punten te exporteren. Bij export van een verouderde detectie bevatten OBJ en IFC een opmerking. Controleer bij JSON, DXF en DWG de melding in het projectpaneel voordat je het bestand deelt.
+
 **Terreinmesh na het verwijderen van punten.** Met **Mesh exporteren…** sla je de terreinmesh op die al bij de scan hoort. Kies na een verwijdering **Terreinmesh → Opnieuw uitvoeren** om de mesh uit de overgebleven punten te berekenen.
 
 Wil je de afstand tot het terrein meten? Sla de overgebleven punten via **Bestand → Volledige resolutie exporteren…** op als `bewerkt.las`. Met deze twee opdrachten maak en controleer je de terreinmesh in hetzelfde coördinatenstelsel als die scan.
