@@ -758,7 +758,10 @@ jobs:
         run: appstreamcli validate --no-net /usr/share/metainfo/org.openaec.OpenPointcloudStudio.metainfo.xml
       # Software rendering: this proves that the window starts, imports and
       # draws, not that it works with any particular graphics driver.
-      - name: Window test of the installed application
+      - name: Window test of the installed application on Mesa GLES
+        env:
+          WGPU_BACKEND: gl
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           mkdir -p screenshots
           xvfb-run -a -s '-screen 0 1440x900x24' python3 native/packaging/gui-smoke.py \

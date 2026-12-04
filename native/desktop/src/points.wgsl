@@ -15,7 +15,8 @@ struct Camera {
 
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var scene_color: texture_2d<f32>;
-@group(1) @binding(1) var scene_depth: texture_depth_2d;
+// Binding depth as an unfilterable float also permits texelFetch on GLES.
+@group(1) @binding(1) var scene_depth: texture_2d<f32>;
 
 struct VertexInput {
     @builtin(vertex_index) vertex: u32,
@@ -246,7 +247,7 @@ fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     if camera.clip_enabled.y < 0.5 {
         return vec4<f32>(display(color.rgb), color.a);
     }
-    let depth = textureLoad(scene_depth, xy, 0);
+    let depth = textureLoad(scene_depth, xy, 0).r;
     var edge = 0.0;
     for (var row = -1; row <= 1; row += 1) {
         for (var column = -1; column <= 1; column += 1) {
@@ -258,7 +259,7 @@ fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
                neighbor.x >= dimensions.x || neighbor.y >= dimensions.y {
                 continue;
             }
-            let neighbor_depth = textureLoad(scene_depth, neighbor, 0);
+            let neighbor_depth = textureLoad(scene_depth, neighbor, 0).r;
             let contrast = min(max(neighbor_depth - depth, 0.0) * 48.0, 1.0);
             let weight = select(1.0, 0.10, neighbor_depth >= 0.999);
             edge += contrast * weight;

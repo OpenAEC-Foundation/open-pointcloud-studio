@@ -30,8 +30,7 @@ mkdir "$work/labwc"
 printf '%s\n' '<labwc_config/>' > "$work/labwc/rc.xml"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 export LIBGL_ALWAYS_SOFTWARE=1 WGPU_BACKEND=vulkan GDK_BACKEND=wayland
-# The renderer samples a depth texture, which wgpu's GLES backend cannot
-# translate. Force Mesa's CPU Vulkan driver so this also works without a GPU.
+# Exercise the Wayland deployment with Mesa's CPU Vulkan driver.
 for driver in /usr/share/vulkan/icd.d/lvp_icd*.json; do
     if [[ -f "$driver" ]]; then
         export VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver"
