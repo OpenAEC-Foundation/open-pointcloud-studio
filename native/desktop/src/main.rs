@@ -2554,6 +2554,7 @@ struct CloudEntry {
     /// replaces the initial header-only cloud.
     load_identity: Arc<PointCloud>,
     las_grid: Option<pointcloud_core::LasCoordinateGrid>,
+    las_preview_pending: bool,
     /// Identifies a preview whose one-pass octree is still building.
     index_import_id: Option<u64>,
     transform: CloudTransform,
@@ -3481,6 +3482,7 @@ impl Studio {
             cloud: Arc::clone(&header),
             load_identity: Arc::clone(&header),
             las_grid: None,
+            las_preview_pending: false,
             index_import_id: None,
             transform: CloudTransform::default(),
             centroid_cache: None,
@@ -4273,6 +4275,7 @@ impl Studio {
                                 .map_or(0, |photos| photos.photos.len()),
                             "photo_colours": entry.colours.as_ref().map_or(0, |colours| colours.len()),
                             "view_sample": entry.view_len(),
+                            "las_preview_pending": entry.las_preview_pending,
                             "focus_sample": entry.focus_len(),
                             "bounds": {"min": entry.bounds().min, "max": entry.bounds().max},
                             "las_grid": entry.las_grid,
@@ -6211,6 +6214,7 @@ impl Studio {
                         cloud: Arc::clone(&header_cloud),
                         load_identity: Arc::clone(&header_cloud),
                         las_grid: Some(grid),
+                        las_preview_pending: true,
                         index_import_id: None,
                         transform: CloudTransform::default(),
                         centroid_cache: None,
@@ -7435,6 +7439,7 @@ impl Studio {
                         bag_source: is_bag3d_mesh(&cloud.path),
                         load_identity: Arc::clone(&cloud),
                         las_grid: None,
+                        las_preview_pending: false,
                         index_import_id: None,
                         cloud,
                         transform: CloudTransform::default(),
@@ -7506,6 +7511,7 @@ impl Studio {
                     .iter_mut()
                     .find(|entry| entry.matches_source(&source))
                 {
+                    entry.las_preview_pending = false;
                     match result {
                         Ok(cloud) => {
                             let count = cloud.total_points;
@@ -18176,6 +18182,33 @@ mod import_api_tests {
             }
             kept
         })
+    }
+
+    #[test]
+    fn idle_wait_tracks_each_las_preview_until_its_read_finishes() {
+        let directory = tempfile::tempdir().unwrap();
+        let xyz = directory.path().join("points.xyz");
+        let las = directory.path().join("points.las");
+        std::fs::write(&xyz, "0 0 0\n1 2 3\n").unwrap();
+        let points = pointcloud_core::open(&xyz, 2).unwrap();
+        pointcloud_core::export_full(&points, &las, ExportFormat::Las).unwrap();
+        let mut studio = Studio::default();
+        let _ = studio.load(las.clone());
+        let _ = studio.load(las.clone());
+        let first = Arc::clone(&studio.clouds[0].load_identity);
+        let second = Arc::clone(&studio.clouds[1].load_identity);
+        let pending = |studio: &mut Studio| {
+            let status = send(studio, native_api::ApiCommand::Status);
+            mcp::busy(&status["result"]).contains(&"las_preview")
+        };
+        assert!(pending(&mut studio));
+        let preview = Arc::new(pointcloud_core::open(&las, 2).unwrap());
+        let _ = studio.update(Message::Refined(first, Ok(preview)));
+        assert!(pending(&mut studio));
+        assert_eq!(studio.clouds[0].view_len(), 2);
+        let _ = studio.update(Message::Refined(second, Err("preview failed".into())));
+        assert_eq!(studio.clouds.len(), 1);
+        assert!(!pending(&mut studio));
     }
 
     /// A provisional look at `cloud` with its first `points` points, as a
