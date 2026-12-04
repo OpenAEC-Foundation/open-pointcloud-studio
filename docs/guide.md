@@ -743,7 +743,20 @@ While the active scan holds a mesh, Properties has a **Surface mesh** section. T
 
 A mesh file can hold the same corner more than once: one vertex per face, or one per material colour of an OBJ file. For a mesh that was opened from a file, vertices at exactly the same position therefore count as one for these two figures, so a closed surface shows no open edges however the file numbers its vertices, and the same mesh gives the same figures in every format. Parts that touch in such a position are one part, as buildings from 3D BAG that share a corner are. **Vertices** stays the number the mesh holds.
 
-These figures say how the triangles hang together. They do not say how far the mesh lies from the points. Only a closed mesh measures that distance; the Run step of Mesh Pointcloud gives it, and Properties adds it under **Surface mesh** for as long as the scan holds that mesh.
+The closed mesh also measures distances during generation. The Run step and **Surface mesh** in Properties show that report.
+
+### Checking a terrain mesh after deleting points
+
+**Export mesh…** saves the terrain mesh currently attached to the scan. After deleting points, choose **Terrain mesh → Run again** to rebuild it from the remaining points before exporting.
+
+To measure how closely a terrain mesh follows the edited scan, use **File → Export full resolution…** to save the remaining points as `edited.las`. You can then build and check the terrain directly from that file, keeping the scan and mesh in the same coordinate system.
+
+```sh
+open-pointcloud-studio --mesh edited.las terrain.obj
+open-pointcloud-studio --mesh-deviation edited.las terrain.obj
+```
+
+In the JSON report, `samples` is the number of scan points measured. Each distance runs from a point to the nearest triangle. The report gives the mean, 95th percentile and maximum in the scan’s coordinate units. Points on trees or buildings also count when they remain in a terrain scan.
 
 ### Saving a mesh
 
@@ -972,7 +985,9 @@ Faces belong to the points they were found in. They are marked out of date, in P
 - a scan that took part, other than the one that keeps the faces, was closed;
 - the faces were made from several scans with **All visible scans**, and one of those scans was moved, scaled or reset afterwards. The faces follow the scan that keeps them and the points of the other scans do not, so the scans no longer stand together as they did. Moving the scan back does not take the mark away.
 
-Faces that are out of date stay in the scene and in the list and can still be exported; an OBJ file and the result of an export job say that they are. Detect again to bring them up to date. Restoring the points does not do that, because the application does not compare the points with those the faces were made from.
+**Export faces…** saves the last detection. To include a point deletion in the export, choose **Faces → Run again** and wait for detection to finish. Restoring points also leaves the out-of-date mark in place until the next detection.
+
+If you export the earlier detection, the OBJ and IFC files include a note and the export job reports `stale: true`. For JSON, DXF and DWG, check the project panel for **Faces (out of date)** before sharing the file. The geometry in these files can still include faces supported by the deleted points.
 
 Moving or scaling a scan does not make faces that were made from that scan alone out of date: they follow the scan. A scan that is scaled by different factors along its axes loses its cylinders from the list and the scene for as long as it is, because they are no longer round. Changing the section box, the classes shown or the colours leaves the faces as they are. Closing the scan that keeps the faces removes them with it.
 
