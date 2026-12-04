@@ -40,7 +40,7 @@ on:
         default: ''
     outputs:
       windows_signed:
-        description: 'true when ops_pointcloud.dll carries a valid Authenticode signature'
+        description: 'true when ops_pointcloud.dll carries a valid timestamped Authenticode signature'
         value: ${{ jobs.windows.outputs.signed }}
       macos_signed:
         description: 'true when libops_pointcloud.dylib is Developer ID signed and notarized'
@@ -297,7 +297,7 @@ jobs:
         run: |
           $dll = "$env:RELEASE\ops_pointcloud.dll"
           $signature = Get-AuthenticodeSignature $dll
-          $signed = $signature.Status -eq 'Valid'
+          $signed = $signature.Status -eq 'Valid' -and $null -ne $signature.TimeStamperCertificate
           $lines = @(
             "### C library, Windows x64: Authenticode",
             "- status: $($signature.Status)",
