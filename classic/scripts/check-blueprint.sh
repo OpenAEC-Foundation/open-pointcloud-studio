@@ -24,5 +24,5 @@ check_object() {
       check_object "$upstream_dir" "$revision" "$upstream_path" "$expected"
     fi
   done
-} < "$classic_dir/blueprint.lock"
+} < <(git -C "$classic_dir" show HEAD:classic/blueprint.lock)
 echo "Verified Classic assets against Blueprint object IDs for $revision."
