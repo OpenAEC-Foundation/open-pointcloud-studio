@@ -129,20 +129,3 @@
   background: var(--oaec-bg-lighter);
   flex-shrink: 0;
 }
-
-.settings-footer-close {
-  padding: 4px 20px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--oaec-text);
-  background: var(--oaec-bg-lighter);
-  border: 1px solid var(--oaec-border-subtle);
-  cursor: default;
-  border-radius: 0;
-  transition: background 0.1s;
-}
-
-.settings-footer-close:hover {
-  background: var(--oaec-accent-soft);
-}
-

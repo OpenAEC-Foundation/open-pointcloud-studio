@@ -14,13 +14,29 @@ jobs:
     defaults:
       run:
         working-directory: classic
-    env:
-      # The pinned public UI dependency must not need an SSH account.
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
-      GIT_CONFIG_VALUE_0: ssh://git@github.com/
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: OpenAEC-Foundation/OpenAEC-Blueprint
+          ref: 2eb8a958bbfe864dea81237e8890cf2405620b7d
+          persist-credentials: false
+          path: .blueprint
+          sparse-checkout: |
+            web/fonts
+            web/react/src
+      - name: Verify the vendored Blueprint files
+        shell: bash
+        run: |
+          set -eu
+          upstream=../.blueprint
+          for name in fonts openaec-fonts.css openaec-tokens.css openaec-components.css; do
+            diff -r --strip-trailing-cr "$upstream/web/$name" "public/blueprint/$name"
+          done
+          diff --strip-trailing-cr "$upstream/LICENSE" public/blueprint/LICENSE.txt
+          for name in src package.json README.md; do
+            diff -r --strip-trailing-cr "$upstream/web/react/$name" "vendor/ui-react/$name"
+          done
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

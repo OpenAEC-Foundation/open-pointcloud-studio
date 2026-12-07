@@ -1,10 +1,19 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
-import '@openaec/ui/css/tokens.css';
-import '@openaec/ui/css/components.css';
-import './styles/openaec-overrides.css';   // <-- nieuw
+import { applyDisplay } from '@openaec/ui-react';
+import './styles/openaec-overrides.css';
 import './styles/globals.css';
+
+const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
+function syncTheme() {
+  applyDisplay({ theme: darkMode.matches ? 'dark' : 'light' });
+}
+syncTheme();
+darkMode.addEventListener('change', syncTheme);
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => darkMode.removeEventListener('change', syncTheme));
+}
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },

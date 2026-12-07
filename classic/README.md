@@ -5,3 +5,12 @@ This is the original Tauri/React Open Pointcloud Studio v0.3.0, kept separate fr
 The original TypeScript frontend and Tauri backend source live in this directory. From the repository root, `./scripts/classic.sh frontend` builds the old frontend into `classic/dist/`. `./scripts/classic.sh dev` and `./scripts/classic.sh build` compile the complete old Tauri app from source with the distinct product name and bundle ID in `classic/src-tauri/tauri.classic.conf.json`. Install the dependencies first with `cd classic && pnpm install`. The desktop source build requires the GTK 3 and WebKit2GTK 4.1 development packages on Linux. They are absent on the current workstation, so the separate locally runnable desktop tool is the official release binary while the frontend has been built from source.
 
 The native replacement in `native/` is all Rust. Classic intentionally retains the old web frontend as an independent reference and usable old application.
+
+## Blueprint styles
+
+Classic follows the system light or dark preference. Its CSS and offline fonts
+come from the OpenAEC Blueprint web package in `public/blueprint`. The React
+components live in `vendor/ui-react`. The Classic CI workflow pins the upstream
+commit and compares both directories with that revision before packaging.
+When updating the pin, copy the corresponding upstream files and keep the font
+license notices with the distributed fonts.
