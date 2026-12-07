@@ -114,28 +114,27 @@ pub fn read_ply_mesh(path: impl AsRef<Path>) -> Result<Option<MeshGeometry>, Loa
                 .ok_or_else(|| LoadError::InvalidData(format!("PLY vertex has no {axis} property")))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let color_names = [
-        ["red", "diffuse_red"],
-        ["green", "diffuse_green"],
-        ["blue", "diffuse_blue"],
-    ];
-    let color_indices: Option<Vec<_>> = color_names
-        .iter()
-        .map(|names| {
-            header
-                .vertex_properties
-                .iter()
-                .enumerate()
-                .find_map(|(index, property)| match property {
-                    Property::Scalar(name, scalar)
-                        if names.iter().any(|expected| name == expected) =>
-                    {
-                        Some((index, *scalar))
-                    }
-                    _ => None,
-                })
-        })
-        .collect();
+    let color_field = |names: &[&str]| {
+        header
+            .vertex_properties
+            .iter()
+            .enumerate()
+            .find_map(|(index, property)| match property {
+                Property::Scalar(name, scalar) if names.contains(&name.as_str()) => {
+                    Some((index, *scalar))
+                }
+                _ => None,
+            })
+    };
+    // Prefer existing explicit channel names when a file also has a short one.
+    let color_indices: Option<Vec<_>> = [
+        (["red", "diffuse_red"], "r"),
+        (["green", "diffuse_green"], "g"),
+        (["blue", "diffuse_blue"], "b"),
+    ]
+    .into_iter()
+    .map(|(names, short)| color_field(&names).or_else(|| color_field(&[short])))
+    .collect();
     let normal_indices: Option<Vec<_>> = ["nx", "ny", "nz"]
         .iter()
         .map(|name| {
@@ -555,6 +554,27 @@ mod tests {
             vec![[255, 0, 0], [0, 128, 0], [0, 0, 255]]
         );
         assert_eq!(mesh.normals.unwrap(), vec![[0.0, 0.0, 1.0]; 3]);
+    }
+
+    #[test]
+    fn short_rgb_fields_work_in_property_order_and_yield_to_explicit_names() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        for (extra_header, extra_value, expected_red) in [
+            ("", "", 17),
+            ("property uchar red\n", " 71", 71),
+            ("property uchar diffuse_red\n", " 71", 71),
+        ] {
+            let header = format!(
+                "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\n\
+                 property uchar b\nproperty uchar r\nproperty uchar g\n{extra_header}\
+                 element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+            );
+            let vertices =
+                ["0 0 0", "1 0 0", "0 1 0"].map(|xyz| format!("{xyz} 51 17 34{extra_value}\n"));
+            std::fs::write(file.path(), header + &vertices.concat() + "3 0 1 2\n").unwrap();
+            let mesh = read_ply_mesh(file.path()).unwrap().unwrap();
+            assert_eq!(mesh.colors.unwrap(), vec![[expected_red, 34, 51]; 3]);
+        }
     }
 
     #[test]
