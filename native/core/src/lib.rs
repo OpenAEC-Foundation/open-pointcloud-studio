@@ -970,17 +970,16 @@ pub fn open_las_preview(
     let mut cloud = open_las_header(path)?;
     let count = cloud.total_points;
     let target = count.min(sample_limit as u64);
-    let compressed = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("laz"));
     let blocks = if count <= target { 1 } else { 256.min(target) };
-    let block_len = target.div_ceil(blocks);
+    let base_len = target / blocks;
+    let extra = target % blocks;
+    let gaps = (blocks - 1).max(1);
     cloud.points.reserve(target as usize);
     let mut reader = las::Reader::from_path(path)?;
+    let format = *reader.header().point_format();
     // The chunk of a point cannot be found from its number when the chunks
     // vary in size; such a file is read in full instead.
-    if compressed
+    if format.is_compressed
         && reader
             .header()
             .laz_vlr()
@@ -990,24 +989,26 @@ pub fn open_las_preview(
             "LAZ chunks of varying size cannot be sampled in place".into(),
         ));
     }
-    let format = *reader.header().point_format();
+    let mut reader_position = 0;
     for block in 0..blocks {
-        let start = if blocks == 1 {
-            0
-        } else {
-            block * (count - block_len) / (blocks - 1)
-        };
-        reader.seek(start)?;
-        let length = block_len
-            .min(count - start)
-            .min(target - cloud.points.len() as u64);
+        // Distribute the sampled points among the blocks and the omitted
+        // points among the gaps between them.
+        let length = base_len + u64::from(block < extra);
+        let skipped = (u128::from(count - target) * u128::from(block) / u128::from(gaps)) as u64;
+        let start = cloud.points.len() as u64 + skipped;
+        if start != reader_position {
+            reader.seek(start)?;
+        }
+        reader_position = start + length;
         for (offset, point) in reader.read_points(length)?.into_iter().enumerate() {
             cloud.points.push(convert_las_point(&point, format));
-            cloud.point_ordinals.push(if compressed && count > target {
-                u64::MAX
-            } else {
-                start + offset as u64
-            });
+            cloud
+                .point_ordinals
+                .push(if format.is_compressed && count > target {
+                    u64::MAX
+                } else {
+                    start + offset as u64
+                });
         }
     }
     if cloud.points.len() as u64 != target || SourceStamp::read(path)? != stamp {
@@ -1665,6 +1666,26 @@ mod tests {
     }
 
     #[test]
+    fn las_preview_uses_the_header_when_the_extension_disagrees() {
+        let directory = tempfile::tempdir().unwrap();
+        let [plain, fixed, varying] = las_files(directory.path());
+        for (original, extension) in [(&plain, "laz"), (&fixed, "las")] {
+            let renamed = original.with_extension(extension);
+            std::fs::copy(original, &renamed).unwrap();
+            let expected = open_las_preview(original, 500).unwrap();
+            let actual = open_las_preview(&renamed, 500).unwrap();
+            assert_same_cloud(&actual, &expected);
+        }
+
+        let renamed = varying.with_extension("las");
+        std::fs::copy(&varying, &renamed).unwrap();
+        assert!(open_las_preview(&renamed, 500).is_err());
+        let expected = open_las_sample(&varying, 500, |_| Ok(())).unwrap();
+        let actual = open_las_sample(&renamed, 500, |_| Ok(())).unwrap();
+        assert_same_cloud(&actual, &expected);
+    }
+
+    #[test]
     fn a_laz_file_that_cannot_be_sampled_in_place_is_read_in_steps() {
         let directory = tempfile::tempdir().unwrap();
         let [plain, fixed, varying] = las_files(directory.path());
@@ -2239,6 +2260,23 @@ mod tests {
             // LAZ chunk seeking may land a few points before the requested
             // ordinal; preview coverage still reaches the far end.
             assert!(preview.points.last().unwrap().xyz[0] > 900.0);
+
+            // Unequal block sizes must still cover the end of the file, even
+            // when the budget leaves out just one point.
+            for limit in [257, 999] {
+                let preview = open_las_preview(&path, limit).unwrap();
+                assert_eq!(preview.points.len(), limit);
+                assert_eq!(preview.points.first().unwrap().xyz[0], 0.0);
+                assert_eq!(
+                    preview.points.last().unwrap().xyz[0],
+                    999.0,
+                    "{extension} {limit}"
+                );
+                assert!(preview
+                    .points
+                    .windows(2)
+                    .all(|pair| pair[0].xyz[0] < pair[1].xyz[0]));
+            }
         }
     }
 }
