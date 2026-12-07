@@ -1052,8 +1052,8 @@ side by side, as the pages of a document. The tab of the 3D model comes first
 and never closes; after it come the views and drawings opened from VIEWS of
 the Project Browser, in the order they were opened: saved 3D views, plans,
 elevations, sections, the preview, exports and opened DXF and DWG files.
-Entering an E57 photo opens a session-only photo tab named after the photo;
-stepping along that scan's photos reuses the tab. Switching to another tab
+Entering an E57 photo opens a tab named after the photo. Stepping along
+that scan's photos reuses the tab. Switching to another tab
 restores the previous 3D camera, and returning to the photo restores its
 look direction, zoom and blend.
 Whatever is shown, by a click on a row, by `restore_view`, `show_drawing`,
@@ -1076,8 +1076,11 @@ Station panoramas opened with `open_panorama` have their own photo tab, separate
 from a file's route-photo tab. Stepping to another station of the same source
 reuses its station tab. Switching back restores its direction, field of view
 and walking position, including a position outside the photo station. The
-3D model keeps its original camera; Esc returns to it. Photo tabs last for
-the session, and closing a tab leaves the scan and its photographs intact.
+3D model keeps its original camera. Esc returns to it. Closing a photo tab
+leaves the scan and its photographs intact. In a saved native pane layout,
+both route-photo and station-photo tabs can reopen on the next launch.
+Start Studio without file arguments and keep the source scans at their
+saved paths.
 
 `list_panes` reports whether native document tiling is enabled, the serializable
 `workspace` (windows, split tree, pane ids, document keys and active pane), and
