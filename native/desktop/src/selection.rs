@@ -371,7 +371,15 @@ impl ClassFilter {
         self.accepts_class(point)
     }
 
-    fn accepts_class(self, point: &Point) -> bool {
+    pub(crate) fn all_classes_visible(self) -> bool {
+        self.ground
+            && self.vegetation
+            && self.buildings
+            && self.other
+            && self.classes == ClassVisibility::default()
+    }
+
+    pub(crate) fn accepts_class(self, point: &Point) -> bool {
         if !self.classes.allows(point.classification) {
             return false;
         }
@@ -839,8 +847,34 @@ fn validate_pick(pointer: [f32; 2], radius: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// Prefer the point actually drawn under the cursor. Each sampling interval
-/// of the flattened layer stream contributes its first class-visible point.
+fn pick_sampling(
+    views: &[PickView],
+    budget: usize,
+    filter: ClassFilter,
+    cancel: Option<&AtomicBool>,
+) -> crate::display_sampling::DisplaySampling {
+    let shown = || views.iter().filter(|view| view.visible);
+    let sampled: usize = shown().map(PickView::len).sum();
+    let visible = if sampled > budget {
+        shown()
+            .map(|view| {
+                crate::display_sampling::visible_sample_len(
+                    &view.cloud,
+                    view.detail.as_deref(),
+                    view.deleted.as_deref(),
+                    filter,
+                    cancel,
+                )
+            })
+            .sum()
+    } else {
+        sampled
+    };
+    crate::display_sampling::DisplaySampling::new(visible, budget)
+}
+
+/// Prefer the point actually drawn under the cursor. The budget is spread
+/// across the class-visible, undeleted records of all visible layers.
 /// Section clipping still applies after sampling, just as on the GPU.
 /// The points read inside the section box are drawn whole beside that
 /// stream, and are looked at whole.
@@ -854,26 +888,22 @@ pub(crate) fn pick_displayed(
     cancel: &AtomicBool,
 ) -> Result<Option<IndexedPoint>, String> {
     validate_pick(target.pointer, target.radius)?;
-    let sampled: usize = views
-        .iter()
-        .filter(|view| view.visible)
-        .map(PickView::len)
-        .sum();
-    let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
+    let all_classes = filter.all_classes_visible();
+    let mut sampling = pick_sampling(views, budget, filter, Some(cancel));
     let mut best = None;
     for (index, view) in views.iter().enumerate() {
         if !view.visible {
             continue;
         }
-        for (position, record) in view
-            .records()
-            .filter(|record| view.record_visible(*record))
-            .enumerate()
-        {
+        for (position, record) in view.records().enumerate() {
             if position & 0xfff == 0 && cancel.load(Ordering::Relaxed) {
                 return Err(LoadError::Cancelled.to_string());
             }
-            if sampling.draw_next_if(|| filter.accepts_class(&record.point)) && index == active {
+            if view.record_visible(record)
+                && (all_classes || filter.accepts_class(&record.point))
+                && sampling.draw_next()
+                && index == active
+            {
                 consider_pick(record, projection, target, filter, None, &mut best);
             }
         }
@@ -906,12 +936,8 @@ pub(crate) fn pick_surface(
     filter: ClassFilter,
 ) -> Option<[f64; 3]> {
     validate_pick(pointer, radius).ok()?;
-    let sampled: usize = views
-        .iter()
-        .filter(|view| view.visible)
-        .map(PickView::len)
-        .sum();
-    let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
+    let all_classes = filter.all_classes_visible();
+    let mut sampling = pick_sampling(views, budget, filter, None);
     let mut best: Option<([f64; 3], f64)> = None;
     let mut consider = |record: IndexedPoint| {
         if !filter.accepts(&record.point) {
@@ -928,7 +954,7 @@ pub(crate) fn pick_surface(
     };
     for view in views.iter().filter(|view| view.visible) {
         for record in view.records().filter(|record| view.record_visible(*record)) {
-            if sampling.draw_next_if(|| filter.accepts_class(&record.point)) {
+            if (all_classes || filter.accepts_class(&record.point)) && sampling.draw_next() {
                 consider(record);
             }
         }

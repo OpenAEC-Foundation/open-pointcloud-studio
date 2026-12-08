@@ -15888,14 +15888,17 @@ impl PointViewport<'_> {
     /// graphics device are chosen with this alone; the shader clips them to
     /// the section box.
     fn accepts_class(&self, point: &Point) -> bool {
-        if !self.class_visibility.allows(point.classification) {
-            return false;
-        }
-        match point.classification {
-            Some(2) => self.filter_ground,
-            Some(3..=5) => self.filter_vegetation,
-            Some(6) => self.filter_buildings,
-            _ => self.filter_other,
+        self.class_filter().accepts_class(point)
+    }
+
+    fn class_filter(&self) -> ClassFilter {
+        ClassFilter {
+            ground: self.filter_ground,
+            vegetation: self.filter_vegetation,
+            buildings: self.filter_buildings,
+            other: self.filter_other,
+            classes: self.class_visibility,
+            section: self.section,
         }
     }
 

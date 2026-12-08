@@ -468,11 +468,8 @@ impl<'a> GpuViewport<'a> {
         let mut points = Vec::new();
         if let Some(overall_bounds) = overall_bounds {
             let resident = self.overlay.resident_points;
-            let sampled: usize = self
-                .overlay
-                .clouds
-                .iter()
-                .filter(|entry| entry.visible)
+            let shown = || self.overlay.clouds.iter().filter(|entry| entry.visible);
+            let sampled: usize = shown()
                 .map(|entry| {
                     if resident {
                         entry.resident_len()
@@ -482,16 +479,35 @@ impl<'a> GpuViewport<'a> {
                 })
                 .sum();
             let budget = self.overlay.budget.max(1);
-            let mut sampling = crate::display_sampling::DisplaySampling::new(sampled, budget);
-            points.reserve(sampled.min(budget));
+            let filter = self.overlay.class_filter();
+            let all_classes = filter.all_classes_visible();
+            let visible = if sampled > budget {
+                shown()
+                    .map(|entry| {
+                        let detail = if resident {
+                            &entry.compare_points
+                        } else {
+                            &entry.detail_points
+                        };
+                        crate::display_sampling::visible_sample_len(
+                            &entry.cloud,
+                            detail.as_deref(),
+                            entry.deleted.as_deref(),
+                            filter,
+                            None,
+                        )
+                    })
+                    .sum()
+            } else {
+                sampled
+            };
+            let mut sampling = crate::display_sampling::DisplaySampling::new(visible, budget);
+            points.reserve(visible.min(budget));
             let started = Instant::now();
             self.push_points(
                 &mut points,
                 overall_bounds,
-                self.overlay
-                    .clouds
-                    .iter()
-                    .filter(|entry| entry.visible)
+                shown()
                     .flat_map(|entry| {
                         let records = if resident {
                             entry.resident_records()
@@ -501,7 +517,7 @@ impl<'a> GpuViewport<'a> {
                         records.filter(move |record| entry.record_visible(*record))
                     })
                     .filter(|record| {
-                        sampling.draw_next_if(|| self.overlay.accepts_class(&record.point))
+                        (all_classes || filter.accepts_class(&record.point)) && sampling.draw_next()
                     }),
             );
             // The pace counts the records walked, not the points kept: class
@@ -2767,6 +2783,22 @@ mod section_box_tests {
         }
         .build_points(combined_bounds(&studio.clouds));
         assert_eq!(points.len(), 1_000);
+    }
+
+    #[test]
+    fn grouped_classes_fill_the_budget_with_visible_points() {
+        let (mut studio, _directory) = studio_with_grid();
+        let cloud = Arc::make_mut(&mut studio.clouds[0].cloud);
+        for (i, point) in cloud.points.iter_mut().enumerate() {
+            point.classification = Some(if i < 505 { 2 } else { 6 });
+        }
+        studio.filter_ground = false;
+        studio.budget = 505;
+        let points = GpuViewport {
+            overlay: studio.point_viewport(),
+        }
+        .build_points(combined_bounds(&studio.clouds));
+        assert_eq!(points.len(), 505);
     }
 
     #[test]
