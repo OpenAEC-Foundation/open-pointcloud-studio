@@ -531,11 +531,13 @@ impl<'a> GpuViewport<'a> {
             self.push_points(
                 &mut points,
                 overall_bounds,
-                shown().flat_map(|entry| {
-                    entry
-                        .focus_records()
-                        .filter(move |record| entry.record_visible(*record))
-                }),
+                shown()
+                    .flat_map(|entry| {
+                        entry
+                            .focus_records()
+                            .filter(move |record| entry.record_visible(*record))
+                    })
+                    .filter(|record| self.overlay.accepts_class(&record.point)),
             );
         }
         points
