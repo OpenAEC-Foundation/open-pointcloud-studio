@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'classic/**'
+      - 'blueprint.lock'
+      - 'scripts/check-blueprint.sh'
       - 'native/packaging/*version*'
       - '.github/workflows/classic-check.yml'
   workflow_dispatch:
@@ -18,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify the vendored Blueprint files
         shell: bash
-        run: bash scripts/check-blueprint.sh
+        run: bash ../scripts/check-blueprint.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

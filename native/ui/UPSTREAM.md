@@ -1,7 +1,9 @@
 # OpenAEC UI crate snapshot
 
 This snapshot comes from the [OpenAEC-Style-Repo](https://github.com/OpenAEC-Foundation/OpenAEC-Style-Repo),
-which is the source of truth. The desktop application uses this local workspace
+which supplied the Iced 0.13 sources below. The six font assets are pinned to
+[OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint)
+in the repository’s [lockfile](../../blueprint.lock). The desktop application uses this local workspace
 crate so that a checkout builds without another directory on the developer's
 machine. Run `python3 scripts/check_portable_ui.py` in the Style Repo before
 updating this snapshot.

@@ -11,9 +11,9 @@ The native replacement in `native/` is all Rust. Classic intentionally retains t
 Classic follows the system light or dark preference. Its CSS and offline fonts
 come from the OpenAEC Blueprint web package in `public/blueprint`. The React
 components live in `vendor/ui-react`. The source commit and its Git
-object IDs are recorded in `blueprint.lock`. CI checks the committed files
+object IDs are recorded in the repository’s `blueprint.lock`. CI checks the committed files
 and complete font and component source directories against those IDs before
 packaging. To verify the pins at the source, run
-`bash classic/scripts/check-blueprint.sh /path/to/OpenAEC-Blueprint` from the
+`bash scripts/check-blueprint.sh /path/to/OpenAEC-Blueprint` from the
 repository root. When updating, commit the copied assets and their new pins
 together, then run that check against the upstream checkout.
