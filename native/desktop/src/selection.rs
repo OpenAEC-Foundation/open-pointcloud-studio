@@ -368,6 +368,10 @@ impl ClassFilter {
         {
             return false;
         }
+        self.accepts_class(point)
+    }
+
+    fn accepts_class(self, point: &Point) -> bool {
         if !self.classes.allows(point.classification) {
             return false;
         }
@@ -835,9 +839,9 @@ fn validate_pick(pointer: [f32; 2], radius: f32) -> Result<(), String> {
     Ok(())
 }
 
-/// Prefer the point actually drawn under the cursor. The renderer samples the
-/// flattened visible-layer stream before class and section filtering, so the
-/// same sampling rate and ordering are applied here before any full-source fallback.
+/// Prefer the point actually drawn under the cursor. Each sampling interval
+/// of the flattened layer stream contributes its first class-visible point.
+/// Section clipping still applies after sampling, just as on the GPU.
 /// The points read inside the section box are drawn whole beside that
 /// stream, and are looked at whole.
 pub(crate) fn pick_displayed(
@@ -869,7 +873,7 @@ pub(crate) fn pick_displayed(
             if position & 0xfff == 0 && cancel.load(Ordering::Relaxed) {
                 return Err(LoadError::Cancelled.to_string());
             }
-            if sampling.draw_next() && index == active {
+            if sampling.draw_next_if(|| filter.accepts_class(&record.point)) && index == active {
                 consider_pick(record, projection, target, filter, None, &mut best);
             }
         }
@@ -924,7 +928,7 @@ pub(crate) fn pick_surface(
     };
     for view in views.iter().filter(|view| view.visible) {
         for record in view.records().filter(|record| view.record_visible(*record)) {
-            if sampling.draw_next() {
+            if sampling.draw_next_if(|| filter.accepts_class(&record.point)) {
                 consider(record);
             }
         }
@@ -1489,6 +1493,31 @@ mod tests {
                 .unwrap()
                 .ordinal,
             near.ordinal
+        );
+
+        // A hidden point at the start of the only sampling interval must
+        // leave its slot available to the visible point in the next layer.
+        let mut hidden = views[0].detail.as_ref().unwrap()[0];
+        hidden.point.classification = Some(2);
+        views[0].detail = Some(vec![hidden].into());
+        let filtered = ClassFilter {
+            ground: false,
+            ..filter
+        };
+        let picked = pick_displayed(&views, 1, 1, projection, target, filtered, &cancel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(picked.ordinal, far.ordinal);
+        assert_eq!(
+            pick_surface(
+                &views,
+                1,
+                projection,
+                target.pointer,
+                target.radius,
+                filtered
+            ),
+            Some(far.point.xyz)
         );
 
         // Four points across two layers, with room for three. Only the

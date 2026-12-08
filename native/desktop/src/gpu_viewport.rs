@@ -500,7 +500,9 @@ impl<'a> GpuViewport<'a> {
                         };
                         records.filter(move |record| entry.record_visible(*record))
                     })
-                    .filter(|_| sampling.draw_next()),
+                    .filter(|record| {
+                        sampling.draw_next_if(|| self.overlay.accepts_class(&record.point))
+                    }),
             );
             // The pace counts the records walked, not the points kept: class
             // filters and deletions drop a record after the work of reaching
@@ -550,9 +552,6 @@ impl<'a> GpuViewport<'a> {
         let center = overall_bounds.center();
         for record in records {
             let point = &record.point;
-            if !self.overlay.accepts_class(point) {
-                continue;
-            }
             let color = self.overlay.color(point, overall_bounds);
             points.push(GpuPoint {
                 relative: [
