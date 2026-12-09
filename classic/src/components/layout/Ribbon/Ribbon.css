@@ -35,13 +35,13 @@
 
 .ribbon-tab.file {
   background: var(--oaec-accent);
-  color: #ffffff;
+  color: var(--oa-text-on-accent);
   font-weight: 600;
 }
 
 .ribbon-tab.file:hover {
   background: var(--oaec-accent-hover);
-  color: #ffffff;
+  color: var(--oa-text-on-accent);
 }
 
 .ribbon-tab:focus {
@@ -273,7 +273,7 @@
 }
 
 .ribbon-btn.active .ribbon-btn-icon {
-  color: #ffffff;
+  color: var(--oa-text-on-accent);
 }
 
 .ribbon-btn-label {
@@ -295,7 +295,7 @@
 }
 
 .ribbon-btn.active .ribbon-btn-label {
-  color: #ffffff;
+  color: var(--oa-text-on-accent);
 }
 
 /* Small ribbon buttons - horizontal layout, 3 fit vertically */
@@ -498,12 +498,12 @@
 }
 
 .ribbon-dropdown-option.selected {
-  color: var(--oaec-accent);
+  color: var(--oa-accent-text);
 }
 
 .ribbon-dropdown-option .checkmark {
   width: 14px;
-  color: var(--oaec-accent);
+  color: var(--oa-accent-text);
 }
 
 .ribbon-dropdown-option .no-check {

@@ -158,14 +158,17 @@ mod tests {
     fn the_debian_copyright_names_the_fonts_that_ship_with_their_licence() {
         let native = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let copyright = std::fs::read_to_string(native.join("packaging/linux/copyright")).unwrap();
-        let folder = native.join("assets/fonts");
-        let fonts: Vec<String> = std::fs::read_dir(&folder)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".ttf"))
-            .collect();
-        assert_eq!(fonts.len(), FILES.len(), "{fonts:?}");
+        let fonts = [
+            "Inter-Regular.ttf",
+            "Inter-Medium.ttf",
+            "Inter-SemiBold.ttf",
+            "SpaceGrotesk-Medium.ttf",
+        ];
+        assert_eq!(fonts.len(), FILES.len());
+        for (name, embedded) in fonts.iter().zip(FILES) {
+            let path = native.join("ui/assets/fonts").join(name);
+            assert!(std::fs::read(path).unwrap() == embedded, "{name}");
+        }
         let mut covered = Vec::new();
         for stanza in copyright.split(
             "
@@ -179,13 +182,14 @@ mod tests {
                     .map(str::trim)
             };
             let Some(pattern) =
-                field("Files:").and_then(|files| files.strip_prefix("native/assets/fonts/"))
+                field("Files:").and_then(|files| files.strip_prefix("native/ui/assets/fonts/"))
             else {
                 continue;
             };
             let (start, end) = pattern.split_once('*').unwrap_or((pattern, ""));
-            let named: Vec<&String> = fonts
+            let named: Vec<&str> = fonts
                 .iter()
+                .copied()
                 .filter(|font| {
                     if pattern.contains('*') {
                         font.starts_with(start) && font.ends_with(end)
@@ -204,7 +208,8 @@ mod tests {
                         .find(|word| word.ends_with("-OFL.txt"))
                 })
                 .expect("the licence file");
-            let licence = std::fs::read_to_string(folder.join(licence)).unwrap();
+            let licence =
+                std::fs::read_to_string(native.join("assets/fonts").join(licence)).unwrap();
             let holder = field("Copyright:").unwrap();
             assert!(
                 licence

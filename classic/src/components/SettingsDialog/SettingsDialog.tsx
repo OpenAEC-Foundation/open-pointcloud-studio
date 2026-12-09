@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { Button } from '@openaec/ui-react';
 import './SettingsDialog.css';
 
 interface SettingsDialogProps {
@@ -71,7 +72,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
         {/* Footer */}
         <div className="settings-footer">
-          <button className="settings-footer-close" onClick={onClose}>Close</button>
+          <Button onClick={onClose}>Close</Button>
         </div>
       </div>
     </div>

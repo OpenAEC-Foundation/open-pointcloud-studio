@@ -17,6 +17,9 @@ pub mod ribbon_icons;
 mod runtime;
 mod shell;
 pub mod theme;
+// Keep the generated Blueprint table byte-for-byte identical to its pinned source.
+#[rustfmt::skip]
+#[allow(clippy::excessive_precision)]
 pub mod tokens;
 pub mod widgets;
 pub use locale::Language;

@@ -1,0 +1,7 @@
+OpenAEC Blueprint web styles, fonts and React UI
+https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint
+
+The OpenAEC Foundation provides the web styles and design tokens. The Blueprint
+license is included in LICENSE.txt. Each font family's SIL Open Font License
+and copyright notices are in fonts/. The @openaec/ui-react package declares
+LGPL-3.0-only. The GPL-3 and LGPL-3 texts are included alongside this notice.
