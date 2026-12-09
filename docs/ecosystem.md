@@ -228,7 +228,7 @@ The test used a loopback Messages API fixture to supply a fixed sequence of tool
 
 ## UI and the OpenAEC Style Repo
 
-OpenAEC Blueprint supplies the Classic web styles, offline fonts and React controls, and the six font files in the native UI crate. The lockfile records their shared upstream revision. Windows CI checks the copied files against that commit before packaging Classic. [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) · [Blueprint lockfile](../blueprint.lock)
+OpenAEC Blueprint supplies the Classic web styles, offline fonts and React controls, and the six font files in the native UI crate. The lockfile records their shared upstream revision. Before packaging Classic, Windows CI checks the copies against their recorded Git object IDs. Maintainers can verify the pins against the private Blueprint checkout. [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) · [Blueprint lockfile](../blueprint.lock)
 
 The native controls still use the Iced 0.13.1 snapshot from OpenAEC Style Repo commit `214c01a` (22 October 2026). The window has the five themes of the style book, Light (the default), Forge (dark), OpenAEC (dark), Blueprint and High contrast, and makes its buttons, fields, lists and other controls through the shared styles of `ui_style.rs`, which a test holds. [native/ui/UPSTREAM.md](../native/ui/UPSTREAM.md) lists what the copy holds and its local changes.
 

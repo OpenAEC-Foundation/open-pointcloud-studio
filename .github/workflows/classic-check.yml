@@ -18,16 +18,14 @@ jobs:
         working-directory: classic
     steps:
       - uses: actions/checkout@v4
-      - name: Verify the vendored files against the pinned Blueprint revision
+        with:
+          # A pull request checkout is the test merge. Its first parent is the base.
+          fetch-depth: 2
+      - name: Verify the vendored Blueprint files
         shell: bash
-        run: |
-          revision=$(git show HEAD:blueprint.lock | sed -n '1p')
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          upstream=$(mktemp -d)
-          git init --quiet --bare "$upstream"
-          git -C "$upstream" fetch --quiet --depth=1 --no-tags --filter=blob:none \
-            https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint.git "$revision"
-          bash ../scripts/check-blueprint.sh "$upstream"
+        env:
+          BLUEPRINT_BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: bash ../scripts/check-blueprint.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

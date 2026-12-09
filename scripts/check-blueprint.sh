@@ -14,6 +14,25 @@ check_object() {
   fi
 }
 
+# A Git path at a fixed commit cannot acquire a different object ID. Check
+# previously recorded pins even on public runners without a Blueprint checkout.
+if [[ -n ${BLUEPRINT_BASE_COMMIT:-} ]]; then
+  git -C "$repo_dir" cat-file -e "$BLUEPRINT_BASE_COMMIT^{commit}"
+  if git -C "$repo_dir" cat-file -e "$BLUEPRINT_BASE_COMMIT:blueprint.lock" 2>/dev/null; then
+    awk '
+      FNR == 1 && NR == 1 { revision = $1; next }
+      FNR == 1 { if ($1 != revision) exit; next }
+      NF == 0 || $1 == "#" { next }
+      FNR == NR { pins[$2] = $1; next }
+      ($2 in pins) && $1 != pins[$2] {
+        print $2 " changed object ID at the same Blueprint revision" > "/dev/stderr"
+        exit 1
+      }
+    ' <(git -C "$repo_dir" show "$BLUEPRINT_BASE_COMMIT:blueprint.lock") \
+      <(git -C "$repo_dir" show HEAD:blueprint.lock)
+  fi
+fi
+
 {
   read -r revision
   [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
