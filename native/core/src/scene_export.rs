@@ -261,12 +261,14 @@ pub fn write_las_scene(
                         is_overlap: overlap || class == 12,
                         gps_time: Some(0.),
                         color: rgb.then(|| {
-                            let c = point.rgb.unwrap_or([0; 3]);
-                            Color::new(
-                                u16::from(c[0]) * 257,
-                                u16::from(c[1]) * 257,
-                                u16::from(c[2]) * 257,
-                            )
+                            if let Some(color) = las_point.and_then(|record| record.color) {
+                                return color;
+                            }
+                            let [red, green, blue] = point
+                                .rgb
+                                .unwrap_or_default()
+                                .map(|channel| u16::from(channel) * 257);
+                            Color::new(red, green, blue)
                         }),
                         ..Default::default()
                     });
@@ -616,10 +618,13 @@ mod tests {
     use crate::{photo_edits::PhotoEdits, FilePhoto, PhotoProjection, ScanImageFormat};
 
     #[test]
-    fn normalized_las_scene_keeps_classification_flags_per_source_point() {
+    fn normalized_las_scene_keeps_flags_and_full_colour_per_source_point() {
         let dir = tempfile::tempdir().unwrap();
         let text = dir.path().join("point.xyz");
         std::fs::write(&text, "20 0 0\n").unwrap();
+        let painted = dir.path().join("rgb.xyz");
+        std::fs::write(&painted, "21 0 0 12 35 79\n").unwrap();
+        let source_colour = |bits: u8| las::Color::new(u16::from(bits), 1003, 54321);
         for (version, format, combinations) in [((1, 2), 3, 8), ((1, 4), 7, 16)] {
             let input = dir.path().join("flags.las");
             let mut builder = las::Builder::from(version);
@@ -636,13 +641,13 @@ mod tests {
                         is_withheld: bits & 4 != 0,
                         is_overlap: bits & 8 != 0,
                         gps_time: Some(0.0),
-                        color: Some(las::Color::default()),
+                        color: Some(source_colour(bits)),
                         ..Default::default()
                     })
                     .unwrap();
             }
             writer.close().unwrap();
-            let clouds = [&input, &text].map(|path| crate::open(path, 100).unwrap());
+            let clouds = [&input, &text, &painted].map(|path| crate::open(path, 100).unwrap());
             let sources = clouds.each_ref().map(|cloud| SceneSource {
                 cloud,
                 transform: Default::default(),
@@ -660,6 +665,7 @@ mod tests {
                 let mut reader = las::Reader::from_path(output).unwrap();
                 for bits in 0..combinations {
                     let p = reader.read_point().unwrap().unwrap();
+                    assert_eq!(p.color, Some(source_colour(bits)));
                     assert_eq!(p.classification, las::point::Classification::Ground);
                     assert_eq!(
                         (p.is_synthetic, p.is_key_point, p.is_withheld, p.is_overlap),
@@ -672,6 +678,12 @@ mod tests {
                         && !text_point.is_key_point
                         && !text_point.is_withheld
                         && !text_point.is_overlap
+                );
+                assert_eq!(text_point.color, Some(las::Color::default()));
+                let painted_point = reader.read_point().unwrap().unwrap();
+                assert_eq!(
+                    painted_point.color,
+                    Some(las::Color::new(12 * 257, 35 * 257, 79 * 257))
                 );
                 assert!(reader.read_point().unwrap().is_none());
             }
