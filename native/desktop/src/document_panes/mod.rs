@@ -1,13 +1,19 @@
 //! Document ownership and native pane presentation.
+#[cfg(target_os = "linux")]
+#[path = "x11.rs"]
+pub(crate) mod display;
+#[cfg(windows)]
+#[path = "win32.rs"]
+pub(crate) mod display;
 pub(crate) mod layout;
 mod linked;
 pub(crate) mod persistence;
 pub(crate) mod runtime;
+#[cfg(any(target_os = "linux", windows))]
+mod screen;
 pub(crate) mod snapshot;
 pub(crate) mod store;
 pub(crate) mod widget;
-#[cfg(target_os = "linux")]
-pub(crate) mod x11;
 
 use crate::view_tabs::TabId;
 use crate::{Message, Studio};
@@ -27,10 +33,10 @@ pub(crate) enum Action {
     NativeClosed(iced::window::Id),
     NativeCursor(iced::window::Id, bool),
     NativeFocused(iced::window::Id),
-    #[cfg(target_os = "linux")]
-    X11Window(u64, iced::window::Id, Option<u32>),
-    #[cfg(target_os = "linux")]
-    RestoreOnDisplay(Option<u32>),
+    #[cfg(any(target_os = "linux", windows))]
+    DisplayWindow(u64, iced::window::Id, Option<display::NativeId>),
+    #[cfg(any(target_os = "linux", windows))]
+    RestoreOnDisplay(Option<display::NativeId>),
     NativeResized(iced::window::Id, iced::Size),
     Input(String, Box<Message>),
     Focus(u64),
@@ -80,16 +86,16 @@ fn split_path(node: &pane_grid::Node, split: pane_grid::Split, path: &mut Vec<bo
 
 impl Studio {
     pub(crate) fn update_documents(&mut self, action: Action) -> Task<Message> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         match &action {
-            Action::RestoreOnDisplay(xid) => {
-                let paths = self.document_persistence.start_on_x11(*xid);
+            Action::RestoreOnDisplay(window_id) => {
+                let paths = self.document_persistence.start_on_display(*window_id);
                 return self.open_paths(paths);
             }
-            Action::X11Window(logical, native, xid) => {
-                if let (Some(docs), Some(xid)) = (&mut self.documents, xid) {
+            Action::DisplayWindow(logical, native, window_id) => {
+                if let (Some(docs), Some(window_id)) = (&mut self.documents, window_id) {
                     if docs.native_windows.get(logical) == Some(native) {
-                        docs.x11_windows.insert(*logical, *xid);
+                        docs.display_windows.insert(*logical, *window_id);
                     }
                 }
                 return Task::none();
@@ -154,8 +160,8 @@ impl Studio {
             match action {
                 Action::HoverTab | Action::Stored(_) => unreachable!("handled above"),
                 Action::Input(_, _) => unreachable!("scoped input is handled above"),
-                #[cfg(target_os = "linux")]
-                Action::RestoreOnDisplay(_) | Action::X11Window(..) => unreachable!(),
+                #[cfg(any(target_os = "linux", windows))]
+                Action::RestoreOnDisplay(_) | Action::DisplayWindow(..) => unreachable!(),
                 Action::SetLinked(pane, linked) => {
                     documents
                         .workspace

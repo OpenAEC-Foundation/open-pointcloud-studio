@@ -1,11 +1,13 @@
 //! Window geometry in physical pixels relative to an active RandR monitor.
-use super::layout::Placement;
+use super::{layout::Placement, screen::Screen};
 use iced::window::raw_window_handle::{RawWindowHandle, WindowHandle};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
 use x11rb::rust_connection::RustConnection;
 
-pub(crate) fn xid(handle: WindowHandle<'_>) -> Option<u32> {
+pub(crate) type NativeId = u32;
+
+pub(crate) fn window_id(handle: WindowHandle<'_>) -> Option<u32> {
     match handle.as_raw() {
         RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
         RawWindowHandle::Xcb(h) => Some(h.window.get()),
@@ -18,7 +20,7 @@ pub(crate) fn xid(handle: WindowHandle<'_>) -> Option<u32> {
 pub(super) fn open_in_background(handle: WindowHandle<'_>) -> Option<()> {
     use x11rb::protocol::xproto::PropMode;
     use x11rb::wrapper::ConnectionExt as _;
-    let window = xid(handle)?;
+    let window = window_id(handle)?;
     let (connection, _) = x11rb::connect(None).ok()?;
     let time = connection
         .intern_atom(false, b"_NET_WM_USER_TIME")
@@ -30,27 +32,6 @@ pub(super) fn open_in_background(handle: WindowHandle<'_>) -> Option<()> {
         .change_property32(PropMode::REPLACE, window, time, AtomEnum::CARDINAL, &[0])
         .ok()?;
     request.check().ok()
-}
-
-pub(super) struct Screen {
-    pub name: String,
-    origin: [f32; 2],
-    size: [f32; 2],
-}
-
-impl Screen {
-    // When the monitor moves or shrinks, keep the restored window within it.
-    pub fn target(&self, saved: &Placement) -> Placement {
-        let size = std::array::from_fn(|i| saved.size[i].min(self.size[i]));
-        let position = std::array::from_fn(|i| {
-            self.origin[i] + saved.position[i].clamp(0., self.size[i] - size[i])
-        });
-        Placement {
-            position,
-            size,
-            ..saved.clone()
-        }
-    }
 }
 
 pub(super) struct Desktop {
@@ -187,30 +168,4 @@ impl Desktop {
 fn atom(connection: &RustConnection, name: &[u8]) -> Option<u32> {
     let id = connection.intern_atom(true, name).ok()?.reply().ok()?.atom;
     (id != 0).then_some(id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reconfigured_monitor_keeps_the_window_visible() {
-        let saved = Placement {
-            monitor: "x11:DP-1".into(),
-            position: [120., 50.],
-            size: [720., 530.],
-            maximized: false,
-        };
-        let mut screen = Screen {
-            name: saved.monitor.clone(),
-            origin: [1280., 0.],
-            size: [1280., 800.],
-        };
-        assert_eq!(screen.target(&saved).position, [1400., 50.]);
-        screen.origin = [-800., 40.];
-        screen.size = [800., 500.];
-        let target = screen.target(&saved);
-        assert_eq!(target.position, [-720., 40.]);
-        assert_eq!(target.size, [720., 500.]);
-    }
 }

@@ -49,13 +49,22 @@ The script requires Pillow and NumPy. On Windows it requests
 a graceful close of the original main window with `WM_CLOSE`. On Linux and
 macOS it uses the managed SIGTERM handler.
 
-On Linux/X11 a clean exit saves a satellite's size and position relative to
-its RandR monitor. Startup reopens the window on that monitor when it is
-available. Missing or unknown monitors return their pane trees beside the
-main panes. Existing layouts without screen information use the same fallback.
+On a clean exit, Linux/X11 saves the detached window relative to its RandR
+monitor. Windows saves the normal window bounds, maximized state and monitor
+device interface. On startup, an available monitor gets its window back. If
+the monitor is missing or the layout has no screen information, the panes
+reopen in the main window.
+
 Run the two-pane probe with `--recover-photo-window --linked` to exercise a
-missing screen. Monitor placement on Wayland, Windows and macOS and physical
-multi-monitor verification remain open in #16.
+missing screen. On an interactive Windows desktop, run the following command
+from `native/` to check the saved position against a new native window.
+
+```sh
+cargo test --locked -p open-pointcloud-studio-native saved_screen_reopens_a_new_window_on_the_same_display -- --ignored
+```
+
+Testing on two physical screens and monitor placement on Wayland and macOS
+remain open in #16.
 
 To check a covered photo window on Linux, start Studio under labwc with
 two virtual outputs and Mesa lavapipe selected via `VK_DRIVER_FILES`.
