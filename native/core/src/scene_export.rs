@@ -148,7 +148,8 @@ pub fn write_las_scene(
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     let mut total = 0u64;
-    for source in sources {
+    let mut shared_grid = None;
+    for (index, source) in sources.iter().enumerate() {
         source.transform.validate()?;
         source.cloud.validate_source()?;
         if destination == source.cloud.path
@@ -160,15 +161,33 @@ pub fn write_las_scene(
             ));
         }
         let path = &source.cloud.path;
-        if crate::ops::is_las(path) {
+        let source_grid = if crate::ops::is_las(path) {
             let raw =
                 las::raw::Header::read_from(std::io::BufReader::new(std::fs::File::open(path)?))?;
-            if las::Builder::new(raw)?.point_format.extra_bytes != 0 {
+            let header = las::Builder::new(raw)?;
+            if header.point_format.extra_bytes != 0 {
                 return Err(LoadError::InvalidData(format!(
                     "this LAS/LAZ scene merge would discard extra point dimensions from {}; export the scan separately to preserve them",
                     path.display()
                 )));
             }
+            let axes = [
+                header.transforms.x,
+                header.transforms.y,
+                header.transforms.z,
+            ];
+            (source.transform == SceneTransform::default()
+                && axes.iter().all(|axis| {
+                    axis.scale.is_finite() && axis.scale != 0. && axis.offset.is_finite()
+                }))
+            .then_some(header.transforms)
+        } else {
+            None
+        };
+        if index == 0 {
+            shared_grid = source_grid;
+        } else if shared_grid != source_grid {
+            shared_grid = None;
         }
         total = total
             .checked_add(source.cloud.total_points)
@@ -210,15 +229,17 @@ pub fn write_las_scene(
             builder.has_wkt_crs = true;
         }
     }
-    let grid: [Transform; 3] = std::array::from_fn(|i| Transform {
-        scale: 0.000001_f64.max((max[i] - min[i]) / (f64::from(i32::MAX) * 1.8)),
-        offset: (min[i] + max[i]) * 0.5,
+    builder.transforms = shared_grid.unwrap_or_else(|| {
+        let grid: [Transform; 3] = std::array::from_fn(|i| Transform {
+            scale: 0.000001_f64.max((max[i] - min[i]) / (f64::from(i32::MAX) * 1.8)),
+            offset: (min[i] + max[i]) * 0.5,
+        });
+        Vector {
+            x: grid[0],
+            y: grid[1],
+            z: grid[2],
+        }
     });
-    builder.transforms = Vector {
-        x: grid[0],
-        y: grid[1],
-        z: grid[2],
-    };
     let parent = destination
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -646,6 +667,78 @@ mod tests {
             assert!(error.to_string().contains("survey.LAS"));
             assert_eq!(std::fs::read(out).unwrap(), b"previous export");
         }
+    }
+
+    #[test]
+    fn different_las_layouts_keep_positions_on_their_shared_grid() {
+        let dir = tempfile::tempdir().unwrap();
+        let grid = las::Vector {
+            x: las::Transform {
+                scale: 1e-7,
+                offset: 155000.3125,
+            },
+            y: las::Transform {
+                scale: 2e-7,
+                offset: 463000.625,
+            },
+            z: las::Transform {
+                scale: 0.003,
+                offset: 4.125,
+            },
+        };
+        let clouds = [(0, "first.las", 1), (1, "second.laz", 2)].map(|(format, name, n)| {
+            let path = dir.path().join(name);
+            let mut builder = las::Builder::from((1, 2));
+            builder.transforms = grid;
+            builder.point_format = las::point::Format::new(format).unwrap();
+            let point = las::Point {
+                x: grid.x.direct(n),
+                y: grid.y.direct(-n),
+                z: grid.z.direct(n),
+                gps_time: (format == 1).then_some(0.),
+                ..Default::default()
+            };
+            let mut writer = las::Writer::from_path(&path, builder.into_header().unwrap()).unwrap();
+            writer.write_point(point).unwrap();
+            writer.close().unwrap();
+            crate::open(path, 10).unwrap()
+        });
+        let mut sources = clouds.each_ref().map(|cloud| SceneSource {
+            cloud,
+            transform: SceneTransform::default(),
+        });
+        for (name, compressed) in [("merged.las", false), ("merged.laz", true)] {
+            let path = dir.path().join(name);
+            write_las_scene(
+                &sources,
+                &path,
+                compressed,
+                &mut |_, _, _| true,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+            let mut reader = las::Reader::from_path(path).unwrap();
+            assert_eq!(reader.header().transforms(), &grid);
+            for n in 1..=2 {
+                let p = reader.read_point().unwrap().unwrap();
+                assert_eq!(
+                    [p.x, p.y, p.z],
+                    [grid.x.direct(n), grid.y.direct(-n), grid.z.direct(n)]
+                );
+            }
+        }
+        // A translated source may no longer fit in the original integer range.
+        sources[0].transform.translation[0] = 1000.;
+        let path = dir.path().join("translated.las");
+        write_las_scene(&sources, &path, false, &mut |_, _, _| true, &mut |_, _| {
+            Ok(())
+        })
+        .unwrap();
+        let mut reader = las::Reader::from_path(path).unwrap();
+        assert_ne!(reader.header().transforms(), &grid);
+        assert!(
+            (reader.read_point().unwrap().unwrap().x - (grid.x.direct(1) + 1000.)).abs() < 1e-6
+        );
     }
 
     #[test]
