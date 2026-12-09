@@ -228,7 +228,9 @@ The test used a loopback Messages API fixture to supply a fixed sequence of tool
 
 ## UI and the OpenAEC Style Repo
 
-The conventions are in the [OpenAEC style book](https://github.com/OpenAEC-Foundation/OpenAEC-style-book); the packages are in the [OpenAEC Style Repo](https://github.com/OpenAEC-Foundation/OpenAEC-Style-Repo), among them the crates `openaec-ui` and `openaec-icons` and the fonts. `native/ui` is a copy of `crates/openaec-ui` of the Style Repo at commit `214c01a` (22 October 2026), on iced 0.13.1; for that crate it is the same as `234cb10`, its last state on iced 0.13. The window has the five themes of the style book, Light (the default), Forge (dark), OpenAEC (dark), Blueprint and High contrast, and makes its buttons, fields, lists and other controls through the shared styles of `ui_style.rs`, which a test holds. [native/ui/UPSTREAM.md](../native/ui/UPSTREAM.md) lists what the copy holds and its local changes.
+OpenAEC Blueprint supplies the Classic web styles, offline fonts and React controls, and the six font files in the native UI crate. The lockfile records their shared upstream revision. Windows CI checks the copied files against that commit before packaging Classic. [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) · [Blueprint lockfile](../blueprint.lock)
+
+The native controls still use the Iced 0.13.1 snapshot from OpenAEC Style Repo commit `214c01a` (22 October 2026). The window has the five themes of the style book, Light (the default), Forge (dark), OpenAEC (dark), Blueprint and High contrast, and makes its buttons, fields, lists and other controls through the shared styles of `ui_style.rs`, which a test holds. [native/ui/UPSTREAM.md](../native/ui/UPSTREAM.md) lists what the copy holds and its local changes.
 
 The gap, checked on 25 October 2026 by comparing `214c01a` with `main` of the Style Repo (then `287c1ba`): `main` is 12 commits ahead and none behind. Eight of them change `crates/openaec-ui`: `7f9f3c7` moves it to iced 0.14, and `3a4f8ad`, `97f52fb`, `edbdd39`, `19df5a0`, `2c3a86b`, `b54eb8d` and `287c1ba` build on that. Three are the B2 icon set and its review (`111d67f`, `31b556d`, `85a6aaf`), and `234cb10` adds research and evidence.
 
@@ -236,14 +238,14 @@ The gap, checked on 25 October 2026 by comparing `214c01a` with `main` of the St
 | --- | --- | --- |
 | `openaec-ui` at `214c01a`: the frame (`FrameSlots`), the shell metrics (title 32 px, ribbon tabs 28 px, ribbon 94 px, document strip 30 px, status 22 px), title actions, the settings dialog with its tabs, theme picker and reset confirmation, ribbon groups, rows of the property grid, the document strip and its tabs, the status band, tooltips and the dialog frame | adopted | The shell of the window |
 | The five themes as 77 shared token fields each | adopted | |
-| Inter and Space Grotesk | adopted, as the copy carries them | |
+| Inter and Space Grotesk | pinned to Blueprint | The desktop embeds Inter Regular, Medium and SemiBold and Space Grotesk Medium. |
 | Semantic icons (`Icon`) and domain icons (`DomainIcon`) | in part | The general tool and explorer icons that were reviewed for this application come from the crate; older command icons are still local vectors |
 | The 0.4 design module (`src/design/`) | in the copy, not used by the window | Taken up step by step |
 | `openaec-ui` on iced 0.14 (`7f9f3c7`) | not adopted | The desktop application and its 3D view are on iced 0.13.1; moving to 0.14 is a migration of the whole desktop crate. Deferred, and the owner's decision |
 | Keyboard focus route, focus groups and tree navigation with the arrow keys (`3a4f8ad`, `97f52fb`, `edbdd39`) | not adopted | Need the crate on iced 0.14 |
 | One command model for ribbon, menus and shortcuts, and shortcuts set by the user (`19df5a0`, `2c3a86b`) | not adopted | Need iced 0.14; the application keeps its own commands and its adaptive ribbon |
 | Strict number input (`b54eb8d`) | not adopted | Needs iced 0.14 |
-| One font package for Rust and the web (`287c1ba`) | not adopted | The copy carries the fonts it was taken with |
+| Font distribution | Native and Classic use the same Blueprint revision | The desktop embeds its TTF assets. Classic serves fonts from its local web bundle. |
 | `openaec-icons`, the B2 icon set | not adopted | A crate added after the copy was taken |
 | The colours of the 3D scene, of drawings and of sheets; the adaptive ribbon; the panels of the application | local | The domain of this application |
 
