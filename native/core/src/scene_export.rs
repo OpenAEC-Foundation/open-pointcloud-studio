@@ -148,6 +148,7 @@ pub fn write_las_scene(
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     let mut total = 0u64;
+    let mut time_type = None;
     for source in sources {
         source.transform.validate()?;
         source.cloud.validate_source()?;
@@ -163,7 +164,11 @@ pub fn write_las_scene(
         if crate::ops::is_las(path) {
             let raw =
                 las::raw::Header::read_from(std::io::BufReader::new(std::fs::File::open(path)?))?;
-            if las::Builder::new(raw)?.point_format.extra_bytes != 0 {
+            let header = las::Builder::new(raw)?;
+            if header.point_format.has_gps_time {
+                crate::export::include_gps_time_type(&mut time_type, header.gps_time_type)?;
+            }
+            if header.point_format.extra_bytes != 0 {
                 return Err(LoadError::InvalidData(format!(
                     "this LAS/LAZ scene merge would discard extra point dimensions from {}; export the scan separately to preserve them",
                     path.display()
@@ -187,6 +192,9 @@ pub fn write_las_scene(
     builder.generating_software = "Open Pointcloud Studio".into();
     builder.point_format = las::point::Format::new(if rgb { 7 } else { 6 })?;
     builder.point_format.is_compressed = compressed;
+    if let Some(time_type) = time_type {
+        builder.gps_time_type = time_type;
+    }
     builder.vlrs = crs.vlrs;
     let legacy_geotiff = builder.vlrs.iter().any(|v| v.record_id == 34735)
         && !builder.vlrs.iter().any(|v| v.record_id == 2112);
@@ -259,7 +267,7 @@ pub fn write_las_scene(
                         is_key_point: las_point.is_some_and(|p| p.is_key_point),
                         is_withheld: las_point.is_some_and(|p| p.is_withheld),
                         is_overlap: overlap || class == 12,
-                        gps_time: Some(0.),
+                        gps_time: Some(las_point.and_then(|record| record.gps_time).unwrap_or(0.)),
                         color: rgb.then(|| {
                             if let Some(color) = las_point.and_then(|record| record.color) {
                                 return color;
@@ -618,17 +626,21 @@ mod tests {
     use crate::{photo_edits::PhotoEdits, FilePhoto, PhotoProjection, ScanImageFormat};
 
     #[test]
-    fn normalized_las_scene_keeps_flags_and_full_colour_per_source_point() {
+    fn normalized_las_scene_keeps_flags_full_colour_and_gps_time() {
         let dir = tempfile::tempdir().unwrap();
         let text = dir.path().join("point.xyz");
         std::fs::write(&text, "20 0 0\n").unwrap();
         let painted = dir.path().join("rgb.xyz");
         std::fs::write(&painted, "21 0 0 12 35 79\n").unwrap();
         let source_colour = |bits: u8| las::Color::new(u16::from(bits), 1003, 54321);
-        for (version, format, combinations) in [((1, 2), 3, 8), ((1, 4), 7, 16)] {
+        for (version, format, combinations, time_type, start) in [
+            ((1, 2), 3, 8, las::GpsTimeType::Week, 304530.125),
+            ((1, 4), 7, 16, las::GpsTimeType::Standard, 474530000.375),
+        ] {
             let input = dir.path().join("flags.las");
             let mut builder = las::Builder::from(version);
             builder.point_format = las::point::Format::new(format).unwrap();
+            builder.gps_time_type = time_type;
             let header = builder.into_header().unwrap();
             let mut writer = las::Writer::from_path(&input, header).unwrap();
             for bits in 0..combinations {
@@ -640,7 +652,7 @@ mod tests {
                         is_key_point: bits & 2 != 0,
                         is_withheld: bits & 4 != 0,
                         is_overlap: bits & 8 != 0,
-                        gps_time: Some(0.0),
+                        gps_time: Some(start + f64::from(bits)),
                         color: Some(source_colour(bits)),
                         ..Default::default()
                     })
@@ -663,8 +675,10 @@ mod tests {
                 )
                 .unwrap();
                 let mut reader = las::Reader::from_path(output).unwrap();
+                assert_eq!(reader.header().gps_time_type(), time_type);
                 for bits in 0..combinations {
                     let p = reader.read_point().unwrap().unwrap();
+                    assert_eq!(p.gps_time, Some(start + f64::from(bits)));
                     assert_eq!(p.color, Some(source_colour(bits)));
                     assert_eq!(p.classification, las::point::Classification::Ground);
                     assert_eq!(
@@ -679,6 +693,7 @@ mod tests {
                         && !text_point.is_withheld
                         && !text_point.is_overlap
                 );
+                assert_eq!(text_point.gps_time, Some(0.));
                 assert_eq!(text_point.color, Some(las::Color::default()));
                 let painted_point = reader.read_point().unwrap().unwrap();
                 assert_eq!(
