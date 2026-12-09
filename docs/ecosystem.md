@@ -228,7 +228,7 @@ The test used a loopback Messages API fixture to supply a fixed sequence of tool
 
 ## UI and the OpenAEC Style Repo
 
-OpenAEC Blueprint supplies the Classic web styles, offline fonts and React controls, and the six font files in the native UI crate. The lockfile records their shared upstream revision. Before packaging Classic, Windows CI checks the copies against their recorded Git object IDs. Maintainers can verify the pins against the private Blueprint checkout. [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) · [Blueprint lockfile](../blueprint.lock)
+OpenAEC Blueprint supplies the Classic web styles, offline fonts and React controls, and the native UI crate’s six font files and five-theme colour table. The lockfile records their shared upstream revision. Before packaging Classic, Windows CI checks the copies against their recorded Git object IDs. Maintainers can verify the pins against the private Blueprint checkout. [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) · [Blueprint lockfile](../blueprint.lock)
 
 The native controls still use the Iced 0.13.1 snapshot from OpenAEC Style Repo commit `214c01a` (22 October 2026). The window has the five themes of the style book, Light (the default), Forge (dark), OpenAEC (dark), Blueprint and High contrast, and makes its buttons, fields, lists and other controls through the shared styles of `ui_style.rs`, which a test holds. [native/ui/UPSTREAM.md](../native/ui/UPSTREAM.md) lists what the copy holds and its local changes.
 
@@ -237,7 +237,7 @@ The gap, checked on 25 October 2026 by comparing `214c01a` with `main` of the St
 | Package or token set | Here | Reason |
 | --- | --- | --- |
 | `openaec-ui` at `214c01a`: the frame (`FrameSlots`), the shell metrics (title 32 px, ribbon tabs 28 px, ribbon 94 px, document strip 30 px, status 22 px), title actions, the settings dialog with its tabs, theme picker and reset confirmation, ribbon groups, rows of the property grid, the document strip and its tabs, the status band, tooltips and the dialog frame | adopted | The shell of the window |
-| The five themes as 77 shared token fields each | adopted | |
+| The five themes with 77 colour fields each | pinned to Blueprint | The desktop reads the generated `tokens.rs` table through `Theme::tokens()`. |
 | Inter and Space Grotesk | pinned to Blueprint | The desktop embeds Inter Regular, Medium and SemiBold and Space Grotesk Medium. |
 | Semantic icons (`Icon`) and domain icons (`DomainIcon`) | in part | The general tool and explorer icons that were reviewed for this application come from the crate; older command icons are still local vectors |
 | The 0.4 design module (`src/design/`) | in the copy, not used by the window | Taken up step by step |

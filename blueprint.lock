@@ -14,3 +14,4 @@ b7aaca8de1fe458399e17311d35d543a1fa2f984 crates/openaec-ui/assets/fonts/Inter-Re
 dff66cc50702c75abd025dcf49f62a4dcc2d72de crates/openaec-ui/assets/fonts/JetBrainsMono-Regular.ttf native/ui/assets/fonts/JetBrainsMono-Regular.ttf
 f8eb245d1ec7fd02d77f5a9b55ef6afc4c9ed1c1 crates/openaec-ui/assets/fonts/SpaceGrotesk-Bold.ttf native/ui/assets/fonts/SpaceGrotesk-Bold.ttf
 341b633572a9af2c4440fa8060f83d08bca70a7f crates/openaec-ui/assets/fonts/SpaceGrotesk-Medium.ttf native/ui/assets/fonts/SpaceGrotesk-Medium.ttf
+69c579757fbf33df7a4fba7652726182903a4eb0 crates/openaec-ui/src/tokens.rs native/ui/src/tokens.rs
