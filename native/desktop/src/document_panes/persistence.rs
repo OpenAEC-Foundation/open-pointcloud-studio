@@ -56,7 +56,7 @@ impl Persistence {
             },
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     pub fn has_saved_screen(&self) -> bool {
         self.boot.as_ref().is_some_and(|s| {
             s.workspace
@@ -67,10 +67,15 @@ impl Persistence {
         })
     }
 
-    #[cfg(target_os = "linux")]
-    pub fn start_on_x11(&mut self, xid: Option<u32>) -> Vec<PathBuf> {
+    #[cfg(any(target_os = "linux", windows))]
+    pub fn start_on_display(
+        &mut self,
+        window_id: Option<super::display::NativeId>,
+    ) -> Vec<PathBuf> {
         let mut targets = BTreeMap::new();
-        if let (Some(state), Some(desktop)) = (&self.boot, xid.and_then(super::x11::Desktop::of)) {
+        if let (Some(state), Some(desktop)) =
+            (&self.boot, window_id.and_then(super::display::Desktop::of))
+        {
             for window in state.workspace.windows.iter().skip(1) {
                 if let Some(saved) = &window.placement {
                     if let Some(screen) = desktop.screens.iter().find(|s| s.name == saved.monitor) {
@@ -376,15 +381,15 @@ impl Persistence {
         let (Some(writer), Some(state)) = (&self.writer, state_for(studio)) else {
             return;
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         let state = {
             let mut state = state;
             if let Some(documents) = &studio.documents {
                 for window in state.workspace.windows.iter_mut().skip(1) {
                     window.placement = documents
-                        .x11_windows
+                        .display_windows
                         .get(&window.id)
-                        .and_then(|&id| super::x11::Desktop::of(id)?.placement(id));
+                        .and_then(|&id| super::display::Desktop::of(id)?.placement(id));
                 }
             }
             state
