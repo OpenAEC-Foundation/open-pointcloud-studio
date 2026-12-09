@@ -1521,6 +1521,20 @@ fn update_las_record(
     Ok(())
 }
 
+/// A merged LAS header can describe only one GPS time convention.
+pub(crate) fn include_gps_time_type(
+    common: &mut Option<las::GpsTimeType>,
+    incoming: las::GpsTimeType,
+) -> Result<(), LoadError> {
+    if common.is_some_and(|time| time != incoming) {
+        return Err(LoadError::InvalidData(
+            "LAS/LAZ merge mixes GPS week time and adjusted standard GPS time; convert the source timestamps to one time convention before merging".into(),
+        ));
+    }
+    *common = Some(incoming);
+    Ok(())
+}
+
 /// Merge LAS/LAZ sources with matching point layouts and coordinate grids.
 /// Original LAS attributes survive unless `map` edits a common point field.
 /// The destination is published only after every source and count is verified.
@@ -1570,16 +1584,10 @@ pub fn merge_las_map_count(
             reader.header(),
         )?);
     }
-    // One header describes the timestamps of every point in the output.
-    let mut time_types = headers
-        .iter()
-        .filter(|header| header.point_format().has_gps_time)
-        .map(las::Header::gps_time_type);
-    if let Some(first_time) = time_types.next() {
-        if time_types.any(|time| time != first_time) {
-            return Err(LoadError::InvalidData(
-                "LAS/LAZ merge mixes GPS week time and adjusted standard GPS time; convert the source timestamps to one time convention before merging".into(),
-            ));
+    let mut time_type = None;
+    for header in &headers {
+        if header.point_format().has_gps_time {
+            include_gps_time_type(&mut time_type, header.gps_time_type())?;
         }
     }
     let first = &headers[0];
@@ -3392,6 +3400,28 @@ mod tests {
                 None,
                 &mut |_, _, point| Some(point),
                 &mut |_, _, _| Ok(()),
+            )
+            .unwrap_err();
+            assert!(err
+                .to_string()
+                .contains("mixes GPS week time and adjusted standard GPS time"));
+            assert_eq!(std::fs::read(&dest).unwrap(), b"previous output");
+        }
+
+        let xyz = dir.path().join("point.xyz");
+        std::fs::write(&xyz, "1 2 3\n").unwrap();
+        let text = crate::open(&xyz, 10).unwrap();
+        for clouds in [[&week, &text, &adjusted], [&adjusted, &text, &week]] {
+            let sources = clouds.map(|cloud| crate::scene_export::SceneSource {
+                cloud,
+                transform: Default::default(),
+            });
+            let err = crate::scene_export::write_las_scene(
+                &sources,
+                &dest,
+                false,
+                &mut |_, _, _| true,
+                &mut |_, _| Ok(()),
             )
             .unwrap_err();
             assert!(err
