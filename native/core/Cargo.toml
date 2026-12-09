@@ -29,6 +29,8 @@ rayon = "1.12"
 png = "0.17"
 # DXF and DWG reader and writer behind the drawing export; MPL-2.0, see NOTICE.
 cadcodec = { package = "acadrust", version = "0.5.5", default-features = false }
+gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
+glam = "0.25"
 
 # Tests write LAZ files whose chunks vary in size, which the writer of las
 # does not make. The version is the one las already brings in.

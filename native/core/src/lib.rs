@@ -23,6 +23,7 @@ mod e57_quick;
 mod e57_write;
 mod export;
 mod glb;
+mod glb_import;
 pub mod grid2d;
 mod las_crs;
 mod las_output;
@@ -156,6 +157,7 @@ pub fn read_mesh_geometry(path: impl AsRef<Path>) -> Result<Option<MeshGeometry>
         Some("ply") => read_ply_mesh(path),
         Some("off") => read_off_mesh(path),
         Some("stl") => read_stl_mesh(path),
+        Some("glb") => glb_import::read(path).map(Some),
         Some("dxf") => read_dxf_mesh(path),
         _ => Err(LoadError::UnsupportedFormat(
             path.extension()
@@ -1047,6 +1049,18 @@ fn visit_points_with_poses(
         "obj" => mesh_points::read_obj(path, push),
         "off" => mesh_points::read_off(path, push),
         "stl" => mesh_points::read_stl(path, push),
+        "glb" => {
+            let mesh = glb_import::read(path)?;
+            for (i, xyz) in mesh.vertices.into_iter().enumerate() {
+                push(Point {
+                    xyz,
+                    rgb: mesh.colors.as_ref().map(|colors| colors[i]),
+                    intensity: None,
+                    classification: None,
+                })?;
+            }
+            Ok(())
+        }
         "ptx" => ptx::read(path, push, scan_begin),
         "pcd" => pcd::read(path, push, scan_begin),
         "dxf" => dxf::read(path, push),

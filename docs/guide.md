@@ -762,9 +762,7 @@ To export an open mesh as GLB, choose **Export mesh…** and save it with a name
 
 In Blender 5.3, choose **File → Import → glTF 2.0** and open the GLB. To see the original vertex colours in Solid view, open the Viewport Shading options and select **Attribute** as the colour type.
 
-To reopen a Studio GLB in Studio, select the imported mesh in Blender and choose **File → Export → Stanford PLY**. Export only the selected object, use Y forward and Z up, include vertex normals and choose sRGB for vertex colours. Open the PLY in Studio. Keep the original GLB if you need its exact shading. The conversion can change vertex colours slightly and lose custom normals.
-
-For a Studio mesh at survey coordinates, preserve the translation separately. With the imported mesh selected, enter `tuple(bpy.context.active_object.location)` in Blender’s Python Console and copy all three values. Back in the 3D Viewport in Object Mode, press **Alt+G** to clear its location before exporting the PLY. After opening the PLY in Studio, run the desktop API command `translate` with the copied XYZ values as its `offset` array. This keeps small edges near the origin while Blender writes the PLY’s single-precision coordinates.
+Open a GLB directly with **Open** in the native app, or drag it into the window. Studio reads triangle meshes from the default scene (or the first scene if none is designated), applies the node transforms and converts Y-up coordinates to Studio’s Z-up coordinates. A Studio GLB reopens at its survey position. Vertex colours, normals and the material’s base colour factor are supported. Textures and animation playback are outside the scope of this importer. Geometry must be embedded in the GLB.
 
 The mesh is written as the scene shows it, with the move and scale of its scan applied. A scan that is mirrored by a negative scale factor keeps its outside in the file: the corners of the triangles are written in reverse order and the normals point outward. The file appears under its name only when it is complete. The source file of the scan cannot be chosen as the destination.
 

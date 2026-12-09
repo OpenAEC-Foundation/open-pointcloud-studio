@@ -3096,7 +3096,7 @@ impl Default for Studio {
             undo_deletions: Vec::new(),
             redo_deletions: Vec::new(),
             active: None,
-            status: "Open a LAS, LAZ, PLY, PCD, PTX, OBJ, OFF or STL file".into(),
+            status: "Open a LAS, LAZ, PLY, PCD, PTX, OBJ, OFF, STL or GLB file".into(),
             export_format: ExportFormat::PlyBinary,
             decimation_stride: 10,
             thin_percent: 50,
@@ -3602,7 +3602,7 @@ impl Studio {
             .map(str::to_ascii_lowercase);
         if !matches!(
             format.as_deref(),
-            Some("obj" | "ply" | "off" | "stl" | "dxf")
+            Some("obj" | "ply" | "off" | "stl" | "glb" | "dxf")
         ) {
             return None;
         }
