@@ -106,6 +106,7 @@ impl Studio {
             text(tr("Paste the survey URL and choose a rectangle in its coordinate system. Requires PDAL on PATH.")),
             ui_style::text_input("https://…", &form.url).on_input(|s| Message::OnlineCopc(Action::Url(s))),
             ui_style::text_input("xmin,ymin,xmax,ymax", &form.bounds).on_input(|s| Message::OnlineCopc(Action::Bounds(s))),
+            text(tr("PDAL can change Extra Bytes field types. To keep the original types, export a section from the local source.")),
             save, text(&form.feedback),
         ].spacing(6).max_width(640).into()
     }

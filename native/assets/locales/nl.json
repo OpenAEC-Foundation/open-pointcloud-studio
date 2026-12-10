@@ -1,5 +1,6 @@
 {
   "Open online COPC…": "Online COPC openen…",
+  "PDAL can change Extra Bytes field types. To keep the original types, export a section from the local source.": "PDAL kan de veldtypen van Extra Bytes wijzigen. Exporteer een doorsnede uit het lokale bronbestand om de oorspronkelijke typen te behouden.",
   "Online COPC survey": "Online COPC-scan",
   "Paste the survey URL and choose a rectangle in its coordinate system. Requires PDAL on PATH.": "Plak de scan-URL en kies een rechthoek in het coördinatenstelsel van de scan. Hiervoor moet PDAL op het zoekpad staan.",
   "Save window and open…": "Uitsnede opslaan en openen…",
