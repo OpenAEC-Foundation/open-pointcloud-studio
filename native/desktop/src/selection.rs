@@ -860,7 +860,7 @@ fn pick_sampling(
             .map(|view| {
                 crate::display_sampling::visible_sample_len(
                     &view.cloud,
-                    view.detail.as_deref(),
+                    view.detail.as_ref().map(|points| &points[..]),
                     view.deleted.as_deref(),
                     filter,
                     cancel,

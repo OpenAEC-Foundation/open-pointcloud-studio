@@ -491,7 +491,7 @@ impl<'a> GpuViewport<'a> {
                         };
                         crate::display_sampling::visible_sample_len(
                             &entry.cloud,
-                            detail.as_deref(),
+                            detail.as_ref().map(|points| &points[..]),
                             entry.deleted.as_deref(),
                             filter,
                             None,
