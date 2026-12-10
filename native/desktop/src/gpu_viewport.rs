@@ -203,8 +203,8 @@ struct SceneKey {
 struct CloudKey {
     source: Arc<PointCloud>,
     transform: CloudTransform,
-    detail: Option<Arc<[IndexedPoint]>>,
-    compare: Option<Arc<[IndexedPoint]>>,
+    detail: Option<Arc<Vec<IndexedPoint>>>,
+    compare: Option<Arc<Vec<IndexedPoint>>>,
     /// The points read inside the section box besides `detail`.
     focus: Option<Arc<[IndexedPoint]>>,
     deleted: Option<Arc<DeletionMask>>,
@@ -2770,7 +2770,7 @@ mod section_box_tests {
     #[test]
     fn comparison_camera_keeps_indexed_model_points_when_photo_detail_changes() {
         let (mut studio, _directory) = studio_with_grid();
-        let model: Arc<[IndexedPoint]> =
+        let model: Arc<Vec<IndexedPoint>> =
             Arc::from(studio.clouds[0].view_records().collect::<Vec<_>>());
         let first = model[0];
         // Indexed E57 layers may only retain a header in `cloud.points`.
@@ -2949,7 +2949,7 @@ mod section_box_tests {
         studio.focus = None;
 
         // New sets for the view leave it on the device.
-        studio.clouds[0].detail_points = Some(grid[..900].into());
+        studio.clouds[0].detail_points = Some(Arc::new(grid[..900].to_vec()));
         let refined = drawn_frame(&studio, &state);
         assert_ne!(refined.points, added.points);
         assert_eq!(refined.focus, added.focus);

@@ -2578,9 +2578,9 @@ struct CloudEntry {
     index: Option<Arc<OctreeIndex>>,
     auto_index_queued: bool,
     index_building: bool,
-    detail_points: Option<Arc<[IndexedPoint]>>,
+    detail_points: Option<Arc<Vec<IndexedPoint>>>,
     /// Last model detail, retained while a photo or the next model view loads.
-    compare_points: Option<Arc<[IndexedPoint]>>,
+    compare_points: Option<Arc<Vec<IndexedPoint>>>,
     /// Points read inside the section box that `detail_points` does not
     /// hold, drawn beside them; see `section_detail`.
     focus_points: Option<Arc<[IndexedPoint]>>,
@@ -10727,7 +10727,8 @@ impl Studio {
         for (index, points) in details {
             count += points.len();
             if let Some(entry) = self.clouds.get_mut(index) {
-                let points: Arc<[IndexedPoint]> = Arc::from(points);
+                // Move the indexed read into shared ownership without copying its point buffer.
+                let points = Arc::new(points);
                 if self.photos.view.is_none() && self.tabs.owner == view_tabs::TabId::Model {
                     entry.compare_points = Some(Arc::clone(&points));
                 }
@@ -17328,10 +17329,16 @@ mod lod_transition_tests {
         let _ = studio.update(Message::DetailPreview(revision, vec![(0, vec![second])]));
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 0);
         let current_revision = studio.revision;
+        let records = vec![second];
+        let allocation = records.as_ptr();
         let _ = studio.update(Message::DetailReady(
             current_revision,
-            Ok(vec![(0, vec![second])]),
+            Ok(vec![(0, records)]),
         ));
+        assert_eq!(
+            studio.clouds[0].detail_points.as_ref().unwrap().as_ptr(),
+            allocation
+        );
         assert!(!studio.detail_pending);
         assert_eq!(studio.detail_loaded_revision, Some(current_revision));
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 1);
@@ -17441,7 +17448,7 @@ mod lod_transition_tests {
         let mut studio = Studio::default();
         let _ = studio.update(Message::Loaded(Ok(Arc::new(cloud))));
         assert!(studio.clouds[0].cloud.points.is_empty());
-        let old: Arc<[IndexedPoint]> = records.into();
+        let old: Arc<Vec<IndexedPoint>> = records.into();
         studio.clouds[0].detail_points = Some(Arc::clone(&old));
         let previous_request = Arc::clone(&studio.detail_cancel);
 
@@ -17878,7 +17885,7 @@ mod lod_transition_tests {
     fn cancelled_refinement_keeps_the_rich_set() {
         let directory = tempfile::tempdir().unwrap();
         let (mut studio, records) = indexed_studio(directory.path());
-        let rich: Arc<[IndexedPoint]> = records.into();
+        let rich: Arc<Vec<IndexedPoint>> = records.into();
         studio.clouds[0].detail_points = Some(Arc::clone(&rich));
         let kept =
             |studio: &Studio| Arc::ptr_eq(studio.clouds[0].detail_points.as_ref().unwrap(), &rich);
