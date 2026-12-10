@@ -2,11 +2,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use iced::widget::{button, column, text, text_input};
+use iced::widget::{column, text};
 use iced::{Element, Task};
 
 use crate::i18n::tr;
-use crate::{Message, Studio};
+use crate::{ui_style, Message, Studio};
 
 #[derive(Default)]
 pub(super) struct Form {
@@ -97,15 +97,15 @@ fn download(url: reqwest::Url, bounds: String, destination: &Path) -> Result<(),
 impl Studio {
     pub(super) fn copc_form(&self) -> Element<'_, Message> {
         let form = &self.online_copc;
-        let mut save = button(text(tr("Save window and open…")));
+        let mut save = ui_style::primary_button(tr("Save window and open…"));
         if !form.busy {
             save = save.on_press(Message::OnlineCopc(Action::Save));
         }
         column![
             text(tr("Online COPC survey")).size(18),
             text(tr("Paste the survey URL and choose a rectangle in its coordinate system. Requires PDAL on PATH.")),
-            text_input("https://…", &form.url).on_input(|s| Message::OnlineCopc(Action::Url(s))),
-            text_input("xmin,ymin,xmax,ymax", &form.bounds).on_input(|s| Message::OnlineCopc(Action::Bounds(s))),
+            ui_style::text_input("https://…", &form.url).on_input(|s| Message::OnlineCopc(Action::Url(s))),
+            ui_style::text_input("xmin,ymin,xmax,ymax", &form.bounds).on_input(|s| Message::OnlineCopc(Action::Bounds(s))),
             save, text(&form.feedback),
         ].spacing(6).max_width(640).into()
     }
