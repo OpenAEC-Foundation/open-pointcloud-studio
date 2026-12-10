@@ -37,6 +37,8 @@ Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en o
 
 ### Een uitsnede van een online COPC-scan openen
 
+Kies **Bestand → Online COPC openen…**, plak de HTTP(S)-URL en voer `xmin,ymin,xmax,ymax` in het coördinatenstelsel van de bron in. Kies **Uitsnede opslaan en openen…** en geef een nieuwe `.laz`-bestandsnaam op. Studio haalt met PDAL op het zoekpad de uitsnede op en opent het opgeslagen bestand als laag.
+
 Met PDAL kun je een rechthoek op volle puntdichtheid ophalen uit een online COPC-scan. De server moet HTTP-bytebereiken ondersteunen. PDAL schrijft de punten naar een lokaal LAZ-bestand dat je in Studio kunt openen. [PDAL COPC-lezer](https://pdal.io/en/stable/stages/readers.copc.html)
 
 ```sh
@@ -44,7 +46,7 @@ pdal translate https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz au
 open-pointcloud-studio autzen-window.laz
 ```
 
-Dit voorbeeld haalt 5.197 punten op uit een vlak van 100 × 100 voet in de openbare Autzen-scan in Oregon. Vul voor een eigen scan de URL en de grenzen in het coördinatenstelsel van de bron in. Het eerste paar bevat de kleinste en grootste X, het tweede de kleinste en grootste Y. Alle hoogtes tellen mee.
+Dit voorbeeld haalt 5.197 punten op uit een vlak van 100 × 100 voet in de openbare Autzen-scan in Oregon. Vul voor een eigen scan de URL en de grenzen in het coördinatenstelsel van de bron in. In de terminalopdracht bevat het eerste paar de kleinste en grootste X, het tweede de kleinste en grootste Y. Alle hoogtes tellen mee.
 
 ### Een Studio-export delen als COPC
 
