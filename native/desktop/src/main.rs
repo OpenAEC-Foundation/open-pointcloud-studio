@@ -15902,8 +15902,8 @@ impl PointViewport<'_> {
         }
     }
 
-    fn point_rgb(&self, point: &Point, bounds: Bounds) -> [u8; 3] {
-        match self.color_mode {
+    fn color(&self, point: &Point, bounds: Bounds) -> [u8; 4] {
+        let [r, g, b] = match self.color_mode {
             ColorMode::Rgb => point.rgb.unwrap_or([245, 247, 250]),
             ColorMode::Elevation => {
                 let range = (bounds.max[2] - bounds.min[2]).max(0.001);
@@ -15925,7 +15925,8 @@ impl PointViewport<'_> {
                 9 => [75, 140, 225],
                 _ => [210, 210, 210],
             },
-        }
+        };
+        [r, g, b, 255]
     }
 }
 

@@ -553,14 +553,14 @@ impl<'a> GpuViewport<'a> {
             if !self.overlay.accepts_class(point) {
                 continue;
             }
-            let [r, g, b] = self.overlay.point_rgb(point, overall_bounds);
+            let color = self.overlay.color(point, overall_bounds);
             points.push(GpuPoint {
                 relative: [
                     (point.xyz[0] - center[0]) as f32,
                     (point.xyz[1] - center[1]) as f32,
                     (point.xyz[2] - center[2]) as f32,
                 ],
-                color: [r, g, b, 255],
+                color,
             });
         }
     }
