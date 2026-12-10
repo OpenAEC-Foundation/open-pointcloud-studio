@@ -348,7 +348,7 @@ Limits in the application:
 
 | Limit | Value |
 | --- | --- |
-| Point budget | 250,000 by default; 1,000 to 50,000,000 with **Points in view** beneath the view cube and through the command API |
+| Point budget | 250,000 by default; 1,000 to 100,000,000 with **Points in view** beneath the view cube and through the command API |
 | Automatic index | For clouds of 1,000,000 points or more; can be switched off with **Auto-index** |
 | Undo | 8 deletions |
 | Saved views | 32 per scan, each with at most 64 annotations; a note has at most 240 characters |

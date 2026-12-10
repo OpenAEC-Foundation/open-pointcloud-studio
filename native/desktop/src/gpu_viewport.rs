@@ -203,8 +203,8 @@ struct SceneKey {
 struct CloudKey {
     source: Arc<PointCloud>,
     transform: CloudTransform,
-    detail: Option<Arc<[IndexedPoint]>>,
-    compare: Option<Arc<[IndexedPoint]>>,
+    detail: Option<Arc<Vec<IndexedPoint>>>,
+    compare: Option<Arc<Vec<IndexedPoint>>>,
     /// The points read inside the section box besides `detail`.
     focus: Option<Arc<[IndexedPoint]>>,
     deleted: Option<Arc<DeletionMask>>,
@@ -559,9 +559,8 @@ impl<'a> GpuViewport<'a> {
                     (point.xyz[0] - center[0]) as f32,
                     (point.xyz[1] - center[1]) as f32,
                     (point.xyz[2] - center[2]) as f32,
-                    0.0,
                 ],
-                color: [color.r, color.g, color.b, color.a],
+                color,
             });
         }
     }
@@ -1019,8 +1018,9 @@ fn vec4(value: [f64; 3]) -> [f32; 4] {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct GpuPoint {
-    relative: [f32; 4],
-    color: [f32; 4],
+    relative: [f32; 3],
+    // Unorm8x4 converts the original display channels to floats during vertex fetch.
+    color: [u8; 4],
 }
 
 #[repr(C)]
@@ -1441,7 +1441,7 @@ impl GpuState {
             bind_group_layouts: &[&camera_layout],
             push_constant_ranges: &[],
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let mesh_attributes =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2140,11 +2140,10 @@ pub(crate) fn drawn_frame(studio: &crate::Studio, state: &RefCell<RenderCache>) 
 /// Whether the shader leaves out a point at `relative`: what
 /// `outside_section` in points.wgsl does, in the same order and precision.
 #[cfg(test)]
-fn clipped(camera: &CameraUniform, relative: [f32; 4]) -> bool {
+fn clipped(camera: &CameraUniform, mut at: [f32; 3]) -> bool {
     if camera.clip_enabled[0] < 0.5 {
         return false;
     }
-    let mut at = [relative[0], relative[1], relative[2]];
     if camera.clip_enabled[0] > 1.5 {
         let center = [
             (camera.clip_min[0] + camera.clip_max[0]) * 0.5,
@@ -2771,7 +2770,7 @@ mod section_box_tests {
     #[test]
     fn comparison_camera_keeps_indexed_model_points_when_photo_detail_changes() {
         let (mut studio, _directory) = studio_with_grid();
-        let model: Arc<[IndexedPoint]> =
+        let model: Arc<Vec<IndexedPoint>> =
             Arc::from(studio.clouds[0].view_records().collect::<Vec<_>>());
         let first = model[0];
         // Indexed E57 layers may only retain a header in `cloud.points`.
@@ -2950,7 +2949,7 @@ mod section_box_tests {
         studio.focus = None;
 
         // New sets for the view leave it on the device.
-        studio.clouds[0].detail_points = Some(grid[..900].into());
+        studio.clouds[0].detail_points = Some(Arc::new(grid[..900].to_vec()));
         let refined = drawn_frame(&studio, &state);
         assert_ne!(refined.points, added.points);
         assert_eq!(refined.focus, added.focus);

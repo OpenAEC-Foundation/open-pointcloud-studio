@@ -23,7 +23,7 @@ type PickHit = (IndexedPoint, bool, f64, f32);
 /// and point picker must use the same sample order and deletion mask.
 pub(crate) struct PickView {
     pub cloud: Arc<PointCloud>,
-    pub detail: Option<Arc<[IndexedPoint]>>,
+    pub detail: Option<Arc<Vec<IndexedPoint>>>,
     /// The points read inside the section box besides `detail`, all drawn.
     pub focus: Option<Arc<[IndexedPoint]>>,
     pub deleted: Option<Arc<DeletionMask>>,

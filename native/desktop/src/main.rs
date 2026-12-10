@@ -2578,9 +2578,9 @@ struct CloudEntry {
     index: Option<Arc<OctreeIndex>>,
     auto_index_queued: bool,
     index_building: bool,
-    detail_points: Option<Arc<[IndexedPoint]>>,
+    detail_points: Option<Arc<Vec<IndexedPoint>>>,
     /// Last model detail, retained while a photo or the next model view loads.
-    compare_points: Option<Arc<[IndexedPoint]>>,
+    compare_points: Option<Arc<Vec<IndexedPoint>>>,
     /// Points read inside the section box that `detail_points` does not
     /// hold, drawn beside them; see `section_detail`.
     focus_points: Option<Arc<[IndexedPoint]>>,
@@ -9168,7 +9168,10 @@ impl Studio {
                     if let Some(value) = parse_point_budget(&input) {
                         return self.update(Message::Budget(value));
                     }
-                    self.status = i18n::tr("Enter a whole number from 1000 to 50000000.").into();
+                    self.status = i18n::tr_args(
+                        "Enter a whole number from {min} to {max}.",
+                        &[("min", &MIN_POINT_BUDGET), ("max", &MAX_POINT_BUDGET)],
+                    );
                 }
             }
             Message::Budget(budget) => {
@@ -10439,6 +10442,51 @@ impl Studio {
         };
     }
 
+    /// A camera move needs no disk read when the loaded sets already contain every
+    /// source point and the new frustum still contains each complete layer.
+    fn full_layers_still_in_view(&self, view: &DetailView) -> bool {
+        let Some(previous) = &self.detail_view else {
+            return false;
+        };
+        if previous.layers != view.layers || previous.budget != view.budget || self.focus.is_some()
+        {
+            return false;
+        }
+        let model = self.photos.view.is_none() && self.tabs.owner == view_tabs::TabId::Model;
+        let mut remaining = view.budget;
+        for entry in self.clouds.iter().filter(|entry| entry.visible) {
+            let (Some(tree), Some(points)) = (&entry.index, &entry.detail_points) else {
+                return false;
+            };
+            // A return from a photo tab may also need to restore the model's set.
+            if model
+                && !entry
+                    .compare_points
+                    .as_ref()
+                    .is_some_and(|set| Arc::ptr_eq(set, points))
+            {
+                return false;
+            }
+            // Both the exact reader and the disjoint octree node samples return
+            // unique source ordinals. A full count therefore covers the whole scan.
+            if points.len() as u64 != tree.root.total_points || points.len() > remaining {
+                return false;
+            }
+            if !pointcloud_core::bounds_corners(tree.root.bounds)
+                .into_iter()
+                .all(|corner| {
+                    view.projection
+                        .project(entry.transform.xyz(corner))
+                        .is_some()
+                })
+            {
+                return false;
+            }
+            remaining -= points.len();
+        }
+        !view.layers.is_empty()
+    }
+
     /// Start a refinement of the view as it is now: what it reads follows
     /// from the plan for this view. `None` when there is nothing to read.
     fn begin_detail(&mut self) -> Option<DetailRun> {
@@ -10449,6 +10497,11 @@ impl Studio {
         let view = self.detail_view_now()?;
         let (projection, budget) = (view.projection, view.budget);
         let plan = self.detail_plan(&view);
+        if plan == DetailPlan::Whole && self.full_layers_still_in_view(&view) {
+            self.detail_view = Some(view);
+            self.detail_loaded_revision = Some(self.revision);
+            return None;
+        }
         if plan == DetailPlan::Nothing {
             // The sets show this view, and the box, when it is on, was read
             // for it beside them.
@@ -10724,7 +10777,8 @@ impl Studio {
         for (index, points) in details {
             count += points.len();
             if let Some(entry) = self.clouds.get_mut(index) {
-                let points: Arc<[IndexedPoint]> = Arc::from(points);
+                // Move the indexed read into shared ownership without copying its point buffer.
+                let points = Arc::new(points);
                 if self.photos.view.is_none() && self.tabs.owner == view_tabs::TabId::Model {
                     entry.compare_points = Some(Arc::clone(&points));
                 }
@@ -15899,8 +15953,8 @@ impl PointViewport<'_> {
         }
     }
 
-    fn color(&self, point: &Point, bounds: Bounds) -> Color {
-        let rgb = match self.color_mode {
+    fn color(&self, point: &Point, bounds: Bounds) -> [u8; 4] {
+        let [r, g, b] = match self.color_mode {
             ColorMode::Rgb => point.rgb.unwrap_or([245, 247, 250]),
             ColorMode::Elevation => {
                 let range = (bounds.max[2] - bounds.min[2]).max(0.001);
@@ -15923,7 +15977,7 @@ impl PointViewport<'_> {
                 _ => [210, 210, 210],
             },
         };
-        Color::from_rgb8(rgb[0], rgb[1], rgb[2])
+        [r, g, b, 255]
     }
 }
 
@@ -17325,10 +17379,16 @@ mod lod_transition_tests {
         let _ = studio.update(Message::DetailPreview(revision, vec![(0, vec![second])]));
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 0);
         let current_revision = studio.revision;
+        let records = vec![second];
+        let allocation = records.as_ptr();
         let _ = studio.update(Message::DetailReady(
             current_revision,
-            Ok(vec![(0, vec![second])]),
+            Ok(vec![(0, records)]),
         ));
+        assert_eq!(
+            studio.clouds[0].detail_points.as_ref().unwrap().as_ptr(),
+            allocation
+        );
         assert!(!studio.detail_pending);
         assert_eq!(studio.detail_loaded_revision, Some(current_revision));
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 1);
@@ -17386,7 +17446,9 @@ mod lod_transition_tests {
         assert!(studio.budget_input.is_none());
 
         for (input, expected) in [
-            ("50.000.000", MAX_POINT_BUDGET),
+            ("50.000.000", 50_000_000),
+            ("52,000,000", 52_000_000),
+            ("100.000.000", MAX_POINT_BUDGET),
             ("1,000", MIN_POINT_BUDGET),
             ("50.000", 50_000),
         ] {
@@ -17398,8 +17460,8 @@ mod lod_transition_tests {
             "",
             "499.5",
             "999",
-            "50000001",
-            "50.000.001",
+            "100000001",
+            "100.000.001",
             "50,00",
             "1,000.000",
             ".50000",
@@ -17436,7 +17498,7 @@ mod lod_transition_tests {
         let mut studio = Studio::default();
         let _ = studio.update(Message::Loaded(Ok(Arc::new(cloud))));
         assert!(studio.clouds[0].cloud.points.is_empty());
-        let old: Arc<[IndexedPoint]> = records.into();
+        let old: Arc<Vec<IndexedPoint>> = records.into();
         studio.clouds[0].detail_points = Some(Arc::clone(&old));
         let previous_request = Arc::clone(&studio.detail_cancel);
 
@@ -17471,6 +17533,39 @@ mod lod_transition_tests {
         ));
         assert_eq!(studio.clouds[0].view_len(), 1);
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 3);
+    }
+
+    #[test]
+    fn turning_a_fully_visible_indexed_scan_reuses_its_complete_point_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut studio, points) = indexed_studio(dir.path());
+        studio.take_view_sets(vec![(0, points.clone())]);
+        studio.detail_view = studio.detail_view_now();
+        let loaded = studio.clouds[0].detail_points.clone().unwrap();
+
+        studio.yaw += 0.1;
+        studio.revision += 1;
+        let turned = studio.detail_view_now().unwrap();
+        assert_ne!(studio.detail_view.as_ref(), Some(&turned));
+        assert!(studio.begin_detail().is_none());
+        assert_eq!(studio.detail_view.as_ref(), Some(&turned));
+        assert!(studio.detail_loaded());
+        assert!(Arc::ptr_eq(
+            &loaded,
+            studio.clouds[0].detail_points.as_ref().unwrap()
+        ));
+
+        let mut partial = points;
+        partial.pop();
+        studio.take_view_sets(vec![(0, partial)]);
+        assert!(!studio.full_layers_still_in_view(&turned));
+
+        studio.clouds[0].detail_points = Some(Arc::clone(&loaded));
+        assert!(!studio.full_layers_still_in_view(&turned));
+        studio.clouds[0].compare_points = Some(loaded);
+        assert!(studio.full_layers_still_in_view(&turned));
+        studio.pan[0] += studio.viewport_size.width * 2.0;
+        assert!(!studio.full_layers_still_in_view(&studio.detail_view_now().unwrap()));
     }
 
     /// A window with one indexed scan of four points, and those points.
@@ -17873,7 +17968,7 @@ mod lod_transition_tests {
     fn cancelled_refinement_keeps_the_rich_set() {
         let directory = tempfile::tempdir().unwrap();
         let (mut studio, records) = indexed_studio(directory.path());
-        let rich: Arc<[IndexedPoint]> = records.into();
+        let rich: Arc<Vec<IndexedPoint>> = records.into();
         studio.clouds[0].detail_points = Some(Arc::clone(&rich));
         let kept =
             |studio: &Studio| Arc::ptr_eq(studio.clouds[0].detail_points.as_ref().unwrap(), &rich);

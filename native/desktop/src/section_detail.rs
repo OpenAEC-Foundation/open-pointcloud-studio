@@ -270,7 +270,7 @@ const LEAST_GAIN: usize = 32;
 /// What a layer draws for the view now.
 #[derive(Clone)]
 pub(crate) enum ShownSet {
-    Detail(Arc<[IndexedPoint]>),
+    Detail(Arc<Vec<IndexedPoint>>),
     /// The sample the cloud keeps in memory, drawn while no detail was read.
     Sample(Arc<PointCloud>),
 }
@@ -1042,7 +1042,7 @@ mod tests {
         });
         // The sets of the view hold 15,000 points in the box, of a budget
         // of 18,000 that a read inside it would fill.
-        let view: Arc<[IndexedPoint]> = (0..150u32 * 150)
+        let view: Arc<Vec<IndexedPoint>> = (0..150u32 * 150)
             .filter(|index| index % 3 != 0)
             .map(|index| IndexedPoint {
                 point: pointcloud_core::Point {
@@ -1053,7 +1053,8 @@ mod tests {
                 },
                 ordinal: u64::from(index % 150 + index / 150 * 300),
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         assert_eq!(view.len(), 15_000);
         let total = usize::try_from(tree.root.total_points).unwrap();
         let lod = LodRefinement {
