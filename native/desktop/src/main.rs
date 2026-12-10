@@ -9168,7 +9168,10 @@ impl Studio {
                     if let Some(value) = parse_point_budget(&input) {
                         return self.update(Message::Budget(value));
                     }
-                    self.status = i18n::tr("Enter a whole number from 1000 to 50000000.").into();
+                    self.status = i18n::tr_args(
+                        "Enter a whole number from {min} to {max}.",
+                        &[("min", &MIN_POINT_BUDGET), ("max", &MAX_POINT_BUDGET)],
+                    );
                 }
             }
             Message::Budget(budget) => {
@@ -15899,8 +15902,8 @@ impl PointViewport<'_> {
         }
     }
 
-    fn color(&self, point: &Point, bounds: Bounds) -> Color {
-        let rgb = match self.color_mode {
+    fn point_rgb(&self, point: &Point, bounds: Bounds) -> [u8; 3] {
+        match self.color_mode {
             ColorMode::Rgb => point.rgb.unwrap_or([245, 247, 250]),
             ColorMode::Elevation => {
                 let range = (bounds.max[2] - bounds.min[2]).max(0.001);
@@ -15922,8 +15925,7 @@ impl PointViewport<'_> {
                 9 => [75, 140, 225],
                 _ => [210, 210, 210],
             },
-        };
-        Color::from_rgb8(rgb[0], rgb[1], rgb[2])
+        }
     }
 }
 
@@ -17386,7 +17388,9 @@ mod lod_transition_tests {
         assert!(studio.budget_input.is_none());
 
         for (input, expected) in [
-            ("50.000.000", MAX_POINT_BUDGET),
+            ("50.000.000", 50_000_000),
+            ("52,000,000", 52_000_000),
+            ("100.000.000", MAX_POINT_BUDGET),
             ("1,000", MIN_POINT_BUDGET),
             ("50.000", 50_000),
         ] {
@@ -17398,8 +17402,8 @@ mod lod_transition_tests {
             "",
             "499.5",
             "999",
-            "50000001",
-            "50.000.001",
+            "100000001",
+            "100.000.001",
             "50,00",
             "1,000.000",
             ".50000",

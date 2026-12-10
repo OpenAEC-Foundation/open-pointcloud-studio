@@ -19,7 +19,7 @@ struct Camera {
 
 struct VertexInput {
     @builtin(vertex_index) vertex: u32,
-    @location(0) relative: vec4<f32>,
+    @location(0) relative: vec3<f32>,
     @location(1) color: vec4<f32>,
 };
 

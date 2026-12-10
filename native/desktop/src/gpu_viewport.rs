@@ -553,15 +553,14 @@ impl<'a> GpuViewport<'a> {
             if !self.overlay.accepts_class(point) {
                 continue;
             }
-            let color = self.overlay.color(point, overall_bounds);
+            let [r, g, b] = self.overlay.point_rgb(point, overall_bounds);
             points.push(GpuPoint {
                 relative: [
                     (point.xyz[0] - center[0]) as f32,
                     (point.xyz[1] - center[1]) as f32,
                     (point.xyz[2] - center[2]) as f32,
-                    0.0,
                 ],
-                color: [color.r, color.g, color.b, color.a],
+                color: [r, g, b, 255],
             });
         }
     }
@@ -1019,8 +1018,9 @@ fn vec4(value: [f64; 3]) -> [f32; 4] {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct GpuPoint {
-    relative: [f32; 4],
-    color: [f32; 4],
+    relative: [f32; 3],
+    // Unorm8x4 converts the original display channels to floats during vertex fetch.
+    color: [u8; 4],
 }
 
 #[repr(C)]
@@ -1441,7 +1441,7 @@ impl GpuState {
             bind_group_layouts: &[&camera_layout],
             push_constant_ranges: &[],
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let mesh_attributes =
             wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2140,11 +2140,10 @@ pub(crate) fn drawn_frame(studio: &crate::Studio, state: &RefCell<RenderCache>) 
 /// Whether the shader leaves out a point at `relative`: what
 /// `outside_section` in points.wgsl does, in the same order and precision.
 #[cfg(test)]
-fn clipped(camera: &CameraUniform, relative: [f32; 4]) -> bool {
+fn clipped(camera: &CameraUniform, mut at: [f32; 3]) -> bool {
     if camera.clip_enabled[0] < 0.5 {
         return false;
     }
-    let mut at = [relative[0], relative[1], relative[2]];
     if camera.clip_enabled[0] > 1.5 {
         let center = [
             (camera.clip_min[0] + camera.clip_max[0]) * 0.5,
