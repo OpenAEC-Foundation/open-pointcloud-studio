@@ -46,6 +46,7 @@ on:
   pull_request:
     paths:
       - 'native/packaging/**'
+      - 'native/validation/managed/smoke.py'
       - 'native/installer/**'
       - '.github/workflows/packages.yml'
       - '.github/workflows/release.yml'
