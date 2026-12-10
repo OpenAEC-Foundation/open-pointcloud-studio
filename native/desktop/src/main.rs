@@ -10442,6 +10442,51 @@ impl Studio {
         };
     }
 
+    /// A camera move needs no disk read when the loaded sets already contain every
+    /// source point and the new frustum still contains each complete layer.
+    fn full_layers_still_in_view(&self, view: &DetailView) -> bool {
+        let Some(previous) = &self.detail_view else {
+            return false;
+        };
+        if previous.layers != view.layers || previous.budget != view.budget || self.focus.is_some()
+        {
+            return false;
+        }
+        let model = self.photos.view.is_none() && self.tabs.owner == view_tabs::TabId::Model;
+        let mut remaining = view.budget;
+        for entry in self.clouds.iter().filter(|entry| entry.visible) {
+            let (Some(tree), Some(points)) = (&entry.index, &entry.detail_points) else {
+                return false;
+            };
+            // A return from a photo tab may also need to restore the model's set.
+            if model
+                && !entry
+                    .compare_points
+                    .as_ref()
+                    .is_some_and(|set| Arc::ptr_eq(set, points))
+            {
+                return false;
+            }
+            // Both the exact reader and the disjoint octree node samples return
+            // unique source ordinals. A full count therefore covers the whole scan.
+            if points.len() as u64 != tree.root.total_points || points.len() > remaining {
+                return false;
+            }
+            if !pointcloud_core::bounds_corners(tree.root.bounds)
+                .into_iter()
+                .all(|corner| {
+                    view.projection
+                        .project(entry.transform.xyz(corner))
+                        .is_some()
+                })
+            {
+                return false;
+            }
+            remaining -= points.len();
+        }
+        !view.layers.is_empty()
+    }
+
     /// Start a refinement of the view as it is now: what it reads follows
     /// from the plan for this view. `None` when there is nothing to read.
     fn begin_detail(&mut self) -> Option<DetailRun> {
@@ -10452,6 +10497,11 @@ impl Studio {
         let view = self.detail_view_now()?;
         let (projection, budget) = (view.projection, view.budget);
         let plan = self.detail_plan(&view);
+        if plan == DetailPlan::Whole && self.full_layers_still_in_view(&view) {
+            self.detail_view = Some(view);
+            self.detail_loaded_revision = Some(self.revision);
+            return None;
+        }
         if plan == DetailPlan::Nothing {
             // The sets show this view, and the box, when it is on, was read
             // for it beside them.
@@ -17483,6 +17533,39 @@ mod lod_transition_tests {
         ));
         assert_eq!(studio.clouds[0].view_len(), 1);
         assert_eq!(studio.clouds[0].view_records().next().unwrap().ordinal, 3);
+    }
+
+    #[test]
+    fn turning_a_fully_visible_indexed_scan_reuses_its_complete_point_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut studio, points) = indexed_studio(dir.path());
+        studio.take_view_sets(vec![(0, points.clone())]);
+        studio.detail_view = studio.detail_view_now();
+        let loaded = studio.clouds[0].detail_points.clone().unwrap();
+
+        studio.yaw += 0.1;
+        studio.revision += 1;
+        let turned = studio.detail_view_now().unwrap();
+        assert_ne!(studio.detail_view.as_ref(), Some(&turned));
+        assert!(studio.begin_detail().is_none());
+        assert_eq!(studio.detail_view.as_ref(), Some(&turned));
+        assert!(studio.detail_loaded());
+        assert!(Arc::ptr_eq(
+            &loaded,
+            studio.clouds[0].detail_points.as_ref().unwrap()
+        ));
+
+        let mut partial = points;
+        partial.pop();
+        studio.take_view_sets(vec![(0, partial)]);
+        assert!(!studio.full_layers_still_in_view(&turned));
+
+        studio.clouds[0].detail_points = Some(Arc::clone(&loaded));
+        assert!(!studio.full_layers_still_in_view(&turned));
+        studio.clouds[0].compare_points = Some(loaded);
+        assert!(studio.full_layers_still_in_view(&turned));
+        studio.pan[0] += studio.viewport_size.width * 2.0;
+        assert!(!studio.full_layers_still_in_view(&studio.detail_view_now().unwrap()));
     }
 
     /// A window with one indexed scan of four points, and those points.
