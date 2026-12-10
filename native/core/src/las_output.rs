@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::sync::{Arc, OnceLock};
 
 use crate::LoadError;
@@ -79,7 +79,7 @@ fn check_io(error: &OnceLock<io::Error>) -> io::Result<()> {
 }
 
 pub(crate) struct LasOutput {
-    writer: las::Writer<LasFile>,
+    writer: las::Writer<BufWriter<LasFile>>,
     error: Arc<OnceLock<io::Error>>,
 }
 
@@ -93,7 +93,8 @@ impl LasOutput {
             length: 0,
         };
         let options = las::WriterOptions::default().with_laz_parallelism(las::LazParallelism::Yes);
-        let writer = las::Writer::with_options(target, header, options)?;
+        // las-rs writes uncompressed point records one field at a time.
+        let writer = las::Writer::with_options(BufWriter::new(target), header, options)?;
         let output = Self { writer, error };
         check_io(&output.error)?;
         Ok(output)
@@ -113,17 +114,22 @@ impl LasOutput {
             return Err(error.into());
         }
         check_io(&self.error)?;
-        if self.writer.header().number_of_points() == 0 {
-            return Ok(());
-        }
+        let empty = self.writer.header().number_of_points() == 0;
         // las-rs rounds the header outwards but records to the nearest grid.
         let bounds = self.writer.header().bounds();
         let grid = *self.writer.header().transforms();
         let stored = |coordinate, transform: las::Transform| -> Result<f64, las::Error> {
             Ok(transform.direct(transform.inverse(coordinate)?))
         };
-        let mut file = self.writer.into_inner()?.file;
+        let buffer = self.writer.into_inner()?;
+        let mut file = buffer
+            .into_inner()
+            .map_err(|error| error.into_error())?
+            .file;
         check_io(&self.error)?;
+        if empty {
+            return Ok(());
+        }
         let mut header = las::raw::Header::read_from(&mut file)?;
         header.min_x = stored(bounds.min.x, grid.x)?;
         header.max_x = stored(bounds.max.x, grid.x)?;
@@ -141,6 +147,22 @@ impl LasOutput {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn buffered_output_reports_write_errors_even_for_an_empty_cloud() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("previous.las");
+        std::fs::write(&path, b"prior").unwrap();
+        for points in [vec![], vec![las::Point::default()]] {
+            let result = LasOutput::new(File::open(&path).unwrap(), las::Header::default())
+                .and_then(|mut output| {
+                    output.write_points(&points)?;
+                    output.finish()
+                });
+            assert!(matches!(result, Err(LoadError::Io(_))), "{result:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"prior");
+        }
+    }
 
     #[test]
     fn failed_file_accepts_encoder_cleanup_and_keeps_the_first_error() {
