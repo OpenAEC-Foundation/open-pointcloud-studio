@@ -52,6 +52,7 @@ mod mesh_to_plans;
 mod mesh_wizard;
 mod native_api;
 mod native_chrome;
+mod online_copc;
 mod open_progress;
 mod opencad_properties;
 mod opencad_ribbon;
@@ -1939,6 +1940,7 @@ enum Message {
     ToggleFile,
     RibbonTabSelected(RibbonTab),
     FileAction(FileAction),
+    OnlineCopc(online_copc::Action),
     /// Show a page of the File view.
     FilePage(FilePage),
     /// Open a web page of the application in the browser of the system.
@@ -2432,6 +2434,7 @@ struct Studio {
     file_open: bool,
     /// The page the File view shows.
     file_page: FilePage,
+    online_copc: online_copc::Form,
     /// Which extensions are switched off, and which are installed.
     extensions: extensions::Extensions,
     /// The installed extensions, their runs and the dialogs about them.
@@ -3218,6 +3221,7 @@ impl Default for Studio {
             ribbon_tab: RibbonTab::Start,
             file_open: false,
             file_page: FilePage::default(),
+            online_copc: online_copc::Form::default(),
             extensions,
             extension_host,
             ui_theme: UiTheme::load(),
@@ -6966,6 +6970,7 @@ impl Studio {
                 self.view_controls_open = false;
             }
             Message::FileAction(action) => return self.file_action(action),
+            Message::OnlineCopc(action) => return self.update_online_copc(action),
             Message::FilePage(page) => self.file_page = page,
             Message::OpenUrl(url) => {
                 if let Err(error) = open::that(url) {

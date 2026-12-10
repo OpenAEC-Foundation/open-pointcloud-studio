@@ -37,6 +37,8 @@ Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en o
 
 ### Een uitsnede van een online COPC-scan openen
 
+Kies **Bestand → Online COPC openen…**, plak de HTTP(S)-URL en voer `xmin,ymin,xmax,ymax` in het coördinatenstelsel van de bron in. Kies **Uitsnede opslaan en openen…** en geef een nieuwe `.laz`-bestandsnaam op. Studio haalt met PDAL op het zoekpad de uitsnede op en opent het opgeslagen bestand als laag.
+
 Met PDAL kun je een rechthoek op volle puntdichtheid ophalen uit een online COPC-scan. De server moet HTTP-bytebereiken ondersteunen. PDAL schrijft de punten naar een lokaal LAZ-bestand dat je in Studio kunt openen. [PDAL COPC-lezer](https://pdal.io/en/stable/stages/readers.copc.html)
 
 ```sh
@@ -44,7 +46,15 @@ pdal translate https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz au
 open-pointcloud-studio autzen-window.laz
 ```
 
-Dit voorbeeld haalt 5.197 punten op uit een vlak van 100 × 100 voet in de openbare Autzen-scan in Oregon. Vul voor een eigen scan de URL en de grenzen in het coördinatenstelsel van de bron in. Het eerste paar bevat de kleinste en grootste X, het tweede de kleinste en grootste Y. Alle hoogtes tellen mee.
+Dit voorbeeld haalt 5.197 punten op uit een vlak van 100 × 100 voet in de openbare Autzen-scan in Oregon. Vul voor een eigen scan de URL en de grenzen in het coördinatenstelsel van de bron in. In de terminalopdracht bevat het eerste paar de kleinste en grootste X, het tweede de kleinste en grootste Y. Alle hoogtes tellen mee.
+
+**De oorspronkelijke Extra Bytes-veldtypen behouden.** Plak de link naar de AHN6-brontegel hieronder in het COPC-formulier en vul de grenzen `208440,474985,208450,474995` in (meters). PDAL 2.10.2 behield alle 2.715 punten in die uitsnede en hun meetwaarden. PDAL schreef de geschaalde 16-bits velden `Amplitude` en `Reflectance` als 64-bits kommagetallen. Daardoor groeide elk puntrecord van 42 naar 54 bytes. Download de brontegel en exporteer een doorsnede met Studio als je de oorspronkelijke veldtypen nodig hebt. [AHN6-brontegel, 354 MB](<https://fsn1.your-objectstorage.com/hwh-ahn/AHN6/01_LAZ/AHN6_2025_C_208000_474000.COPC.LAZ>)
+
+```sh
+open-pointcloud-studio --section AHN6_2025_C_208000_474000.COPC.LAZ 208440,474985,-50,208450,474995,300 ahn6-window.laz
+```
+
+Deze doorsnede beslaat hetzelfde XY-vlak en het volledige hoogtebereik van de tegel. De resulterende LAZ behoudt de puntrecords van 42 bytes, het coördinatenraster en de projectiegegevens.
 
 ### Een Studio-export delen als COPC
 
