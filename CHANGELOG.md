@@ -36,6 +36,7 @@ section its version and date.
 - Point clouds open again with Mesa OpenGL ES on Linux, where the viewport used to stop the application.
 - A managed session that is stopped saves every edited point layer as a recovery copy that can be opened after logging back in.
 - A model pane keeps its exact pan when you switch back to it.
+- Classic follows the system light or dark mode while it runs and uses the OpenAEC Blueprint styles and fonts. The native themes take their colours and fonts from the same Blueprint release.
 - The guides explain how to keep LAS Extra Bytes when merging, how to check a terrain mesh after deleting points and how saved photo windows reopen.
 
 ## 2026.48.0 - 2026-11-24
