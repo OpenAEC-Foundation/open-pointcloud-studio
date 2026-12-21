@@ -2392,6 +2392,8 @@ struct Studio {
     /// the frame of its turn: a turn of `section_rotation` about the
     /// vertical through the centre of the reference.
     section_reference_bounds: Option<Bounds>,
+    // Keep specified world coordinates exact; slider percentages can round at an inclusive face.
+    section_exact_bounds: Option<Bounds>,
     section_min_percent: [f64; 3],
     section_max_percent: [f64; 3],
     section_coordinate_inputs: [[String; 2]; 3],
@@ -3192,6 +3194,7 @@ impl Default for Studio {
             merge_dialog_pending: false,
             selection_bounds_pending: false,
             section_reference_bounds: None,
+            section_exact_bounds: None,
             section_min_percent: [0.0; 3],
             section_max_percent: [100.0; 3],
             section_coordinate_inputs: std::array::from_fn(|_| {
@@ -4866,17 +4869,7 @@ impl Studio {
                     }
                 } else if let Some(overall) = combined_bounds(&self.clouds) {
                     if let Some(section) = section_within_model(Bounds { min, max }, overall) {
-                        self.set_section_rotation_value(0.0);
-                        self.section_reference_bounds = Some(overall);
-                        for axis in 0..3 {
-                            let span = overall.max[axis] - overall.min[axis];
-                            if span > 0.0 {
-                                self.section_min_percent[axis] =
-                                    (section.min[axis] - overall.min[axis]) / span * 100.0;
-                                self.section_max_percent[axis] =
-                                    (section.max[axis] - overall.min[axis]) / span * 100.0;
-                            }
-                        }
+                        self.set_axis_aligned_section(section, overall);
                         self.section_enabled = true;
                         self.sync_section_coordinate_inputs();
                         self.revision += 1;
@@ -9222,6 +9215,7 @@ impl Studio {
                 if axis < 3 {
                     let upper = (self.section_max_percent[axis] - 0.000_001).max(0.0);
                     self.section_min_percent[axis] = f64::from(value).clamp(0.0, upper);
+                    self.update_exact_section_face(axis, true);
                     self.sync_section_coordinate_inputs();
                     self.revision += 1;
                     return self.schedule_detail();
@@ -9231,6 +9225,7 @@ impl Studio {
                 if axis < 3 {
                     let lower = (self.section_min_percent[axis] + 0.000_001).min(100.0);
                     self.section_max_percent[axis] = f64::from(value).clamp(lower, 100.0);
+                    self.update_exact_section_face(axis, false);
                     self.sync_section_coordinate_inputs();
                     self.revision += 1;
                     return self.schedule_detail();
@@ -9247,6 +9242,7 @@ impl Studio {
                         self.section_max_percent[axis] =
                             (self.section_max_percent[axis] + f64::from(delta)).clamp(lower, 100.0);
                     }
+                    self.update_exact_section_face(axis, is_min);
                     self.sync_section_coordinate_inputs();
                     self.revision += 1;
                     return self.schedule_detail();
@@ -9324,19 +9320,7 @@ impl Studio {
                         "Section limits must be ordered and inside the model bounds".into();
                     return Task::none();
                 };
-                for axis in 0..3 {
-                    let span = overall.max[axis] - overall.min[axis];
-                    if span > 0.0 {
-                        self.section_min_percent[axis] =
-                            ((section.min[axis] - overall.min[axis]) / span * 100.0)
-                                .clamp(0.0, 100.0);
-                        self.section_max_percent[axis] =
-                            ((section.max[axis] - overall.min[axis]) / span * 100.0)
-                                .clamp(0.0, 100.0);
-                    }
-                }
-                self.set_section_rotation_value(0.0);
-                self.section_reference_bounds = Some(overall);
+                self.set_axis_aligned_section(section, overall);
                 self.section_enabled = true;
                 self.sync_section_coordinate_inputs();
                 self.revision += 1;
@@ -9557,6 +9541,7 @@ impl Studio {
                 let Some(reference) = reference else {
                     return Task::none();
                 };
+                self.section_exact_bounds = None;
                 self.section_reference_bounds = Some(reference);
                 for axis in 0..3 {
                     let span = reference.max[axis] - reference.min[axis];
@@ -10109,6 +10094,9 @@ impl Studio {
 
     /// The section box as it is set, also while it is off.
     fn section_shape(&self) -> Option<OrientedBox> {
+        if let Some(bounds) = self.section_exact_bounds {
+            return Some(bounds.into());
+        }
         let reference = self
             .section_reference_bounds
             .or_else(|| section_frame_reference(&self.clouds, self.section_rotation))?;
@@ -10191,6 +10179,7 @@ impl Studio {
             }
         }
         self.section_reference_bounds = Some(reference);
+        self.section_exact_bounds = (rotation == 0.0).then_some(section.bounds);
         self.set_section_rotation_value(rotation);
         true
     }
@@ -10204,6 +10193,38 @@ impl Studio {
         self.place_section(OrientedBox::new(shape.bounds, degrees))
     }
 
+    fn set_axis_aligned_section(&mut self, bounds: Bounds, reference: Bounds) {
+        self.section_reference_bounds = Some(reference);
+        self.section_exact_bounds = Some(bounds);
+        self.set_section_rotation_value(0.0);
+        for axis in 0..3 {
+            let span = reference.max[axis] - reference.min[axis];
+            if span > 0.0 {
+                let percent = |value| (value - reference.min[axis]) / span * 100.0;
+                self.section_min_percent[axis] = percent(bounds.min[axis]);
+                self.section_max_percent[axis] = percent(bounds.max[axis]);
+            } else {
+                self.section_min_percent[axis] = 0.0;
+                self.section_max_percent[axis] = 100.0;
+            }
+        }
+    }
+
+    fn update_exact_section_face(&mut self, axis: usize, is_min: bool) {
+        if let (Some(bounds), Some(reference)) = (
+            &mut self.section_exact_bounds,
+            self.section_reference_bounds,
+        ) {
+            let (face, percent) = if is_min {
+                (&mut bounds.min, self.section_min_percent[axis])
+            } else {
+                (&mut bounds.max, self.section_max_percent[axis])
+            };
+            face[axis] =
+                reference.min[axis] + (reference.max[axis] - reference.min[axis]) * percent / 100.0;
+        }
+    }
+
     fn set_section_rotation_value(&mut self, rotation: f64) {
         self.section_rotation = rotation;
         self.section_rotation_input = format_rotation(rotation);
@@ -10212,6 +10233,7 @@ impl Studio {
     /// The reference of the section box for the clouds as they are now, in
     /// the frame of its turn: the box that a reset gives.
     fn reset_section_reference(&mut self) {
+        self.section_exact_bounds = None;
         self.section_reference_bounds =
             section_frame_reference(&self.clouds, self.section_rotation);
     }
@@ -16512,6 +16534,36 @@ mod section_box_tests {
         );
         assert_eq!(studio.preferences().cap_max_thickness, 0.35);
         assert!(studio.point_viewport().section_fill.is_none());
+    }
+
+    #[test]
+    fn exact_section_faces_survive_a_slider_change_on_another_axis() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("scan.xyz");
+        std::fs::write(&path, "1 0 0\n10 1 1\n20 2 3\n").unwrap();
+        let cloud = Arc::new(pointcloud_core::open(path, 3).unwrap());
+        let mut studio = Studio::default();
+        let _ = studio.update(Message::Loaded(Ok(cloud)));
+        let requested = Bounds {
+            min: [4., 0., 0.],
+            max: [10., 2., 3.],
+        };
+        let answer = send(
+            &mut studio,
+            native_api::ApiCommand::SetSection {
+                min: requested.min,
+                max: requested.max,
+                rotation: None,
+            },
+        );
+        assert_eq!(answer["ok"], true);
+        assert_eq!(studio.section_box().unwrap().bounds, requested);
+        let _ = studio.update(Message::SectionMax(1, 50.0));
+        let clipped = studio.section_box().unwrap().bounds;
+        assert_eq!(clipped.min, requested.min);
+        assert_eq!(clipped.max, [10., 1., 3.]);
+        let _ = studio.update(Message::ResetSectionBox);
+        assert_eq!(studio.section_box().unwrap().bounds.max, [20., 2., 3.]);
     }
 
     #[test]
