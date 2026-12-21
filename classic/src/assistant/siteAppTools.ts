@@ -112,7 +112,11 @@ const definitions: SiteAppToolDefinition[] = [
 
 type World = { x: number; y: number; z: number };
 const round = (value: number, digits = 3) => { const f = 10 ** digits; return Math.round(value * f) / f; };
-const toWorld = ([sx, sy, sz]: Vec3, [cx, cy, cz]: Vec3): World => ({ x: round(sx + cx), y: round(-sz + cy), z: round(sy + cz) });
+const worldCoordinates = ([sx, sy, sz]: Vec3, [cx, cy, cz]: Vec3): World => ({ x: sx + cx, y: cy - sz, z: sy + cz });
+const toWorld = (scene: Vec3, center: Vec3): World => {
+  const { x, y, z } = worldCoordinates(scene, center);
+  return { x: round(x), y: round(y), z: round(z) };
+};
 const toScene = ({ x, y, z }: World, [cx, cy, cz]: Vec3): Vec3 => [x - cx, z - cz, -(y - cy)];
 /** Large enough for "the whole cloud" along an axis, small enough for float32 in the shader. */
 const FAR = 1e7;
@@ -128,7 +132,7 @@ function cloudBounds(data: CloudData, version: number) {
   for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { const v = p[i + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
   if (p.length === 0) return null;
   // Scene z is -Y: its minimum is the maximum Y.
-  const a = toWorld(lo, data.center), b = toWorld(hi, data.center);
+  const a = worldCoordinates(lo, data.center), b = worldCoordinates(hi, data.center);
   const result = { min: { x: a.x, y: b.y, z: a.z }, max: { x: b.x, y: a.y, z: b.z } };
   boundsCache.set(data.positions, { version, ...result });
   return result;
@@ -182,7 +186,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     };
   };
   const clipInWorld = (box: PointcloudClipBox, center: Vec3) => {
-    const a = toWorld(box.min, center), b = toWorld(box.max, center);
+    const a = worldCoordinates(box.min, center), b = worldCoordinates(box.max, center);
     const clamp = (v: number) => Math.abs(v) > FAR / 2 ? null : v;
     return { min: { x: clamp(a.x), y: clamp(b.y), z: clamp(a.z) }, max: { x: clamp(b.x), y: clamp(a.y), z: clamp(b.z) } };
   };
@@ -294,9 +298,11 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     host.setClipBox({ min: [a[0], a[1], Math.min(a[2], b[2])], max: [b[0], b[1], Math.max(a[2], b[2])] });
     let inside = 0;
     for (const { data } of visible()) {
-      const lo = toScene(min, data.center), hi = toScene(max, data.center), p = data.positions;
-      const zLow = Math.min(lo[2], hi[2]), zHigh = Math.max(lo[2], hi[2]);
-      for (let i = 0; i < p.length; i += 3) if (p[i] >= lo[0] && p[i] <= hi[0] && p[i + 1] >= lo[1] && p[i + 1] <= hi[1] && p[i + 2] >= zLow && p[i + 2] <= zHigh) inside++;
+      const p = data.positions, [cx, cy, cz] = data.center;
+      for (let i = 0; i < p.length; i += 3) {
+        const x = p[i] + cx, y = cy - p[i + 2], z = p[i + 1] + cz;
+        if (x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z) inside++;
+      }
     }
     return { doorsnede: clipInWorld(host.state().clipBox!, center), puntenBinnen: inside };
   };

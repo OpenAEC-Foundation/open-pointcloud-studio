@@ -14,15 +14,15 @@ function entry(id: string, fileName: string, extra: Partial<PointcloudEntry> = {
   return { id, fileName, filePath: fileName, format: 'XYZ', totalPoints: 0, bounds: { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
     hasColor: false, hasIntensity: true, hasClassification: true, visible: true, indexingProgress: 1, indexingPhase: 'Ready', transformVersion: 0, ...extra };
 }
-function setup(withViewer = true) {
+function setup(withViewer = true, sample?: CloudData) {
   const center: Vec3 = [155000, 463000, 5];
   // A ground plane at Z 0 and a small "building" (class 6) up to Z 9.
   const points: [number, number, number, number?][] = [];
   for (let x = 0; x <= 10; x++) for (let y = 0; y <= 10; y++) points.push([155000 + x, 463000 + y, 0, 2]);
   points.push([155005, 463005, 9, 6], [155005, 463005.2, 6, 6]);
-  const data = new Map<string, CloudData>([['a', cloud(points, center)]]);
+  const data = new Map<string, CloudData>([['a', sample ?? cloud(points, center)]]);
   const state = {
-    pointclouds: [entry('a', 'terrein.xyz', { totalPoints: points.length }), entry('b', 'laden.las', { indexingProgress: 0.4, indexingPhase: 'Parsing' })],
+    pointclouds: [entry('a', 'terrein.xyz', { totalPoints: data.get('a')!.positions.length / 3 }), entry('b', 'laden.las', { indexingProgress: 0.4, indexingPhase: 'Parsing' })],
     activePointcloudId: 'a' as string | null, pointcloudColorMode: 'rgb' as PointcloudColorMode, pointcloudPointSize: 2, edlEnabled: true,
     clipBox: null as PointcloudClipBox | null,
   };
@@ -175,4 +175,16 @@ test('installs on a browser window, not under Tauri', () => {
   const tauri: { __OPDS_APP__?: unknown; __TAURI_INTERNALS__: object } = { __TAURI_INTERNALS__: {} };
   installSiteAppTools({} as PointcloudHost, tauri as never);
   assert.equal(tauri.__OPDS_APP__, undefined);
+});
+
+test('a section built from the reported extent includes its exact boundary points', async () => {
+  const center: Vec3 = [155000, 463000, 5];
+  const points: [number, number, number][] = [
+    [155000.0004, 462999.9996, 5.0004], [155001.0004, 463001.0004, 6.0004],
+  ];
+  const { app: tools } = setup(true, cloud(points, center));
+  const scene = await tools.run('pointcloud_stand') as { wolken: { begrenzing: { min: object; max: object } }[] };
+  const box = scene.wolken[0].begrenzing;
+  const section = await tools.run('pointcloud_doorsnede', { soort: 'box', ...box });
+  assert.deepEqual(section, { doorsnede: box, puntenBinnen: 2 });
 });
