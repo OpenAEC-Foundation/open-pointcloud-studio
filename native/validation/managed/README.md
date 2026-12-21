@@ -30,9 +30,10 @@ seconds. Mutating tools are never retried automatically.
 
 The probe covers environment settings, bearer authentication, refusal of browser
 Origins, session lifecycle, all tool names, open/save, screenshots, successful
-SIGTERM and unhealthy status after exit. It does not claim that unsaved point
-edits have a persistent recovery format or that browser-only SuperCloud route A
-has been implemented. This integration is the supported native route B.
+SIGTERM and unhealthy status after exit. It leaves an XYZ layer thinned to 500
+points in memory until SIGTERM, then compares its recovery copy with the exact
+expected set and checks that its source still contains all 1,000 points. This
+integration uses native route B.
 
 ## Combined MCP access-control regression
 

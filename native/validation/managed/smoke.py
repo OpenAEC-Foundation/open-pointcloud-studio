@@ -252,20 +252,38 @@ with tempfile.TemporaryDirectory(prefix="ops-managed-") as directory:
                 tool("screenshot", path=str((args.output / "managed-window.png").resolve()), window=True)
                 assert (args.output / "managed-window.png").stat().st_size > 1000
                 check_replaced_source(source, staged)
+                # Leave a separate open layer edited, without ever exporting it.
+                unsaved = work / "unsaved.xyz"
+                unsaved.write_bytes(source_bytes)
+                tool("open", path=str(unsaved))
+                tool("wait_until_idle", timeout_seconds=60)
+                layers = tool("stand")["result"]["clouds"]
+                tool("set_active", index=next(layer["index"] for layer in layers if layer["path"] == str(unsaved)))
+                tool("thin", percent=50)
+                tool("wait_until_idle", timeout_seconds=60)
                 # Exit while the usual 350 ms preference save is still queued.
                 tool("set_budget", points=2_700_000)
             assert request("DELETE", "/mcp")[0] == 200
             assert request("POST", "/mcp", {"jsonrpc": "2.0", "id": 999, "method": "ping"})[0] == 404
             window.send_signal(signal.SIGTERM)
             assert window.wait(timeout=30) == 0
-            if not args.paused_access:
+            recovered = list(work.glob("studio-recovery-*/*/*.recovered.xyz"))
+            recovered_points = 0
+            if args.paused_access:
+                assert not list(work.glob("studio-recovery-*"))
+            else:
+                assert len(recovered) == 1 and recovered[0].name == "unsaved.recovered.xyz", recovered
+                recovered_coordinates = xyz_coordinates(recovered[0])
+                assert recovered_coordinates == edited
+                recovered_points = len(recovered_coordinates)
+                assert unsaved.read_bytes() == source_bytes
                 settings = directory / "config/open-pointcloud-studio-native/settings.json"
                 assert json.loads(settings.read_bytes())["budget"] == 2_700_000
             assert request("GET", "/gezond")[0] == 503
             report = {"ok": True, "server": initialized["serverInfo"], "tool_count": len(definitions),
                       "open_save_points": open_save_points, "staged_version_points": staged_points,
                       "reopened_version_points": reopened_points, "mcp_paused": args.paused_access, "idle_rss_kib": idle_rss_kib, "unauthenticated_status": 401, "origin_status": 403,
-                      "health_after_window_exit": 503, "sigterm_exit": 0}
+                      "health_after_window_exit": 503, "sigterm_exit": 0, "recovered_points": recovered_points}
             (args.output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
             print(json.dumps(report))
         finally:

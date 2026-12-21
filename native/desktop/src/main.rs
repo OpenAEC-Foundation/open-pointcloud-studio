@@ -1378,7 +1378,7 @@ fn main() -> iced::Result {
             iced::Subscription::none()
         };
         let memory = iced::time::every(Duration::from_secs(2)).map(|_| Message::MemoryTick);
-        let shutdown = managed::shutdown().map(|()| Message::Exit);
+        let shutdown = managed::shutdown().map(|()| Message::ManagedShutdown);
         iced::Subscription::batch([keyboard, api, opened, walking, clock, memory, shutdown])
     })
     .default_font(fonts::REGULAR)
@@ -1944,6 +1944,7 @@ enum Message {
     /// Open a web page of the application in the browser of the system.
     OpenUrl(&'static str),
     Exit,
+    ManagedShutdown,
     ToggleRibbonPanel(&'static str),
     CloseRibbonPanel,
     ToggleViewControls,
@@ -6972,7 +6973,8 @@ impl Studio {
                     self.status = format!("Could not open {url}: {error}");
                 }
             }
-            Message::Exit => {
+            Message::Exit | Message::ManagedShutdown => {
+                let recover_edits = matches!(message, Message::ManagedShutdown);
                 self.flush_document_layout();
                 // A change of the Pointcloud to Drawing project that waits for its
                 // moment is written before the window goes.
@@ -6981,6 +6983,9 @@ impl Studio {
                     eprintln!("Could not save settings before exit: {error}");
                 }
                 self.stop_background_work();
+                if recover_edits {
+                    managed::recover_edited_layers(&self.clouds);
+                }
                 return iced::exit();
             }
             Message::ToggleRibbonPanel(id) => {

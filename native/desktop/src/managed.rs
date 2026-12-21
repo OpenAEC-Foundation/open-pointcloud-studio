@@ -97,6 +97,102 @@ pub(crate) fn file_dialog() -> rfd::AsyncFileDialog {
     }
 }
 
+/// A SIGTERM from the managed host is the last opportunity to save point edits.
+/// Each finished layer can be reopened even if a later layer fails to export.
+pub(super) fn recover_edited_layers(layers: &[crate::CloudEntry]) {
+    if !layers.iter().any(crate::CloudEntry::has_point_edits) {
+        return;
+    }
+    let folder = config().ok().and_then(|config| config.folder.as_deref());
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("studio-recovery-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let session = folder
+        .ok_or_else(|| std::io::Error::other("managed work folder is unset"))
+        .and_then(|folder| builder.tempdir_in(folder))
+        .or_else(|_| {
+            let config = crate::preferences::config_directory()
+                .ok_or_else(|| std::io::Error::other("no recovery directory available"))?;
+            std::fs::create_dir_all(&config)?;
+            builder.tempdir_in(config)
+        });
+    let directory = match session {
+        Ok(session) => session,
+        Err(error) => {
+            eprintln!("Could not create managed recovery directory: {error}");
+            return;
+        }
+    };
+    let mut saved = false;
+    for (index, entry) in layers
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.has_point_edits())
+    {
+        match recover_layer(entry, directory.path(), index + 1) {
+            Ok(()) => saved = true,
+            Err(error) => eprintln!("Could not recover {}: {error}", entry.cloud.path.display()),
+        }
+    }
+    if saved {
+        eprintln!("Recovered point edits in {}", directory.keep().display());
+    }
+}
+
+fn recover_layer(
+    entry: &crate::CloudEntry,
+    directory: &std::path::Path,
+    number: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source = &entry.cloud.path;
+    entry.cloud.validate_source()?;
+    let staging = tempfile::Builder::new()
+        .prefix(".partial-")
+        .tempdir_in(directory)?;
+    let format = crate::export_format_for_path(source).unwrap_or(crate::ExportFormat::Laz);
+    let name = source.file_stem().unwrap_or_default();
+    let mut filename = name.to_owned();
+    filename.push(".recovered.");
+    filename.push(format.extension());
+    // Leave room for the extension even if the source basename fills NAME_MAX.
+    if filename.as_encoded_bytes().len() > 255 {
+        filename = format!("recovered.{}", format.extension()).into();
+    }
+    let path = staging.path().join(filename);
+    if entry.remaining_count() == 0 {
+        std::fs::write(
+            staging.path().join("all-points-deleted.txt"),
+            format!(
+                "All {} points were deleted from {}.\n",
+                entry.cloud.total_points,
+                source.display()
+            ),
+        )?;
+    } else {
+        crate::export_edited_where(
+            &entry.cloud,
+            &path,
+            format,
+            entry.transform,
+            entry.colours.as_deref(),
+            entry.remaining_count(),
+            |ordinal, _| {
+                entry
+                    .deleted
+                    .as_ref()
+                    .is_none_or(|mask| !mask.contains(ordinal))
+            },
+        )?;
+    }
+    entry.cloud.validate_source()?;
+    std::fs::rename(staging.path(), directory.join(number.to_string()))?;
+    Ok(())
+}
+
 pub(crate) fn shutdown() -> iced::Subscription<()> {
     #[cfg(unix)]
     if config().is_ok_and(|config| config.enabled) {
