@@ -10,6 +10,7 @@
   "Choose a new filename to keep the existing file.": "Kies een nieuwe bestandsnaam om het bestaande bestand te behouden.",
   "Install PDAL with the COPC reader and put pdal on PATH.": "Installeer PDAL met de COPC-lezer en zet pdal op het zoekpad.",
   "Preparing the local COPC window…": "Lokale COPC-uitsnede voorbereiden…",
+  "The download was cancelled.": "Het downloaden is geannuleerd.",
   "Index size (minimum)": "Indexgrootte (minimum)",
   "File": "Bestand",
   "Download sample room scan ↗": "Voorbeeldscan van een kamer downloaden ↗",

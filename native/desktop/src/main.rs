@@ -6984,6 +6984,8 @@ impl Studio {
             }
             Message::Exit | Message::ManagedShutdown => {
                 let recover_edits = matches!(message, Message::ManagedShutdown);
+                // A COPC download must not leave PDAL running after the window.
+                self.online_copc.stop();
                 self.flush_document_layout();
                 // A change of the Pointcloud to Drawing project that waits for its
                 // moment is written before the window goes.

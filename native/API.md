@@ -1117,7 +1117,7 @@ Native pane layouts and source references are stored atomically in
 without explicit input files reopens its sources and restores the main-window
 pane tree, document looks, source affine edits/visibility and shared section.
 The file contains references and display state; unsaved point edits are not
-recovered from it. Unsupported or invalid files are preserved. On Linux/X11 a clean exit records each
+recovered from it. Unsupported or invalid files are preserved. On Linux/X11 and Windows a clean exit records each
 satellite's monitor, position, size and maximized state. Startup restores the
 window on the saved monitor when it is available. If the screen is missing or
 the placement is unknown, the pane tree returns to the main window with its
