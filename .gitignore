@@ -29,6 +29,7 @@ npm-debug.log*
 # Tauri
 src-tauri/target/
 classic/dist/
+classic/dist-platform/
 
 # TypeScript
 *.tsbuildinfo

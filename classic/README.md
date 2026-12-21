@@ -6,6 +6,10 @@ The original TypeScript frontend and Tauri backend source live in this directory
 
 The native replacement in `native/` is all Rust. Classic intentionally retains the old web frontend as an independent reference and usable old application.
 
+## Build the Classic frontend for a workspace
+
+From this directory, run `pnpm install --frozen-lockfile` and `pnpm build:platform`. Serve the contents of `dist-platform/` together under the workspace tool path, for example `/werkplek/app/pointcloud/`. The platform build uses relative asset URLs.
+
 ## Blueprint styles
 
 Classic follows the system light or dark preference. Its CSS and offline fonts
