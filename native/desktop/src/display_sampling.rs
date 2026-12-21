@@ -1,5 +1,51 @@
 //! Evenly thin the combined visible point stream to the viewport budget.
 
+use crate::selection::{ClassFilter, DeletionMask};
+use pointcloud_core::{IndexedPoint, Point, PointCloud};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Count the records available for drawing before distributing the viewport
+/// budget. Class and deletion checks only need the untransformed source data.
+pub(crate) fn visible_sample_len(
+    cloud: &PointCloud,
+    detail: Option<&[IndexedPoint]>,
+    deleted: Option<&DeletionMask>,
+    filter: ClassFilter,
+    cancel: Option<&AtomicBool>,
+) -> usize {
+    let len = detail.map_or_else(
+        || cloud.points.len().min(cloud.point_ordinals.len()),
+        <[_]>::len,
+    );
+    let all_classes = filter.all_classes_visible();
+    if deleted.is_none() && all_classes {
+        return len;
+    }
+    let visible = |point: &Point, ordinal: u64| {
+        (all_classes || filter.accepts_class(point))
+            && deleted.is_none_or(|mask| ordinal != u64::MAX && !mask.contains(ordinal))
+    };
+    (0..len)
+        .step_by(4096)
+        .take_while(|_| cancel.is_none_or(|flag| !flag.load(Ordering::Relaxed)))
+        .map(|start| {
+            let end = (start + 4096).min(len);
+            if let Some(detail) = detail {
+                detail[start..end]
+                    .iter()
+                    .filter(|record| visible(&record.point, record.ordinal))
+                    .count()
+            } else {
+                cloud.points[start..end]
+                    .iter()
+                    .zip(&cloud.point_ordinals[start..end])
+                    .filter(|(point, ordinal)| visible(point, **ordinal))
+                    .count()
+            }
+        })
+        .sum()
+}
+
 pub(crate) struct DisplaySampling {
     keep: usize,
     skip: usize,
