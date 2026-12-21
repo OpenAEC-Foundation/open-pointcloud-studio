@@ -2449,6 +2449,7 @@ mod tests {
         studio.clouds.push(CloudEntry {
             load_identity: Arc::clone(&cloud),
             las_grid: None,
+            las_preview_pending: false,
             index_import_id: None,
             cloud,
             transform: CloudTransform::default(),
