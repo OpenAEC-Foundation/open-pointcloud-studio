@@ -29,8 +29,8 @@ pub(crate) struct Runtime {
     pub active: String,
     pub outside_windows: HashSet<iced::window::Id>,
     pub native_windows: HashMap<u64, iced::window::Id>,
-    #[cfg(target_os = "linux")]
-    pub x11_windows: HashMap<u64, u32>,
+    #[cfg(any(target_os = "linux", windows))]
+    pub display_windows: HashMap<u64, super::display::NativeId>,
     pub grids: HashMap<u64, iced::widget::pane_grid::State<u64>>,
 }
 impl Runtime {
@@ -89,8 +89,8 @@ impl Runtime {
             snapshots,
             active,
             outside_windows: HashSet::new(),
-            #[cfg(target_os = "linux")]
-            x11_windows: HashMap::new(),
+            #[cfg(any(target_os = "linux", windows))]
+            display_windows: HashMap::new(),
             native_windows: studio
                 .main_window
                 .map(|id| HashMap::from([(0, id)]))
@@ -423,7 +423,7 @@ impl Runtime {
         let opened = opened.then(move |id| {
             if background {
                 iced::window::run_with_handle(id, |handle| {
-                    let _ = super::x11::open_in_background(handle);
+                    let _ = super::display::open_in_background(handle);
                 })
                 .then(move |()| {
                     iced::window::change_mode(id, iced::window::Mode::Windowed)
@@ -435,7 +435,13 @@ impl Runtime {
         });
         opened.then(move |id| {
             let position = if let Some(target) = target.clone() {
-                iced::window::get_scale_factor(id).then(move |factor| {
+                #[cfg(windows)]
+                let frame = iced::window::run_with_handle(id, move |handle| {
+                    super::display::restore(handle, &target);
+                })
+                .discard();
+                #[cfg(not(windows))]
+                let frame = iced::window::get_scale_factor(id).then(move |factor| {
                     let [x, y] = target.position;
                     let [w, h] = target.size;
                     let frame = Task::batch([
@@ -447,18 +453,19 @@ impl Runtime {
                     } else {
                         frame
                     }
-                })
+                });
+                frame
             } else {
                 Task::done(Message::Documents(super::Action::NativeFocused(id)))
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             let position = Task::batch([
                 position,
                 iced::window::run_with_handle(id, move |handle| {
-                    Message::Documents(super::Action::X11Window(
+                    Message::Documents(super::Action::DisplayWindow(
                         window,
                         id,
-                        super::x11::xid(handle),
+                        super::display::window_id(handle),
                     ))
                 }),
             ]);
@@ -476,8 +483,8 @@ impl Runtime {
             .into_iter()
             .filter_map(|id| self.native_windows.remove(&id))
             .collect();
-        #[cfg(target_os = "linux")]
-        self.x11_windows
+        #[cfg(any(target_os = "linux", windows))]
+        self.display_windows
             .retain(|logical, _| self.native_windows.contains_key(logical));
         self.outside_windows
             .retain(|native| self.native_windows.values().any(|id| id == native));

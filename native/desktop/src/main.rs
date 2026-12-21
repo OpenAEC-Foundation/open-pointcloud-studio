@@ -1407,14 +1407,14 @@ fn main() -> iced::Result {
             },
             Message::SyncWindowChrome,
         );
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         if startup_files.is_empty() && studio.document_persistence.has_saved_screen() {
             let open = open_window.then(|id| {
                 Task::batch([
                     Task::done(Message::NativeWindowOpened(id)),
                     iced::window::run_with_handle(id, |handle| {
                         Message::Documents(document_panes::Action::RestoreOnDisplay(
-                            document_panes::x11::xid(handle),
+                            document_panes::display::window_id(handle),
                         ))
                     }),
                 ])
