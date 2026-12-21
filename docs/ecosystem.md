@@ -2,7 +2,13 @@
 
 This is the record of issue [#33](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33): what Open Pointcloud Studio delivers for each system, the library and the service it offers besides the desktop application, how its MCP servers, its interface, its signatures and its cloud deployment stand, and for each requirement of the issue which check proves it and what is still open.
 
-The current verified stable release is [2026.48.0](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/tag/v2026.48.0), published on 25 November 2026.
+## Published evidence, checked 21 December 2026
+
+The latest verified stable release on 21 December was **v2026.52.0**. Its release runners downloaded the published files and verified Windows Authenticode signatures, macOS notarization on Intel and Apple silicon, and OpenPGP signatures on the Linux checksum manifest and both AppImages. The Linux runner also verified the published API image attestation. [Release](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/tag/v2026.52.0) · [Verification report](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/download/v2026.52.0/open-pointcloud-studio_2026.52.0_verification.md)
+
+On Linux amd64, the C11 example compiled against the published 2026.48.0 SDK ran unchanged with the 2026.52.0 library. Both libraries reported ABI 1.0, read the 1,000-point XYZ fixture, enforced the export limit and read all 500 exported LAZ points through the index. An independent laspy comparison found identical point records and coordinates in both output files.
+
+The compatibility workflow compiles the older SDK client once on each runner, swaps the shared library, checks the executable hash and verifies the reported library version. It also checks callback cancellation, retry, thread-local errors and export-limit rollback against the new library. [Platform results](https://github.com/boazeggs/open-pointcloud-studio/actions/runs/50898695289) · [Test script](https://github.com/boazeggs/open-pointcloud-studio/blob/5f997bc39ba55c647ab05bf69a9cf91eb4b96808/scripts/check-published-sdk-client.py)
 
 ## Published SDK compatibility, checked 26 November 2026
 
@@ -22,7 +28,7 @@ mkdir -p sample-output
 LD_LIBRARY_PATH="$PWD/lib" ./inspect sample-output
 ```
 
-The OpenAEC Installer update manifest includes minisign signatures for the Windows x64 installer and both Linux AppImages. The [command-line client check](#ai-assistant-clients) covers discovery, reading, thinning and undo. The desktop-client check, interactive confirmation, AWS deployment smoke test and full UI component parity remain open under [#33](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33). See the [versioned update manifest](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/download/v2026.48.0/latest.json).
+The OpenAEC Installer update manifest includes minisign signatures for the Windows x64 installer and both Linux AppImages. The [command-line client check](#ai-assistant-clients) covers discovery, reading, thinning and undo. On 25 November the desktop-client check, interactive confirmation, AWS deployment smoke test and full UI component parity were still open under [#33](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33). See the [versioned update manifest](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/download/v2026.48.0/latest.json).
 
 ## Published evidence, checked 5 November 2026
 
@@ -35,7 +41,7 @@ The [published verification record](https://github.com/OpenAEC-Foundation/open-p
 | Linux amd64/arm64 packages and SDK | Checksums and GitHub build attestations; OpenPGP manifest and both AppImages verified against fingerprint `13F6D414ADEE4ED4CD09AC60601D86C93C504D29` | OpenPGP covers the other packages through the signed manifest |
 | Linux runtime | Ubuntu 24.04 `.deb` installation and Ubuntu 22.04 extracted AppImage start | These are clean containers, not every desktop distribution |
 | Headless API image | Published digest `sha256:417e869953dac1584dbf185149cc15e69a1664326aa9a44f00e05c8108120a14`; attestation, pull and version passed | A local/container test does not establish deployment in AWS |
-| Claude clients, UI parity and AWS | Existing setup/contracts remain below | Live Claude Desktop/Code checks, full component parity and deployed AWS smoke evidence remain open |
+| Claude clients, UI parity and AWS | Existing setup/contracts remain below | On 5 November the Claude Desktop/Code checks, full component parity and deployed AWS smoke test were still open |
 
 Publication now requires all five platform signing proofs; draft-only warnings are not permission to publish. At the time of this check, updater minisign integration was tracked separately in #40.
 
@@ -67,7 +73,7 @@ The evidence of record comes from the published tag run of a release: its jobs, 
 
 ## Capability matrix
 
-The supported stable version is 2026.48.0. As of 27 November 2026, GitHub listed 19 published releases and marked none as a prerelease. The experimental ARM64 desktop and preview cloud API ship under the stable tag. Historical introduction versions are retained where established; “by 2026.45.1” identifies the verified delivery without claiming its earliest release. Release numbers follow [Releasing](../native/packaging/README.md#releasing).
+This matrix records the platforms and component revisions verified for 2026.48.0 in November. As of 27 November 2026, GitHub listed 19 published releases and marked none as a prerelease. The experimental ARM64 desktop and preview cloud API ship under the stable tag. Historical introduction versions are retained where established; “by 2026.45.1” identifies the verified delivery without claiming its earliest release. Release numbers follow [Releasing](../native/packaging/README.md#releasing).
 
 | Delivered as | System or runtime | Processors | Status | Version | Since | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -103,7 +109,7 @@ What is not delivered or does not apply, and why:
 
 ## Clean machines
 
-The following table preserves the 25 October 2026 test plan and results known at that time. Its “not run yet” entries are historical; the latest platform checks are recorded under [Published evidence for 2026.48.0](#published-evidence-checked-25-november-2026).
+The following table preserves the 25 October 2026 test plan and results known at that time. Its “not run yet” entries are historical. The latest platform checks are recorded under [Published evidence for 2026.52.0](#published-evidence-checked-21-december-2026).
 
 | Job | Machine | What it does | Result |
 | --- | --- | --- | --- |
@@ -130,7 +136,7 @@ Result:
 Date:
 ```
 
-The historical audit recorded no manual clean-desktop trial. The published automated checks above supplement that record; interactive installation and scan-opening trials on clean Windows, macOS and Linux desktops remain open.
+Later automated checks opened the 112,586-point PCL room scan with v2026.48.0 after a browser download on Windows 11 ARM64 (x64 emulation) and macOS, and after installing the DEB in Ubuntu 22.04 containers on amd64 and arm64. Manual first-install checks on clean end-user desktops remain open. [Windows 11 with Edge](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33#issuecomment-7260725272) · [macOS with Safari](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33#issuecomment-7259082790) · [Ubuntu 22.04](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33#issuecomment-7220877828)
 
 ## Library boundary
 
@@ -219,12 +225,14 @@ The connection is checked once with a desktop AI assistant client and once with 
 
 | Client | Configuration | Transport | `tools/list` | Read-only call | Destructive call | `undo_delete` | Result | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| a desktop AI assistant client | | | | | | | not done | |
-| a command-line AI assistant client | Project-local stdio entry and isolated test configuration | stdio | 170 distinct tools | `status` identified the 42-point fixture | `thin` with `percent=50` left 21 points | Restored all 42 | Data and undo verified. Interactive confirmation remains open | 25 November 2026 |
+| Claude Desktop | | | | | | | not done | |
+| Claude Code 2.1.332 | Project-local stdio entry and isolated test configuration | stdio | 170 distinct tools | `status` identified the 42-point fixture | `thin` with `percent=50` left 21 points | Restored all 42 | Read, edit, undo and per-call approval verified | 25–26 November 2026 |
 
 On Linux amd64 the official command-line client 2.1.332 connected to the checksum-verified 2026.48.0 release binary. The host tool catalogue matched the names in the release server’s `tools/list` response exactly. A separate Studio window loaded a synthetic 7 × 6 grid. The client executed `status → thin → status → undo_delete → status` against that window. The source file’s SHA-256 digest was identical before and after the sequence.
 
 The test used a loopback Messages API fixture to supply a fixed sequence of tool requests, with the three tools pre-authorized for this test. The client connected to the real Studio server and returned its tool results. An interactive approval by a user and a hosted model session were outside this run. The [client setup instructions](../native/MCP.md#starting-it-from-a-client) include the commands to register the server and check a scan.
+
+On 26 November the same Claude Code and Studio releases ran in the default permission mode. Declining the first thin request left 42 points. Approving it once left 21. The next request prompted again and was declined, leaving 21. Approving undo restored all 42. A script operated the terminal prompts and a local Messages API fixture supplied the requests. A separate Studio status call checked each result. The Claude Desktop application still needs its own test. [Permission test record](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33#issuecomment-7191761623)
 
 ## UI and the OpenAEC Style Repo
 
@@ -379,7 +387,7 @@ The [published matrix for v2026.48.0](https://github.com/OpenAEC-Foundation/open
 
 **2. The artifacts verified on clean machines, recorded for one release.**
 
-- Now: the jobs and the template of [Clean machines](#clean-machines). Nothing ran: release builds and windows are not made on the development machine.
+- The [clean machines record](#clean-machines) includes the automated installation and viewer checks and the template for the outstanding manual test.
 - CI: Packages `windows`, `verify-linux` and `verify-macos` in the release run; Release `verify-release` and `verification-record` in the tag run.
 - Open: Windows Sandbox or a clean virtual machine, switched on by the owner, and the check by hand on each system.
 
@@ -393,7 +401,7 @@ The [published matrix for v2026.48.0](https://github.com/OpenAEC-Foundation/open
 
 - Now: `native/sdk` with the header, the 15 functions of ABI 1.0, the four archives of the release in `expected-assets.sh`, the notes, `SHA256SUMS` and the attestations, and the local results of [Library boundary](#library-boundary).
 - CI: SDK `linux`, `windows`, `macos` and `macos-x86_64`; Release `publish` and `verify-release`.
-- Open: the owner confirms the names of the four archives and the signing secrets.
+- The four SDK archives were published. The [December release checks](#published-evidence-checked-21-december-2026) record the current evidence.
 
 **5. A headless API with its interface contract, authentication and errors, and a reproducible smoke test.**
 
@@ -411,7 +419,7 @@ The [published matrix for v2026.48.0](https://github.com/OpenAEC-Foundation/open
 
 - Now: configuration only, see [AI assistant clients](#ai-assistant-clients); no bundle, no connector.
 - CI: nothing; the client of CI is no assistant client.
-- Open: the desktop-client check and interactive approval of the command-line edit, recorded in the table.
+- The remaining client check is the Claude Desktop application. The table above records the completed CLI tests.
 
 **8. The UI and its relation to the current packages and tokens of the OpenAEC Style Repo, themes and component conventions.**
 
@@ -441,7 +449,7 @@ gh attestation verify "$file" --repo "$repo" \
 
 - Now: this document, and the verification record that the tag run attaches to its release.
 - CI: the tag run.
-- Open: the tag run, the links to it and to the record in this document, and the comment on the issue with the owner's go. After the tag run, 2, 7, 8 and 10 are expected to stay open.
+- The December release verification is linked above. Manual clean-machine tests, the Claude Desktop connection and the hosted AWS smoke test remain open on the [issue checklist](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33).
 
 ## Open items and deferred work
 
