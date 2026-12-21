@@ -10,6 +10,9 @@ import { SettingsDialog } from './components/SettingsDialog/SettingsDialog';
 import { AppMenu } from './components/dialogs/AppMenu/AppMenu';
 import { useAppStore } from './state/appStore';
 
+import { DocsOpenDialog } from './supercloud/DocsOpenDialog';
+import { getDocsHost, openDocsFile, type DocsHost } from './supercloud/docs';
+
 function App() {
   const rightPanelOpen = useAppStore((s) => s.rightPanelOpen);
   const toggleRightPanel = useAppStore((s) => s.toggleRightPanel);
@@ -18,6 +21,36 @@ function App() {
   const appMenuOpen = useAppStore((s) => s.appMenuOpen);
   const setAppMenuOpen = useAppStore((s) => s.setAppMenuOpen);
   const [showSettings, setShowSettings] = useState(false);
+
+  const [docsHost, setDocsHost] = useState(getDocsHost);
+  const [docsPickerOpen, setDocsPickerOpen] = useState(false);
+  const [docsError, setDocsError] = useState('');
+  const initialFile = useRef<{ host: DocsHost; id: string } | null>(null);
+  const showDocsPicker = useCallback(() => setDocsPickerOpen(true), []);
+
+  const openFromDocs = useCallback(async (host: DocsHost, id: string) => {
+    setDocsError('');
+    try {
+      await openDocsFile(host, id);
+    } catch (reason) {
+      setDocsError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    const connect = () => {
+      const host = getDocsHost();
+      setDocsHost(host);
+      const id = host?.initialFileId;
+      if (!host || !id) return;
+      if (initialFile.current?.host === host && initialFile.current.id === id) return;
+      initialFile.current = { host, id };
+      void openFromDocs(host, id);
+    };
+    window.addEventListener('openaec-host-ready', connect);
+    connect();
+    return () => window.removeEventListener('openaec-host-ready', connect);
+  }, [openFromDocs]);
 
   const handleBuildingsLoaded = useCallback((geometry: any, buildingCount: number) => {
     addBAG3DMeshToScene(geometry);
@@ -54,12 +87,13 @@ function App() {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
-        setAppMenuOpen(true);
+        if (docsHost) showDocsPicker();
+        else setAppMenuOpen(true);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [setAppMenuOpen]);
+  }, [docsHost, showDocsPicker, setAppMenuOpen]);
 
   // Block browser shortcuts in production
   useEffect(() => {
@@ -88,7 +122,7 @@ function App() {
       <MenuBar onSettingsClick={() => setShowSettings(true)} />
 
       {/* Ribbon */}
-      <Ribbon />
+      <Ribbon openDocs={docsHost ? showDocsPicker : undefined} />
 
       {/* Main Content Area */}
       <div className="flex flex-1 overflow-hidden">
@@ -149,7 +183,18 @@ function App() {
       <StatusBar />
 
       {/* App Menu (File backstage overlay) */}
-      <AppMenu isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
+      <AppMenu openDocs={docsHost ? showDocsPicker : undefined} isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
+
+      {docsHost && docsPickerOpen && (
+        <DocsOpenDialog host={docsHost} onClose={() => setDocsPickerOpen(false)}
+          onChoose={id => { setDocsPickerOpen(false); void openFromDocs(docsHost, id); }} />
+      )}
+      {docsError && (
+        <div role="alert" className="absolute bottom-8 left-4 z-50 rounded border border-cad-border bg-cad-surface p-3">
+          Could not open file from Docs: {docsError}
+          <button type="button" className="ml-3 underline" onClick={() => setDocsError('')}>Dismiss</button>
+        </div>
+      )}
 
       {/* Settings Dialog */}
       {showSettings && (

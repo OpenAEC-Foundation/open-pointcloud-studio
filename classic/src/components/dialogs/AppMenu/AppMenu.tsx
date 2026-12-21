@@ -7,6 +7,7 @@ type AppMenuView = 'none' | 'import' | 'export' | 'about';
 
 interface AppMenuProps {
   isOpen: boolean;
+  openDocs?: () => void;
   onClose: () => void;
 }
 
@@ -39,11 +40,11 @@ function AppMenuItem({ icon, label, shortcut, onClick, active, disabled }: AppMe
   );
 }
 
-export function AppMenu({ isOpen, onClose }: AppMenuProps) {
+export function AppMenu({ isOpen, onClose, openDocs }: AppMenuProps) {
   const [activeView, setActiveView] = useState<AppMenuView>('none');
   const activePointcloudId = useAppStore((s) => s.activePointcloudId);
   const hasActivePointcloud = !!activePointcloudId;
-  const actions = useRibbonActions();
+  const actions = useRibbonActions(openDocs);
 
   if (!isOpen) return null;
 

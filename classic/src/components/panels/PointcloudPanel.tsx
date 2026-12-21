@@ -94,6 +94,7 @@ function PointcloudPanelInner() {
                 {pc.visible ? <Eye size={12} /> : <EyeOff size={12} />}
               </button>
               <span className="flex-1 truncate">{pc.fileName}</span>
+              {pc.docs?.readOnly && <span className="text-cad-text-muted">Read-only</span>}
               {isLoading ? (
                 <span className="text-yellow-400 text-[10px]">{pc.indexingPhase}</span>
               ) : (

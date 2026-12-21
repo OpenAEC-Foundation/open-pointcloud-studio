@@ -13,6 +13,7 @@ export interface PointcloudEntry {
   id: string;
   fileName: string;
   filePath: string;
+  docs?: { id: string; version: string | number; readOnly: boolean };
   format: string;
   totalPoints: number;
   bounds: {

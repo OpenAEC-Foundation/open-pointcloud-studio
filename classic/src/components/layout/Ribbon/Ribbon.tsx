@@ -10,7 +10,7 @@ import './Ribbon.css';
 
 type RibbonTab = 'home' | 'edit' | 'tools';
 
-export const Ribbon = memo(function Ribbon() {
+export const Ribbon = memo(function Ribbon({ openDocs }: { openDocs?: () => void }) {
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
   const colorMode = useAppStore((s) => s.pointcloudColorMode);
   const setColorMode = useAppStore((s) => s.setPointcloudColorMode);
@@ -32,7 +32,7 @@ export const Ribbon = memo(function Ribbon() {
   const totalSelected = Object.values(selectedPointIndices).reduce((sum, arr) => sum + arr.length, 0);
   const hasActivePointcloud = !!activePointcloudId;
 
-  const actions = useRibbonActions();
+  const actions = useRibbonActions(openDocs);
 
   return (
     <>
