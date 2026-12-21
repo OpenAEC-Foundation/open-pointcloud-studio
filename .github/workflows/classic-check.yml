@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'classic/**'
+      - 'blueprint.lock'
+      - 'scripts/check-blueprint.sh'
       - 'native/packaging/*version*'
       - '.github/workflows/classic-check.yml'
   workflow_dispatch:
@@ -14,13 +16,16 @@ jobs:
     defaults:
       run:
         working-directory: classic
-    env:
-      # The pinned public UI dependency must not need an SSH account.
-      GIT_CONFIG_COUNT: '1'
-      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
-      GIT_CONFIG_VALUE_0: ssh://git@github.com/
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request checkout is the test merge. Its first parent is the base.
+          fetch-depth: 2
+      - name: Verify the vendored Blueprint files
+        shell: bash
+        env:
+          BLUEPRINT_BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: bash ../scripts/check-blueprint.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

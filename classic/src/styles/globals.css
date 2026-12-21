@@ -17,16 +17,10 @@
   --color-cad-dropdown: var(--oaec-bg-lighter);
 }
 
-/* ============================================================================
-   Theme: single OpenAEC theme via @openaec/ui — geen alternatieven meer
-   ============================================================================ */
-
-:root,
-[data-theme="light"] {
+:root {
   font-family: var(--oaec-font-family);
   line-height: 1.5;
   font-weight: var(--oaec-weight-normal);
-  color-scheme: dark; /* OpenAEC's "light" theme uses a dark palette — name is their convention */
   color: var(--oaec-text);
   background-color: var(--oaec-bg);
 

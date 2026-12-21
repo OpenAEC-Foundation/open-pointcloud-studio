@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@openaec/ui-react':
+        specifier: file:vendor/ui-react
+        version: file:vendor/ui-react(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@tailwindcss/postcss':
         specifier: ^4.2.1
         version: 4.3.3
@@ -373,6 +376,12 @@ packages:
     cpu: [x64]
     os: [linux]
     libc: [glibc]
+
+  '@openaec/ui-react@file:vendor/ui-react':
+    resolution: {directory: vendor/ui-react, type: directory}
+    peerDependencies:
+      react: '>=18'
+      react-dom: '>=18'
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     resolution: {integrity: sha512-FrJibrAk6v29eabIPgcTUMPXiEz8ssrAk7TXxsiZzww9UTQ1Z5KAbFJs+Z0Ez+VZTYgnE5IQJqBcoSiMebtPHA==}
@@ -1409,6 +1418,11 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
+
+  '@openaec/ui-react@file:vendor/ui-react(react-dom@19.3.0(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
+      react-dom: 19.3.0(react@19.3.0)
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     optional: true
