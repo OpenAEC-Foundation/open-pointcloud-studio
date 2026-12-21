@@ -193,8 +193,8 @@ impl Snapshot {
     }
     fn pan_at_size(&self, size: Size) -> [f32; 2] {
         [
-            self.pan[0] * size.width.max(1.) / self.reference_size.width.max(1.),
-            self.pan[1] * size.height.max(1.) / self.reference_size.height.max(1.),
+            self.pan[0] * (size.width.max(1.) / self.reference_size.width.max(1.)),
+            self.pan[1] * (size.height.max(1.) / self.reference_size.height.max(1.)),
         ]
     }
     pub fn sync_viewport(&self, studio: &mut Studio) {
@@ -397,6 +397,23 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restoring_the_same_pane_preserves_fractional_camera_pan() {
+        let size = Size::new(719.5, 673.5);
+        let pan = [0.1, -0.1];
+        let mut studio = Studio {
+            pan,
+            viewport_size: size,
+            ..Studio::default()
+        };
+        let mut snapshot = Snapshot::capture(TabId::Model, &studio);
+        snapshot.capture_camera(&studio);
+        snapshot.bounds.set(Some(Rectangle::with_size(size)));
+        studio.pan = [0., 0.];
+        snapshot.restore_camera(&mut studio);
+        assert_eq!(studio.pan, pan);
+    }
+
     #[test]
     fn camera_pan_keeps_its_position_when_pane_aspect_changes() {
         let mut studio = Studio {
