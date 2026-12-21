@@ -580,7 +580,7 @@ fn table() -> Vec<Tool> {
             required("strength", number_in("Strength from 0 to 5; 1 is the default", 0.0, 5.0)),
         ]),
         tool("set_budget", Command, "Sets how many points the viewport draws at most.", vec![
-            required("points", integer_in("Point budget, from 1000 to 50000000", u64::from(crate::MIN_POINT_BUDGET), u64::from(crate::MAX_POINT_BUDGET))),
+            required("points", integer_in("Maximum number of points to display", u64::from(crate::MIN_POINT_BUDGET), u64::from(crate::MAX_POINT_BUDGET))),
         ]),
         tool("set_section", Command, "Switches on a section box that clips the view, exports, selections and drawings. Without rotation it is an axis-aligned box inside the model bounds; with rotation it is the box min..max turned that many degrees about the vertical through its centre, so that it can follow walls at an angle to the axes. status.result.section reports min, max and rotation.", vec![
             required("min", xyz("Lowest corner [x, y, z] in scene coordinates, before the turn")),

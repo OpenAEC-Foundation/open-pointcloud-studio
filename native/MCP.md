@@ -235,7 +235,7 @@ follows when that view is restored.
 | `set_point_size` | `size` (0.1–20 pixels) | Point size |
 | `set_eye_dome` | `enabled` | Eye-dome shading on or off |
 | `set_eye_dome_strength` | `strength` (0–5) | Eye-dome strength |
-| `set_budget` | `points` (1,000–50,000,000) | Point budget of the viewport |
+| `set_budget` | `points` (1,000–100,000,000) | Point budget of the viewport |
 | `set_section` | `min`, `max`, optional `rotation` | Switches on a section box; `rotation` turns it that many degrees about the vertical through its centre |
 | `clear_section` | — | Switches the section box off |
 | `set_section_fill` | at least one of `fill_cut`, `color` (`#rrggbb`), `max_thickness` (maximum wall thickness, 0.01–2 m) | Fills the cut of a mesh by the section box between two opposite faces; a single surface gets no fill |
