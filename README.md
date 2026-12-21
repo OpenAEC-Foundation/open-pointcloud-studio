@@ -77,6 +77,8 @@ The disk image carries the same note as `First start.txt`. The `.tar.gz` holds t
 
 Linux needs a C library of version 2.35 or newer and the C++ runtime of GCC 12 or newer (`libstdc++.so.6` with `GLIBCXX_3.4.30`, which Open CAD Studio uses): Ubuntu 22.04, Debian 12, Fedora 36 or later have both. It also needs X11 or Wayland, and a Vulkan driver or OpenGL ES 3 through EGL. File dialogs use the desktop portal, or `zenity` where there is none.
 
+If Studio exits when you open a scan and the error mentions `textureLoad` and `GLSL`, start it with `WGPU_BACKEND=vulkan open-pointcloud-studio`. This issue affects Mesa OpenGL ES in v2026.48.0. On Debian and Ubuntu, the `mesa-vulkan-drivers` package provides a Vulkan software renderer for systems without GPU acceleration.
+
 The `.deb` installs the application as `/usr/bin/open-pointcloud-studio` with a menu entry, its icon and the libraries it needs, puts Open CAD Studio in `/usr/lib/open-pointcloud-studio`, and offers the application for E57, LAS, LAZ, PLY, PCD, PTX and PTS files and scan project files:
 
 ```bash
