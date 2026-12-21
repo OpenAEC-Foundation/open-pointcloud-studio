@@ -419,7 +419,7 @@ fn table() -> Vec<Tool> {
             optional("max_edge", integer_in("Longest edge of the image in pixels, from 16 to 8192; default 1920. A larger viewport is scaled down", 16, 8192)),
             optional("window", boolean("true for the whole window as the application draws it, with ribbon, panels and status bar, also while the File view, Settings, the Pointcloud to Drawing wizard or the card of Mesh Pointcloud covers the model; view is then window")),
         ]),
-        tool("open", Command, "Opens in the window a point cloud or mesh file (LAS, LAZ, E57, PLY, PCD, PTX, XYZ, ASC, TXT, CSV, PTS, OBJ, OFF, STL or DXF), every supported file directly inside a folder, or the scans a scan project file (.rcp) lists. Answers once the folder or project file has been read, with the accepted files, missing and already open scans and the import ids; loading continues in the background, so call wait_until_idle before using the new layers.", vec![
+        tool("open", Command, "Opens in the window a point cloud or mesh file (LAS, LAZ, E57, PLY, PCD, PTX, XYZ, ASC, TXT, CSV, PTS, OBJ, OFF, STL, GLB or DXF), every supported file directly inside a folder, or the scans a scan project file (.rcp) lists. Answers once the folder or project file has been read, with the accepted files, missing and already open scans and the import ids; loading continues in the background, so call wait_until_idle before using the new layers.", vec![
             required("path", path("Absolute path of a file, folder or scan project file")),
         ]),
         tool("cancel_import", Command, "Cancels a running full-stream import; no partial layer is added.", vec![

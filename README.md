@@ -315,7 +315,7 @@ The [user guide](docs/guide.md) has the detail of every heading below.
 | OBJ | yes | yes | Mesh with colours and normals; material colours are read, texture images are not. `--texture-mesh` writes an OBJ with UV coordinates, MTL and PNG atlas from measured mesh vertex colours. Detected faces are written as OBJ too, with one group per face |
 | PLY as mesh | yes | yes | Shown as faces. Written as binary PLY with double coordinates, and with colours and normals where the mesh has them |
 | STL | yes | yes | Shown as faces. Written as binary STL: triangles only, without colours. A mesh more than 2,048 m from zero is written relative to a whole-metre origin that the file header names |
-| GLB (binary glTF) | no | yes | Triangle meshes in metres, with Y up and per-vertex colours and normals where available |
+| GLB (binary glTF) | yes, in the native app | yes | Embedded static triangle meshes in metres. Opening a scene applies node transforms and preserves vertex colours and normals. |
 | OFF | yes | no | Shown as faces; can be saved as OBJ, PLY, STL, GLB, DXF, DWG or IFC |
 | DXF | yes | yes, as a drawing and as 3D geometry | Read: ASCII DXF only. POINT entities open as points, 3DFACE entities as faces that can be saved as a mesh; other entities are skipped. Written: the 2D drawing of a section box, with points, filled regions, outlines and a line of text; and in 3D, in metres, detected faces as polyface meshes and a mesh as `MESH` entities, without ACIS solids. Not a format of the point exports |
 | DWG | no | yes, as a drawing and as 3D geometry | The 2D drawing of a section box, as for DXF, in the versions R2004 to R2018; detected faces and meshes in 3D as for DXF, in version R2013. DWG files are not opened |

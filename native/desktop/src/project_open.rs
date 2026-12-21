@@ -14,9 +14,9 @@ use std::str::Chars;
 use flate2::read::DeflateDecoder;
 
 /// Extensions of the point-cloud and mesh files the application opens.
-pub const SCAN_EXTENSIONS: [&str; 15] = [
+pub const SCAN_EXTENSIONS: [&str; 16] = [
     "las", "laz", "ply", "xyz", "csv", "asc", "txt", "pts", "ptx", "pcd", "obj", "off", "stl",
-    "dxf", "e57",
+    "dxf", "e57", "glb",
 ];
 
 /// Extension of a scan project file: a ZIP container whose XML document lists
