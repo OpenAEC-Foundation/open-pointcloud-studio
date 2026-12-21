@@ -82,14 +82,24 @@ Folders and project files are read in the background, which keeps the window res
 
 ### Open part of an online COPC survey
 
-With PDAL installed, you can use HTTP range requests to fetch a rectangle at full point density. PDAL writes a local LAZ file that you can open, measure and index in Studio. The server hosting the COPC file must support byte ranges. [PDAL COPC reader](https://pdal.io/en/stable/stages/readers.copc.html)
+In **File → Open online COPC…**, paste the HTTP(S) survey URL. Enter `xmin,ymin,xmax,ymax` in the source coordinate system and choose **Save window and open…**. Select a new `.laz` file. Studio uses PDAL on your PATH to fetch the window and opens the saved scan as a layer.
+
+The same operation is available from the terminal. The server hosting the COPC file must support byte ranges. [PDAL COPC reader](https://pdal.io/en/stable/stages/readers.copc.html)
 
 ```sh
 pdal translate https://s3.amazonaws.com/hobu-lidar/autzen-classified.copc.laz autzen-window.laz --reader=readers.copc --readers.copc.bounds="([637200,637300],[851150,851250])" --writers.las.forward=all --writers.las.extra_dims=all
 open-pointcloud-studio autzen-window.laz
 ```
 
-The example selects a 100 × 100 ft rectangle from the public Autzen survey in Oregon. The four numbers are the minimum and maximum X, followed by the minimum and maximum Y, in the source coordinate system. All elevations are included. The selection contains 5,197 points. Use your survey’s URL, coordinate units and bounds for your own data. The writer options carry the source header settings and extra point dimensions into the local LAS/LAZ file. [PDAL LAS writer options](https://pdal.io/en/stable/stages/writers.las.html)
+The example selects a 100 × 100 ft rectangle from the public Autzen survey in Oregon. In the terminal command, the four numbers are the minimum and maximum X, followed by the minimum and maximum Y, in the source coordinate system. All elevations are included. The selection contains 5,197 points. Use your survey’s URL, coordinate units and bounds for your own data. The writer options carry the source header settings and extra point dimensions into the local LAS/LAZ file. [PDAL LAS writer options](https://pdal.io/en/stable/stages/writers.las.html)
+
+**Keeping the original Extra Bytes types.** For a Dutch example, paste the AHN6 source tile link below into the COPC form and enter the bounds `208440,474985,208450,474995` (metres). PDAL 2.10.2 preserved all 2,715 points in the window and their measurement values. It wrote the scaled 16-bit `Amplitude` and `Reflectance` fields as 64-bit floats, increasing each record from 42 to 54 bytes. To keep the original field types, download the source tile and use Studio’s section export. [AHN6 source tile, 354 MB](<https://fsn1.your-objectstorage.com/hwh-ahn/AHN6/01_LAZ/AHN6_2025_C_208000_474000.COPC.LAZ>)
+
+```sh
+open-pointcloud-studio --section AHN6_2025_C_208000_474000.COPC.LAZ 208440,474985,-50,208450,474995,300 ahn6-window.laz
+```
+
+This section covers the same XY window and the full height of the tile. The resulting LAZ preserves the 42-byte point records, the coordinate grid and the projection metadata.
 
 ### Share a Studio export as COPC
 

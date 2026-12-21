@@ -260,6 +260,7 @@ impl Studio {
         let tasks = vec![
             page(FilePage::New, FilePage::New.label()),
             action(key("Import point cloud"), FileAction::Import, true),
+            page(FilePage::Open, key("Open online COPC…")),
             action(key("Open scan folder"), FileAction::ImportFolder, true),
             action(key("Drawing (DXF/DWG)…"), FileAction::OpenDrawing, true),
             action(
@@ -415,6 +416,8 @@ impl Studio {
                     true,
                 ),
             ]),
+            Space::new(Fill, 12),
+            self.copc_form(),
         ]
         .width(Fill)
         .into()

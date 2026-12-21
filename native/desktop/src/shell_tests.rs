@@ -668,22 +668,22 @@ fn shared_backstage_nav_keeps_page_rhythm_and_selected_marker() {
     };
     studio.file_page = crate::file_view::FilePage::Extensions;
     // New, the direct file and export entries and All export options… are
-    // eleven rows of 40 px from y 74; under the rule follow Workspace at 535,
-    // Extensions at 575 and About at 615, all above the footer at this height.
+    // twelve rows of 40 px from y 74; under the rule follow Workspace at 575,
+    // Extensions at 615 and About at 655, all above the footer at this height.
     for theme in [UiTheme::Light, UiTheme::Forge] {
         studio.ui_theme = theme;
         let picture = crate::test_render::render_window(&studio, iced::Size::new(1280.0, 900.0));
         let accent = theme.colors().accent;
         assert!(
-            picture.is(1, 595, accent),
+            picture.is(1, 635, accent),
             "{} selected marker",
             theme.key()
         );
-        assert!(!picture.is(1, 555, accent), "{} row above", theme.key());
-        assert!(!picture.is(1, 635, accent), "{} row below", theme.key());
+        assert!(!picture.is(1, 595, accent), "{} row above", theme.key());
+        assert!(!picture.is(1, 675, accent), "{} row below", theme.key());
         assert_ne!(
-            picture.rgb(259, 595),
-            picture.rgb(260, 595),
+            picture.rgb(259, 635),
+            picture.rgb(260, 635),
             "{} 260 px edge",
             theme.key()
         );
