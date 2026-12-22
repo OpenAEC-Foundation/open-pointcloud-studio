@@ -52,6 +52,12 @@ pub const MODES: &[Mode] = &[
         ),
     },
     Mode {
+        flag: "--scan-project",
+        short: None,
+        arguments: "OUTPUT.ifcx SCAN [SCAN ...]",
+        description: key("Creates an IFCX project with relative scan paths and SHA-256 checksums."),
+    },
+    Mode {
         flag: "--list-scans",
         short: None,
         arguments: "PATH [PATH ...]",

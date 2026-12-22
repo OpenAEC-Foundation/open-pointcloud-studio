@@ -387,7 +387,8 @@ The first argument chooses a mode. Without one, the arguments are files, folders
 | `--api-port PORT [INPUT ...]` | Opens the window with its command API on a fixed port |
 | `--mcp` | Serves the commands as MCP tools on standard input and output, without a window of its own |
 | `--mcp-http` | Serves the desktop MCP tools over authenticated HTTP using the configured environment |
-| `--list-scans PATH [PATH ...]` | Prints the scan files found in files, folders and scan project files |
+| `--scan-project OUTPUT.ifcx SCAN [SCAN ...]` | Creates a new IFCX scan manifest. Keep the sources beside or below the manifest. Each reference records a relative path and a SHA-256 checksum. Existing files are never replaced. |
+| `--list-scans PATH [PATH ...]` | Prints the scan files found in files, folders and scan project files. For an IFCX scan manifest, verifies every referenced file before listing its scans. This reads scan references only |
 | `--index INPUT` | Builds the index of a scan and keeps it for later |
 | `--scans INPUT` | Prints the scanner positions stored in a scan |
 | `--apply-registration INPUT MATRIX.json OUTPUT.e57` | Applies a saved registration to a full scan with its stations and photos |

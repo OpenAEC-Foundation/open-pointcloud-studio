@@ -34,6 +34,7 @@ mod file_view;
 mod fonts;
 mod gpu_viewport;
 mod i18n;
+mod ifcx_scans;
 mod index_jobs;
 mod job_scene;
 mod kept_slabs;
@@ -890,13 +891,35 @@ fn main() -> iced::Result {
         );
         return Ok(());
     }
+    if first.as_deref() == Some(OsStr::new("--scan-project")) {
+        let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
+        let outcome = match paths.as_slice() {
+            [project, scans @ ..] if !scans.is_empty() => {
+                let timestamp = bcf::timestamp(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs(),
+                );
+                ifcx_scans::create(project, scans, &timestamp)
+                    .map(|()| None)
+                    .map_err(|e| (1, format!("Cannot create {}: {e}", project.display())))
+            }
+            _ => Err((2, String::new())),
+        };
+        cli::finish(
+            outcome,
+            "Usage: open-pointcloud-studio --scan-project OUTPUT.ifcx SCAN [SCAN ...]",
+        );
+        return Ok(());
+    }
     if first.as_deref() == Some(OsStr::new("--list-scans")) {
         let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
         if paths.is_empty() {
             eprintln!("Usage: open-pointcloud-studio --list-scans PATH [PATH ...]");
             std::process::exit(2);
         }
-        let expansion = project_open::expand(&paths, &[]);
+        let expansion = project_open::list(&paths);
         for file in &expansion.files {
             println!("{}", file.display());
         }

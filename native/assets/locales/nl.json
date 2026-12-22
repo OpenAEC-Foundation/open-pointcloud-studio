@@ -344,6 +344,7 @@
   "Opens the window with the scans, scan folders and scan project files given.": "Opent het venster met de opgegeven scans, scanmappen en scanprojectbestanden.",
   "Opens the window with its local command API on a fixed port.": "Opent het venster met de lokale commando-API op een vaste poort.",
   "Serves the commands as MCP tools on standard input and output, without a window of its own.": "Biedt de commando's als MCP-tools aan via standaardinvoer en -uitvoer, zonder eigen venster.",
+  "Creates an IFCX project with relative scan paths and SHA-256 checksums.": "Maakt een IFCX-project met relatieve scanpaden en SHA-256-controlesommen.",
   "Prints the scan files found in files, folders and scan project files.": "Toont de scanbestanden die in bestanden, mappen en scanprojectbestanden zijn gevonden.",
   "Builds the octree index of a scan and keeps it in the cache.": "Bouwt de octree-index van een scan en bewaart die in de cache.",
   "Prints the scanner positions stored in a scan.": "Toont de scanposities die in een scan zijn opgeslagen.",

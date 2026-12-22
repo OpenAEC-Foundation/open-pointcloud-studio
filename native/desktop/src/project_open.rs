@@ -132,6 +132,15 @@ fn counted(count: usize, noun: &str) -> String {
 /// project file in the order it lists them. A file reached twice is listed
 /// once, and files in `already_open` are left out.
 pub fn expand(paths: &[PathBuf], already_open: &[PathBuf]) -> Expansion {
+    expand_inputs(paths, already_open, false)
+}
+
+/// The CLI can also inspect the scan references of an IFCX project without opening it for editing.
+pub fn list(paths: &[PathBuf]) -> Expansion {
+    expand_inputs(paths, &[], true)
+}
+
+fn expand_inputs(paths: &[PathBuf], already_open: &[PathBuf], list_ifcx: bool) -> Expansion {
     let mut expansion = Expansion::default();
     let mut seen = HashSet::new();
     let mut listings = Listings::default();
@@ -146,6 +155,10 @@ pub fn expand(paths: &[PathBuf], already_open: &[PathBuf]) -> Expansion {
                     expansion.missing_names.extend(missing);
                     files
                 })
+            }
+            Ok(_) if list_ifcx && has_extension(path, &["ifcx"]) => {
+                crate::ifcx_scans::verified_files(path)
+                    .map_err(|e| format!("Cannot list {}: {e}", path.display()))
             }
             Ok(_) if is_scan_file(path) => Ok(vec![path.clone()]),
             Ok(_) => Err(format!("{} is not a supported scan file", path.display())),
@@ -175,7 +188,7 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         })
 }
 
-fn is_scan_file(path: &Path) -> bool {
+pub(crate) fn is_scan_file(path: &Path) -> bool {
     has_extension(path, &SCAN_EXTENSIONS)
 }
 
