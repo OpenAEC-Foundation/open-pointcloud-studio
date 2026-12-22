@@ -86,6 +86,7 @@ pub const DESTRUCTIVE: &[&str] = &[
     "delete_camera_view",
     "delete_annotation",
     "export_bcf",
+    "save_project",
     "mesh",
     "export_mesh",
     "detect_faces",
@@ -419,8 +420,11 @@ fn table() -> Vec<Tool> {
             optional("max_edge", integer_in("Longest edge of the image in pixels, from 16 to 8192; default 1920. A larger viewport is scaled down", 16, 8192)),
             optional("window", boolean("true for the whole window as the application draws it, with ribbon, panels and status bar, also while the File view, Settings, the Pointcloud to Drawing wizard or the card of Mesh Pointcloud covers the model; view is then window")),
         ]),
-        tool("open", Command, "Opens in the window a point cloud or mesh file (LAS, LAZ, E57, PLY, PCD, PTX, XYZ, ASC, TXT, CSV, PTS, OBJ, OFF, STL, GLB or DXF), every supported file directly inside a folder, or the scans a scan project file (.rcp) lists. Answers once the folder or project file has been read, with the accepted files, missing and already open scans and the import ids; loading continues in the background, so call wait_until_idle before using the new layers.", vec![
-            required("path", path("Absolute path of a file, folder or scan project file")),
+        tool("open", Command, "Opens in the window a point cloud or mesh file (LAS, LAZ, E57, PLY, PCD, PTX, XYZ, ASC, TXT, CSV, PTS, OBJ, OFF, STL, GLB or DXF), every supported file directly inside a folder, or the scans a scan project file (.rcp) lists. An .ifcx project answers with a job_id instead: use wait_for_job, then wait_until_idle; it takes the place of the scans that are open and is refused while they have changes that are not saved. For the rest, answers once the folder or project file has been read, with the accepted files, missing and already open scans and the import ids; loading continues in the background, so call wait_until_idle before using the new layers.", vec![
+            required("path", path("Absolute path of a file, folder, scan project file or .ifcx project")),
+        ]),
+        tool("save_project", Job, "Saves the open scans with their saved views, drawings, sheets, section box and measurement as one IFCX project. The points stay in the scan files, which must lie in or below the folder of the project. Without a path it saves the open project; with one it makes a new file and never replaces another. What other software keeps in the file stays.", vec![
+            optional("path", path("Absolute destination path ending in .ifcx; without it the open project is saved")),
         ]),
         tool("cancel_import", Command, "Cancels a running full-stream import; no partial layer is added.", vec![
             required("id", ordinal("Import id from the answer of open or from status.result.imports")),
@@ -1165,6 +1169,7 @@ pub fn busy(result: &Value) -> Vec<&'static str> {
         ("registration_pending", "registration"),
         ("mesh_export_pending", "mesh_export"),
         ("detail_pending", "points"),
+        ("project_pending", "project"),
     ] {
         if result[key] == true {
             busy.push(name);

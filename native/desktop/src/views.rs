@@ -648,7 +648,7 @@ impl Studio {
     /// The section box as a view keeps it: its limits and its turn while it
     /// is on. A view saved while the box is off has none, and switches the
     /// box off when it is applied.
-    fn section_state(&self) -> Option<SectionBox> {
+    pub(crate) fn section_state(&self) -> Option<SectionBox> {
         let shape = self.section_box()?;
         Some(SectionBox {
             enabled: true,
@@ -897,7 +897,7 @@ impl Studio {
 
     /// Put the limits of a saved section box back, as far as they lie inside
     /// the model, and switch the box on or off as the view had it.
-    fn apply_section(&mut self, section: SectionBox) {
+    pub(crate) fn apply_section(&mut self, section: SectionBox) {
         let turned = section.oriented();
         if turned.is_turned() {
             // As far as the box reaches the model; one beside it is left.

@@ -80,6 +80,22 @@ A project file opens the scans it lists that exist beside it as E57, LAS, LAZ, P
 
 Folders and project files are read in the background, which keeps the window responsive on a network share. `open-pointcloud-studio --list-scans PATH [PATH ...]` prints the files that would be opened, one per line, without opening a window.
 
+### Save and open a project
+
+**Save project** in the menu of the File view, or Ctrl+S, keeps the work around the scans in one IFCX file (`.ifcx`): which scans are open, where they stand and whether they are shown, their saved views with notes, the drawings and sheets made from them, the section box and the measurement. **Save project as…**, or Ctrl+Shift+S, makes a new file beside the open one. A name that another file has already is refused.
+
+The points stay in the scan files. The project names each with its path from the folder of the project and a SHA-256 checksum, so save the project in the folder of the scans or in one above it. Such a folder can be moved, copied or shared as a whole. On a large scan the first checksum takes as long as reading the file once.
+
+Open a project like a scan: with **Import point cloud**, by dropping it on the window or on the command line, one at a time. Every scan is compared with its checksum first. A project with a scan that is missing or changed does not open, since its views and drawings could lie beside the points; the message names the scan. The scans of the project take the place of those that are open. That is refused while the window holds changes that were not saved; **New** starts an empty workspace and leaves the project.
+
+- Views, drawings and sheets are also kept on the computer, as before. Those of the project replace the ones with the same identity. One that was changed on this computer without saving the project is kept beside it as a copy, and one that a colleague deleted goes here too.
+- Views that this computer already had of the scans in a project are saved with it. A drawing or sheet that also uses a scan which is not open is left out, and the status line says so.
+- Deleted points are not part of a project: saving is refused until they are exported or the deletion is undone. Photo colours, detected faces and meshes made in the application are left out, and the status line names them.
+- When someone else changed the file after it was opened, saving puts both changes in it; open the project again to see theirs. When both changed the same place, nothing is written and the message names that place.
+- What other software keeps in the file stays as it is, to the last digit.
+
+The **Workspace** page of the File view shows the open project, the release of the [OpenAEC schema](https://github.com/OpenAEC-Foundation/ifcx-schema) its file names and the one this version writes. Projects of the Pointcloud to Drawing wizard are still files of their own.
+
 ### Open part of an online COPC survey
 
 In **File → Open online COPC…**, paste the HTTP(S) survey URL. Enter `xmin,ymin,xmax,ymax` in the source coordinate system and choose **Save window and open…**. Select a new `.laz` file. Studio uses PDAL on your PATH to fetch the window and opens the saved scan as a layer.
@@ -1326,6 +1342,8 @@ Nothing is written beside the scans, and the scans themselves are never changed.
 | `W` `A` `S` `D` | Walk forward, left, back and right |
 | `Q` `E` | Move down and up |
 | Shift, while walking | Walk faster |
+| Ctrl+S | Save the project |
+| Ctrl+Shift+S | Save the project as a new file |
 | Ctrl+, | Open Settings |
 
 On macOS the Command key takes the place of Ctrl, but for Ctrl+Tab. The letter keys work while no text field has the focus.

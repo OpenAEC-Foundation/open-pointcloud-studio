@@ -34,6 +34,7 @@ mod file_view;
 mod fonts;
 mod gpu_viewport;
 mod i18n;
+mod ifcx_project;
 mod ifcx_scans;
 mod index_jobs;
 mod job_scene;
@@ -1322,6 +1323,12 @@ fn main() -> iced::Result {
                     }))
                 } else if value.eq_ignore_ascii_case("y") {
                     Some(Message::ModelKey(ModelKey::Redo))
+                } else if value.eq_ignore_ascii_case("s") {
+                    Some(Message::Project(if modifiers.shift() {
+                        ifcx_project::ProjectAction::SaveAs
+                    } else {
+                        ifcx_project::ProjectAction::Save
+                    }))
                 } else if value.as_str() == "," {
                     Some(Message::Settings(settings_dialog::SettingsAction::Open))
                 } else {
@@ -1964,6 +1971,7 @@ enum Message {
     RibbonTabSelected(RibbonTab),
     FileAction(FileAction),
     OnlineCopc(online_copc::Action),
+    Project(ifcx_project::ProjectAction),
     /// Show a page of the File view.
     FilePage(FilePage),
     /// Open a web page of the application in the browser of the system.
@@ -2459,6 +2467,7 @@ struct Studio {
     /// The page the File view shows.
     file_page: FilePage,
     online_copc: online_copc::Form,
+    project: ifcx_project::ProjectTool,
     /// Which extensions are switched off, and which are installed.
     extensions: extensions::Extensions,
     /// The installed extensions, their runs and the dialogs about them.
@@ -2588,6 +2597,8 @@ struct CloudEntry {
     centroid_cache: Option<CentroidCache>,
     selected_count_cache: std::cell::RefCell<Option<SelectedCountCache>>,
     mesh: Option<Arc<MeshGeometry>>,
+    /// Whether `mesh` is the one in the file of the layer.
+    mesh_from_file: bool,
     /// The open edges and connected parts of `mesh`, counted when it was
     /// made or read.
     mesh_topology: Option<pointcloud_core::MeshTopology>,
@@ -3247,6 +3258,7 @@ impl Default for Studio {
             file_open: false,
             file_page: FilePage::default(),
             online_copc: online_copc::Form::default(),
+            project: ifcx_project::ProjectTool::default(),
             extensions,
             extension_host,
             ui_theme: UiTheme::load(),
@@ -3516,6 +3528,7 @@ impl Studio {
             centroid_cache: None,
             selected_count_cache: Default::default(),
             mesh: None,
+            mesh_from_file: false,
             mesh_topology: None,
             mesh_visible: true,
             texture: None,
@@ -4383,6 +4396,8 @@ impl Studio {
                 // The literal above is as large as its macro can expand; further
                 // fields are added to the answer here.
                 answer.0["result"]["detail_pending"] = Value::Bool(self.detail_pending);
+                answer.0["result"]["project"] = self.project.value();
+                answer.0["result"]["project_pending"] = Value::Bool(self.project.busy());
                 answer.0["result"]["index"] = self.index_value();
                 answer.0["result"]["language"] = Value::from(i18n::choice().key());
                 answer.0["result"]["managed"] = managed::summary();
@@ -4448,6 +4463,8 @@ impl Studio {
                         json!({"ok": false, "error": "open requires an absolute path to an existing file, folder or scan project file"}),
                         Task::none(),
                     )
+                } else if ifcx_project::is_project(&path) {
+                    return self.api_open_project(path, request.reply);
                 } else {
                     // The answer lists the accepted files, so it is sent once
                     // the folder or project file has been read off this thread.
@@ -4460,6 +4477,7 @@ impl Studio {
                     );
                 }
             }
+            ApiCommand::SaveProject { path } => self.api_save_project(path),
             ApiCommand::CancelImport { id } => {
                 if !self.imports.contains_key(&id) {
                     (
@@ -6195,6 +6213,9 @@ impl Studio {
         if paths.is_empty() {
             return Task::none();
         }
+        if let Some(task) = self.open_project_among(&paths) {
+            return task;
+        }
         self.status = "Looking for scans…".into();
         Task::perform(
             Self::expand_paths(paths, self.open_scan_paths()),
@@ -6248,6 +6269,7 @@ impl Studio {
                         centroid_cache: None,
                         selected_count_cache: Default::default(),
                         mesh: None,
+                        mesh_from_file: false,
                         mesh_topology: None,
                         mesh_visible: true,
                         texture: None,
@@ -6767,7 +6789,8 @@ impl Studio {
             task = Task::batch([task, documents.settle_windows()]);
             self.documents = Some(documents);
         }
-        Task::batch([task, self.settle_document_restore()])
+        let project = self.settle_project();
+        Task::batch([task, project, self.settle_document_restore()])
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -6999,6 +7022,7 @@ impl Studio {
             }
             Message::FileAction(action) => return self.file_action(action),
             Message::OnlineCopc(action) => return self.update_online_copc(action),
+            Message::Project(action) => return self.update_project(action),
             Message::FilePage(page) => self.file_page = page,
             Message::OpenUrl(url) => {
                 if let Err(error) = open::that(url) {
@@ -7096,6 +7120,7 @@ impl Studio {
                     async {
                         let mut extensions = project_open::SCAN_EXTENSIONS.to_vec();
                         extensions.push(project_open::PROJECT_EXTENSION);
+                        extensions.push(ifcx_project::EXTENSION);
                         crate::managed::file_dialog()
                             .add_filter("Point clouds and scan projects", &extensions)
                             .pick_files()
@@ -7481,6 +7506,7 @@ impl Studio {
                         centroid_cache: None,
                         selected_count_cache: Default::default(),
                         mesh: None,
+                        mesh_from_file: false,
                         mesh_topology: None,
                         mesh_visible: true,
                         texture: None,
@@ -7529,6 +7555,7 @@ impl Studio {
                                 measured.mesh.triangles.len()
                             );
                             entry.mesh = Some(measured.mesh);
+                            entry.mesh_from_file = true;
                             entry.texture = None;
                             entry.texture_visible = false;
                             entry.mesh_topology = Some(measured.topology);
@@ -7869,6 +7896,7 @@ impl Studio {
                             .find(|entry| entry.matches_source(&source))
                         {
                             entry.mesh = Some(measured.mesh);
+                            entry.mesh_from_file = false;
                             entry.texture = None;
                             entry.texture_visible = false;
                             entry.mesh_topology = Some(measured.topology);

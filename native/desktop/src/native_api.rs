@@ -26,7 +26,7 @@ pub const API_NAME: &str = "native-rust-v1";
 /// Raised by one with every release that adds a command or a field, or
 /// changes what a command does; API.md lists the revisions under API
 /// changes.
-pub const API_REVISION: u64 = 19;
+pub const API_REVISION: u64 = 20;
 
 /// How many `/exec` requests wait for the window at once. `/health` and
 /// `/info` are answered by the thread that takes the requests, so they do
@@ -45,6 +45,10 @@ pub enum ApiCommand {
     },
     Open {
         path: PathBuf,
+    },
+    /// Saves the open project, or a new one at `path`.
+    SaveProject {
+        path: Option<PathBuf>,
     },
     CancelImport {
         id: u64,
