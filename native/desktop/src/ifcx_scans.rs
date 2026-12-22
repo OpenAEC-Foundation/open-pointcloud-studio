@@ -1,16 +1,17 @@
 //! Portable external scan references. Creating a manifest never replaces an existing
 //! project. Listing its sources is read-only, including for fields owned by other tools.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 const NODE: &str = "open-pointcloud-studio-scans";
-const SOURCES: &str = "openaec::pointcloud::sources";
+const SCAN: &str = "openaec::pointcloud::scan";
 
 #[derive(Serialize, Deserialize)]
 struct Scan {
@@ -60,7 +61,8 @@ pub fn create(project: &Path, inputs: &[PathBuf], timestamp: &str) -> io::Result
         ));
     }
     let root = directory(project)?;
-    let mut files = Vec::new();
+    let mut nodes = Vec::new();
+    let mut children = BTreeMap::new();
     let mut seen = HashSet::new();
     for input in inputs {
         let file = fs::canonicalize(input)
@@ -81,18 +83,23 @@ pub fn create(project: &Path, inputs: &[PathBuf], timestamp: &str) -> io::Result
                 .collect::<io::Result<Vec<_>>>()?;
             let path = parts.join("/");
             check_relative(&path)?;
-            files.push(Scan {
+            let id = uuid::Uuid::new_v4().to_string();
+            let scan = Scan {
                 path,
                 sha256: digest(&file)?,
-            });
+            };
+            // Slot names preserve selection order independently of node order.
+            children.insert(format!("scan-{:016x}", nodes.len()), id.clone());
+            nodes.push(json!({"path": id, "attributes": {(SCAN): scan}}));
         }
     }
+    nodes.insert(0, json!({"path": NODE, "children": children}));
     let document = json!({
         "header": {"id": uuid::Uuid::new_v4().to_string(), "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0",
                    "author": "Open Pointcloud Studio", "timestamp": timestamp},
         "imports": [],
-        "schemas": {(SOURCES): {"value": {"dataType": "Object"}}},
-        "data": [{"path": NODE, "attributes": {(SOURCES): {"files": files}}}]
+        "schemas": {(SCAN): {"value": {"dataType": "Object"}}},
+        "data": nodes
     });
     // There is no previously opened document when creating a scan manifest.
     let empty = json!({"header": {}, "imports": [], "schemas": {}, "data": []});
@@ -122,17 +129,80 @@ struct Node {
     path: String,
     #[serde(default)]
     attributes: Attributes,
+    #[serde(default)]
+    children: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Default, Deserialize)]
 struct Attributes {
-    #[serde(rename = "openaec::pointcloud::sources")]
-    sources: Option<Sources>,
+    #[serde(
+        default,
+        rename = "openaec::pointcloud::scan",
+        deserialize_with = "present"
+    )]
+    scan: Option<Box<RawValue>>,
+    #[serde(
+        default,
+        rename = "openaec::pointcloud::sources",
+        deserialize_with = "present"
+    )]
+    legacy: Option<Box<RawValue>>,
 }
 
 #[derive(Deserialize)]
 struct Sources {
     files: Vec<Scan>,
+}
+
+// Keep an explicitly cleared attribute (JSON null) distinct from an absent
+// attribute, which inherits the previous declaration for the same node path.
+fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(d).map(Some)
+}
+
+fn scan_references(nodes: Vec<Node>) -> io::Result<Vec<Scan>> {
+    let mut slots = BTreeMap::new();
+    let mut scans = HashMap::new();
+    let mut legacy = None;
+    for node in nodes {
+        if node.path == NODE {
+            if node.attributes.legacy.is_some() {
+                legacy = node.attributes.legacy;
+            }
+            slots.extend(node.children.into_iter().filter(|(name, _)| {
+                name.strip_prefix("scan-").is_some_and(|index| {
+                    index.len() == 16 && index.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            }));
+        }
+        if let Some(scan) = node.attributes.scan {
+            scans.insert(node.path, scan);
+        }
+    }
+    if let Some(raw) = legacy.filter(|raw| raw.get() != "null") {
+        if slots.values().any(Option::is_some) {
+            return Err(invalid(
+                "IFCX project contains both inline and linked scan lists",
+            ));
+        }
+        return Ok(serde_json::from_str::<Sources>(raw.get())?.files);
+    }
+    if slots.is_empty() {
+        return Err(invalid(
+            "No Open Pointcloud Studio scan references in this IFCX file",
+        ));
+    }
+    slots
+        .into_values()
+        .flatten()
+        .map(|path| {
+            let raw = scans
+                .get(&path)
+                .ok_or_else(|| invalid(format!("Missing IFCX scan node: {path}")))?;
+            serde_json::from_str(raw.get())
+                .map_err(|e| invalid(format!("Invalid IFCX scan node {path}: {e}")))
+        })
+        .collect()
 }
 
 pub fn verified_files(project: &Path) -> io::Result<Vec<PathBuf>> {
@@ -149,15 +219,8 @@ pub fn verified_files(project: &Path) -> io::Result<Vec<PathBuf>> {
             doc.header.version
         )));
     }
-    let sources = doc
-        .data
-        .into_iter()
-        .rev()
-        .filter(|node| node.path == NODE)
-        .find_map(|node| node.attributes.sources)
-        .ok_or_else(|| invalid("No Open Pointcloud Studio scan references in this IFCX file"))?;
     let mut paths = Vec::new();
-    for scan in sources.files {
+    for scan in scan_references(doc.data)? {
         check_relative(&scan.path)?;
         let file = fs::canonicalize(root.join(&scan.path))
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", scan.path)))?;
@@ -193,7 +256,7 @@ mod tests {
         let document: serde_json::Value = serde_json::from_str(&written).unwrap();
         assert_eq!(document["header"]["timestamp"], "2026-12-22T00:00:00Z");
         assert_eq!(document["imports"], json!([]));
-        assert_eq!(document["schemas"][SOURCES]["value"]["dataType"], "Object");
+        assert_eq!(document["schemas"][SCAN]["value"]["dataType"], "Object");
         let text = written.replacen(
             "\"imports\":",
             "\"otherVendor\":0.1234567890123456789012345, \"imports\":",
@@ -213,6 +276,53 @@ mod tests {
             [fs::canonicalize(moved.join("scans/café.xyz")).unwrap()]
         );
         assert_eq!(fs::read_to_string(project).unwrap(), text);
+    }
+
+    #[test]
+    fn lists_the_original_inline_format() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("source.xyz");
+        fs::write(&file, b"0 1 2\n").unwrap();
+        let manifest = folder.path().join("legacy.ifcx");
+        let text = json!({
+            "header": {"ifcxVersion": "ifcx_alpha"},
+            "data": [{"path": NODE, "attributes": {"openaec::pointcloud::sources": {
+                "files": [{"path": "source.xyz", "sha256": digest(&file).unwrap()}]
+            }}}]
+        })
+        .to_string();
+        fs::write(&manifest, &text).unwrap();
+        assert_eq!(
+            verified_files(&manifest).unwrap(),
+            [fs::canonicalize(file).unwrap()]
+        );
+        assert_eq!(fs::read_to_string(manifest).unwrap(), text);
+    }
+
+    #[test]
+    fn resolves_composed_scan_links_in_selection_order() {
+        let mut data = vec![
+            json!({"path":"B", "attributes":{(SCAN):{"path":"b.xyz", "sha256":"two"}}}),
+            json!({"path":NODE, "children":{"scan-0000000000000001":"B","other-tool":"notes"}}),
+            json!({"path":"A", "attributes":{(SCAN):{"path":"original.xyz", "sha256":"one"}}}),
+            json!({"path":NODE, "children":{"scan-0000000000000000":"A"}}),
+            json!({"path":"A", "attributes":{(SCAN):{"path":"moved.xyz", "sha256":"one"}}}),
+        ];
+        let read = |data: &[serde_json::Value]| {
+            let nodes = serde_json::from_slice(&serde_json::to_vec(data).unwrap()).unwrap();
+            scan_references(nodes)
+                .map(|scans| scans.into_iter().map(|scan| scan.path).collect::<Vec<_>>())
+        };
+        assert_eq!(read(&data).unwrap(), ["moved.xyz", "b.xyz"]);
+        data.push(json!({"path":"B", "attributes":{(SCAN):null}}));
+        assert!(read(&data).unwrap_err().to_string().contains("scan node B"));
+        data.push(json!({"path":NODE, "children":{"scan-0000000000000001":null}}));
+        assert_eq!(read(&data).unwrap(), ["moved.xyz"]);
+        data.push(json!({"path":NODE, "children":{"scan-0000000000000000":"missing"}}));
+        assert!(read(&data)
+            .unwrap_err()
+            .to_string()
+            .contains("scan node: missing"));
     }
 
     #[test]
