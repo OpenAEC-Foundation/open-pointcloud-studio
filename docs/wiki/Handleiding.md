@@ -43,7 +43,7 @@ Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en o
 
 De scans van het project komen in de plaats van de scans die open staan. Heb je nog niet-opgeslagen wijzigingen, dan zegt Studio dat eerst.
 
-Verwijderde punten passen niet in een project. Exporteer de scan dan zonder die punten of maak het verwijderen ongedaan. Fotokleuren, gevonden vlakken en zelfgemaakte meshes gaan niet mee; de statusregel noemt ze.
+Verwijderde punten passen niet in een project. Exporteer de scan dan zonder die punten of maak het verwijderen ongedaan. Heeft een scan fotokleuren, gevonden vlakken of een zelfgemaakte mesh, dan noemt Studio die bewerkingen en blokkeert het opslaan en het openen van een ander project. Exporteer eerst wat je wilt bewaren voordat je de bewerkingen uit de werkruimte verwijdert.
 
 Heeft een collega het bestand intussen gewijzigd, dan blijven beide wijzigingen bewaard. Open het project opnieuw om die van je collega te zien. Hebben jullie hetzelfde gewijzigd, dan schrijft Studio niets en noemt het die plek. Wat andere software in het bestand bewaart, blijft staan.
 

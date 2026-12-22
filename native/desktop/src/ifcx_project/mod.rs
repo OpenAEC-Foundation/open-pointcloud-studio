@@ -168,6 +168,35 @@ fn merged<T: Clone + PartialEq>(
     all
 }
 
+/// Changes that cannot be reconstructed from the referenced scan file.
+fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
+    let name = || display_name(&entry.cloud.path);
+    if entry.deleted_count() > 0 {
+        return Some(format!(
+            "points were deleted in {}, and a project refers to the scan file; export the scan without them, or undo the deletion",
+            name()
+        ));
+    }
+    let mut layers = Vec::new();
+    if entry
+        .colours
+        .as_ref()
+        .is_some_and(|colours| !colours.is_empty())
+    {
+        layers.push("photo colours");
+    }
+    if entry.mesh.is_some() && !entry.cloud.points.is_empty() && !entry.mesh_from_file {
+        layers.push("generated mesh");
+    }
+    if entry.faces.is_some() {
+        layers.push("detected faces");
+    }
+    (!layers.is_empty()).then(|| format!(
+        "the IFCX project cannot store the following edits to {}: {}. Export the edits you want to keep before removing them from the workspace",
+        name(), layers.join(", ")
+    ))
+}
+
 impl Studio {
     pub(crate) fn update_project(&mut self, action: ProjectAction) -> Task<Message> {
         match action {
@@ -428,29 +457,12 @@ impl Studio {
         for entry in &self.clouds {
             let path = &entry.cloud.path;
             let name = display_name(path);
-            if entry.deleted_count() > 0 {
-                return Err(format!(
-                    "points were deleted in {name}, and a project refers to the scan file; export the scan without them, or undo the deletion"
-                ));
+            if let Some(reason) = unrepresented_scan_work(entry) {
+                return Err(reason);
             }
             let source = camera_views::source_key(path);
             if !sources.insert(source.clone()) {
                 return Err(format!("{name} is open twice"));
-            }
-            if entry.colours.is_some() {
-                notes.push(format!(
-                    "the photo colours of {name} are not in the project"
-                ));
-            }
-            if entry.mesh.is_some() && !entry.cloud.points.is_empty() && !entry.mesh_from_file {
-                notes.push(format!(
-                    "the mesh of {name} is not in the project; export it"
-                ));
-            }
-            if entry.faces.is_some() {
-                notes.push(format!(
-                    "the faces of {name} are not in the project; export them"
-                ));
             }
             let known = was
                 .scans
@@ -572,11 +584,8 @@ impl Studio {
 
     /// What opening another project would throw away.
     fn unsaved_project_work(&self) -> Option<String> {
-        if let Some(entry) = self.clouds.iter().find(|entry| entry.deleted_count() > 0) {
-            return Some(format!(
-                "points were deleted in {}; export it or start a new workspace first",
-                display_name(&entry.cloud.path)
-            ));
+        if let Some(reason) = self.clouds.iter().find_map(unrepresented_scan_work) {
+            return Some(reason);
         }
         let Some(open) = &self.project.open else {
             return self
