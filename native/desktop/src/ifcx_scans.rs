@@ -94,9 +94,12 @@ pub fn create(project: &Path, inputs: &[PathBuf], timestamp: &str) -> io::Result
         "schemas": {(SOURCES): {"value": {"dataType": "Object"}}},
         "data": [{"path": NODE, "attributes": {(SOURCES): {"files": files}}}]
     });
+    // There is no previously opened document when creating a scan manifest.
+    let empty = json!({"header": {}, "imports": [], "schemas": {}, "data": []});
+    let text = ifcx_save::save_copy(&empty.to_string(), &empty, &document)
+        .map_err(|error| invalid(error.to_string()))?;
     let mut temp = tempfile::NamedTempFile::new_in(&root)?;
-    serde_json::to_writer_pretty(&mut temp, &document)?;
-    temp.write_all(b"\n")?;
+    writeln!(temp, "{text}")?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(project)?;
     Ok(())
@@ -186,11 +189,17 @@ mod tests {
         fs::write(&input, b"0 1 2\n").unwrap();
         let project = original.join("survey.ifcx");
         create(&project, &[input.clone(), input], "2026-12-22T00:00:00Z").unwrap();
-        let text = fs::read_to_string(&project).unwrap().replacen(
+        let written = fs::read_to_string(&project).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(document["header"]["timestamp"], "2026-12-22T00:00:00Z");
+        assert_eq!(document["imports"], json!([]));
+        assert_eq!(document["schemas"][SOURCES]["value"]["dataType"], "Object");
+        let text = written.replacen(
             "\"imports\":",
             "\"otherVendor\":0.1234567890123456789012345, \"imports\":",
             1,
         );
+        assert_ne!(written, text);
         assert!(text.contains("scans/café.xyz"));
         assert!(!text.contains(&*original.to_string_lossy()));
         fs::write(&project, &text).unwrap();

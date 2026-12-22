@@ -2158,6 +2158,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ifcx-save"
+version = "0.1.0"
+source = "git+https://github.com/OpenAEC-Foundation/ifcx.git?rev=01dae1601bf079c662327ef90f6f48d9389174ec#01dae1601bf079c662327ef90f6f48d9389174ec"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "image"
 version = "0.24.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3165,6 +3175,7 @@ dependencies = [
  "iced_runtime",
  "iced_tiny_skia",
  "iced_wgpu",
+ "ifcx-save",
  "image",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
