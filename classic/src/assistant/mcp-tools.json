@@ -34,7 +34,7 @@
   },
   {
     "name": "pointcloud_meten",
-    "description": "Meet tussen twee punten in X/Y/Z: afstand, horizontale afstand en hoogteverschil. Met vastklikken eerst naar het dichtstbijzijnde punt van de zichtbare wolken.",
+    "description": "Meet tussen twee punten in X/Y/Z: afstand, horizontale afstand en hoogteverschil. Met vastklikken telt het dichtstbijzijnde punt van de zichtbare wolken binnen de actieve doorsnede.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -60,7 +60,7 @@
   },
   {
     "name": "pointcloud_hoogte",
-    "description": "Hoogte (Z) van de punten binnen een straal rond (x, y): laagste, hoogste, gemiddelde en aantal. Optioneel alleen één ASPRS-classificatie (2 = maaiveld, 6 = gebouw).",
+    "description": "Hoogte (Z) van de punten binnen een straal rond (x, y): laagste, hoogste, gemiddelde en aantal. Bij een actieve doorsnede tellen alleen punten daarbinnen mee. Optioneel alleen één ASPRS-classificatie (2 = maaiveld, 6 = gebouw).",
     "inputSchema": {
       "type": "object",
       "properties": {

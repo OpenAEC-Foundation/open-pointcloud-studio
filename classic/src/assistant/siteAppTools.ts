@@ -97,6 +97,15 @@ const FAR = 1e7;
 /** A data URL bigger than this costs the model too much; the capture gets smaller until it fits. */
 const MAX_CAPTURE_CHARS = 1_000_000;
 
+/** The point shader compares each layer's scene positions to the same inclusive clip box. */
+function insideClip(box: PointcloudClipBox, positions: Float32Array, i: number): boolean {
+  const x = positions[i], y = positions[i + 1], z = positions[i + 2];
+  // WebGL uploads each bound as a float, while the tool arguments are doubles.
+  return x >= Math.fround(box.min[0]) && x <= Math.fround(box.max[0])
+    && y >= Math.fround(box.min[1]) && y <= Math.fround(box.max[1])
+    && z >= Math.fround(box.min[2]) && z <= Math.fround(box.max[2]);
+}
+
 /** Bounds of the points of one cloud in world coordinates, cached per positions array. */
 const boundsCache = new WeakMap<Float32Array, { version: number; min: World; max: World }>();
 function cloudBounds(data: CloudData, version: number) {
@@ -209,10 +218,14 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   /** Nearest point of the visible clouds to a world point. */
   const nearest = (at: World) => {
     let best: { world: World; distance: number } | null = null;
-    for (const { data } of visible()) {
+    const layers = visible();
+    if (!layers.length) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
+    const box = host.state().clipBox;
+    for (const { data } of layers) {
       const [px, py, pz] = toScene(at, data.center), p = data.positions;
       let bestIndex = -1, bestSquare = Infinity;
       for (let i = 0; i < p.length; i += 3) {
+        if (box && !insideClip(box, p, i)) continue;
         const dx = p[i] - px, dy = p[i + 1] - py, dz = p[i + 2] - pz, square = dx * dx + dy * dy + dz * dz;
         if (square < bestSquare) { bestSquare = square; bestIndex = i; }
       }
@@ -221,7 +234,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
         best = { world: toWorld(scene, data.center), distance: Math.sqrt(bestSquare) };
       }
     }
-    if (!best) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
+    if (!best) throw new Error('geen_punten: geen zichtbare punten om op vast te klikken');
     return best;
   };
 
@@ -244,6 +257,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     const radius = args.straal ?? 0.5, square = radius * radius;
     let count = 0, sum = 0, low = Infinity, high = -Infinity;
     const list = visible();
+    const box = host.state().clipBox;
     if (!list.length) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
     for (const { entry, data } of list) {
       if (args.classificatie !== undefined && !entry.hasClassification) continue;
@@ -253,6 +267,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       for (let i = 0, j = 0; i < p.length; i += 3, j++) {
         const dx = p[i] - sx, dz = p[i + 2] - sz;
         if (dx * dx + dz * dz > square) continue;
+        if (box && !insideClip(box, p, i)) continue;
         if (args.classificatie !== undefined && cls[j] !== args.classificatie) continue;
         const z = p[i + 1] + cz;
         count++; sum += z; if (z < low) low = z; if (z > high) high = z;
@@ -290,16 +305,16 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       min = { ...far(-1), [axis]: args.waarde - half }; max = { ...far(1), [axis]: args.waarde + half };
     }
     const a = toScene(min, center), b = toScene(max, center);
-    host.setClipBox({ min: [a[0], a[1], Math.min(a[2], b[2])], max: [b[0], b[1], Math.max(a[2], b[2])] });
+    const box: PointcloudClipBox = { min: [a[0], a[1], Math.min(a[2], b[2])], max: [b[0], b[1], Math.max(a[2], b[2])] };
+    host.setClipBox(box);
     let inside = 0;
     for (const { data } of visible()) {
-      const p = data.positions, [cx, cy, cz] = data.center;
+      const p = data.positions;
       for (let i = 0; i < p.length; i += 3) {
-        const x = p[i] + cx, y = cy - p[i + 2], z = p[i + 1] + cz;
-        if (x >= min.x && x <= max.x && y >= min.y && y <= max.y && z >= min.z && z <= max.z) inside++;
+        if (insideClip(box, p, i)) inside++;
       }
     }
-    return { doorsnede: clipInWorld(host.state().clipBox!, center), puntenBinnen: inside };
+    return { doorsnede: clipInWorld(box, center), puntenBinnen: inside };
   };
 
   const cloudTool = (args: { wolk: string; zichtbaar?: boolean; actief?: boolean }) => {

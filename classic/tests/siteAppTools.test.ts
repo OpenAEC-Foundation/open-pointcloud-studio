@@ -212,3 +212,38 @@ test('a section built from the reported extent includes its exact boundary point
   const section = await tools.run('pointcloud_doorsnede', { soort: 'box', ...box });
   assert.deepEqual(section, { doorsnede: box, puntenBinnen: 2 });
 });
+
+test('section counts, heights and snapping use the same inclusive scene box across differently centred layers', async () => {
+  const { app, state, data } = setup(true, cloud([[0, 0, 0], [1, 0, 0]], [0, 0, 0]));
+  const origin: Vec3 = [100, 200, 300];
+  data.set('b', cloud([[100, 200, 300], [101, 200, 300]], origin));
+  state.pointclouds[1].indexingProgress = 1;
+
+  const start = { x: 0, y: 0, z: 0 };
+  const end = { x: 1, y: 0, z: 0 };
+  const cut = (min: typeof start, max: typeof start) => app.run('pointcloud_doorsnede', { soort: 'box', min, max });
+  const snap = () => app.run('pointcloud_meten', { van: start, naar: end, vastklikken: true }) as Promise<{ van: typeof start }>;
+  const height = () => app.run('pointcloud_hoogte', { x: 100, y: 200, straal: 2 }) as Promise<{ aantal: number }>;
+
+  assert.deepEqual(await cut(end, end), { doorsnede: { min: end, max: end }, puntenBinnen: 2 });
+  assert.deepEqual((await snap()).van, end);
+  assert.equal((await height()).aantal, 1);
+
+  const outside = { ...end, x: 2 };
+  await cut(outside, outside);
+  await assert.rejects(snap(), /geen_punten/);
+  await assert.rejects(height(), /geen_punten/);
+  assert.equal((await app.run('pointcloud_meten', { van: start, naar: end }) as { afstand: number }).afstand, 1);
+  await app.run('pointcloud_doorsnede', { soort: 'uit' });
+  assert.deepEqual((await snap()).van, start);
+  assert.equal((await height()).aantal, 2);
+});
+
+test('measurements include a point on the edge as uploaded to the float32 shader', async () => {
+  const { app } = setup(true, cloud([[1, 0, 0]], [0, 0, 0]));
+  const corner = { x: 1 + 1e-8, y: 0, z: 0 };
+  const result = await app.run('pointcloud_doorsnede', { soort: 'box', min: corner, max: corner }) as { puntenBinnen: number };
+  assert.equal(result.puntenBinnen, 1);
+  const height = await app.run('pointcloud_hoogte', { x: 1, y: 0 }) as { aantal: number };
+  assert.equal(height.aantal, 1);
+});
