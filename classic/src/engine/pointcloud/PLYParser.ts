@@ -40,27 +40,29 @@ function classificationCode(value: number): number {
   return Math.trunc(Math.max(0, Math.min(255, value)));
 }
 
-export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
-  // Parse header as text
-  const bytes = new Uint8Array(buffer);
-  let headerEnd = 0;
-  for (let i = 0; i < Math.min(bytes.length, 10000); i++) {
-    // Look for "end_header\n"
-    if (bytes[i] === 0x65 && i + 10 < bytes.length) { // 'e'
-      const chunk = new TextDecoder().decode(bytes.slice(i, i + 11));
-      if (chunk.startsWith('end_header')) {
-        headerEnd = i + 10;
-        // Skip \r\n or \n
-        if (bytes[headerEnd] === 0x0d) headerEnd++;
-        if (bytes[headerEnd] === 0x0a) headerEnd++;
-        break;
-      }
+/** Byte offset of the body after the standalone terminator line (LF or CRLF). */
+function plyHeaderEnd(bytes: Uint8Array): number {
+  const marker = new TextEncoder().encode('end_header');
+  let start = 0;
+  while (start < bytes.length) {
+    const newline = bytes.indexOf(0x0a, start);
+    if (newline < 0) break;
+    let end = newline;
+    if (end > start && bytes[end - 1] === 0x0d) end--;
+    while (start < end && (bytes[start] === 0x20 || bytes[start] === 0x09)) start++;
+    while (end > start && (bytes[end - 1] === 0x20 || bytes[end - 1] === 0x09)) end--;
+    if (end - start === marker.length && marker.every((byte, i) => byte === bytes[start + i])) {
+      return newline + 1;
     }
+    start = newline + 1;
   }
+  throw new Error('Invalid PLY file: no end_header found');
+}
 
-  if (headerEnd === 0) throw new Error('Invalid PLY file: no end_header found');
-
-  const headerText = new TextDecoder().decode(bytes.slice(0, headerEnd));
+export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
+  const bytes = new Uint8Array(buffer);
+  const headerEnd = plyHeaderEnd(bytes);
+  const headerText = new TextDecoder().decode(bytes.subarray(0, headerEnd));
   const headerLines = headerText.split(/\r?\n/);
 
   if (!headerLines[0].trim().startsWith('ply')) {

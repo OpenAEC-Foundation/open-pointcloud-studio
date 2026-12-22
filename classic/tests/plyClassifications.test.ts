@@ -38,3 +38,30 @@ for (const binary of [false, true]) {
     }
   });
 }
+
+for (const binary of [false, true]) {
+  const format = binary ? 'binary_little_endian' : 'ascii';
+  test(format + ' starts reading vertices after the complete end_header line', async () => {
+    const newline = binary ? '\r\n' : '\n';
+    const header = [
+      'ply', 'format ' + format + ' 1.0', 'comment The next section follows end_header',
+      'comment ' + 'survey metadata '.repeat(800),
+      'element vertex 1', 'property float x', 'property float y', 'property float z',
+      'property uchar classification', 'end_header', '',
+    ].join(newline);
+    const record = new Uint8Array(13);
+    const view = new DataView(record.buffer);
+    for (const [i, value] of [1.25, -2.5, 7].entries()) view.setFloat32(i * 4, value, true);
+    record[12] = 226;
+    const cloud = parsePLY(await new Blob([header, binary ? record : '1.25 -2.5 7 226\n']).arrayBuffer());
+    assert.equal(cloud.header.numberOfPoints, 1);
+    assert.deepEqual(cloud.center, [1.25, -2.5, 7]);
+    assert.deepEqual([...cloud.classifications], [226]);
+  });
+}
+
+test('rejects a PLY file whose only terminator is part of another line', () => {
+  const text = 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\n' +
+    'property float z\ncomment end_header\nend_header_suffix\n1 2 3\n';
+  assert.throws(() => parsePLY(new TextEncoder().encode(text).buffer), /no end_header/);
+});
