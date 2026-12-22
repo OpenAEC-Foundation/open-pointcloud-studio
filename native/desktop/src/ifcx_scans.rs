@@ -6,7 +6,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 const NODE: &str = "open-pointcloud-studio-scans";
@@ -134,7 +134,12 @@ struct Sources {
 
 pub fn verified_files(project: &Path) -> io::Result<Vec<PathBuf>> {
     let root = directory(project)?;
-    let doc: Document = serde_json::from_reader(BufReader::new(File::open(project)?))?;
+    let mut reader = BufReader::new(File::open(project)?);
+    let bom = b"\xEF\xBB\xBF";
+    if reader.fill_buf()?.starts_with(bom) {
+        reader.consume(bom.len());
+    }
+    let doc: Document = serde_json::from_reader(reader)?;
     if doc.header.version != "ifcx_alpha" {
         return Err(invalid(format!(
             "Unsupported IFCX version: {}",
@@ -199,6 +204,29 @@ mod tests {
             [fs::canonicalize(moved.join("scans/café.xyz")).unwrap()]
         );
         assert_eq!(fs::read_to_string(project).unwrap(), text);
+    }
+
+    #[test]
+    fn listing_preserves_the_utf8_signature_and_crlf_line_endings() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("survey.ifcx");
+        let scan = temp.path().join("station.xyz");
+        fs::write(&scan, b"0 1 2\n").unwrap();
+        create(
+            &project,
+            std::slice::from_ref(&scan),
+            "2026-12-22T00:00:00Z",
+        )
+        .unwrap();
+        let original = fs::read_to_string(&project).unwrap();
+        let marked = format!("\u{feff}{}", original.replace('\n', "\r\n"));
+        fs::write(&project, &marked).unwrap();
+
+        assert_eq!(
+            verified_files(&project).unwrap(),
+            [fs::canonicalize(scan).unwrap()]
+        );
+        assert_eq!(fs::read(project).unwrap(), marked.as_bytes());
     }
 
     #[test]
