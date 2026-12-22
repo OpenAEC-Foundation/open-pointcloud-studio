@@ -291,6 +291,7 @@ fn everything_comes_back_on_another_computer() {
     assert_eq!(second.drawing_view.saved, first.drawing_view.saved);
     assert_eq!(second.layouts.list, first.layouts.list);
     assert_eq!(second.measure.current, first.measure.current);
+    assert_eq!(second.measure.mode, None);
 
     // Opening and saving changes no byte, nor does saving again.
     assert_eq!(save(&mut second, &desk.project()), Ok(false));
@@ -533,6 +534,41 @@ fn what_a_project_cannot_hold_is_refused_or_named() {
         "{}",
         other.status
     );
+}
+
+#[test]
+fn picked_measurement_points_survive_saving_and_can_be_continued() {
+    for mode in [MeasureMode::Distance, MeasureMode::Area] {
+        let desk = Desk::new();
+        let mut first = desk.user("first");
+        load(&mut first, &desk.at("scans/hall.xyz"));
+        first.measure.mode = Some(mode);
+        first.measure.push([1.0, 0.0, 0.0]).unwrap();
+        if mode == MeasureMode::Area {
+            first.measure.push([0.0, 1.0, 0.0]).unwrap();
+        }
+        let picked = first.measure.current.clone();
+        save(&mut first, &desk.project()).unwrap();
+        let bytes = desk.text();
+
+        let mut second = desk.user("second");
+        open(&mut second, &desk.project()).unwrap();
+        assert_eq!(second.measure.current, picked);
+        assert_eq!(second.measure.mode, Some(mode));
+        assert_eq!(save(&mut second, &desk.project()), Ok(false));
+        assert_eq!(desk.text(), bytes);
+        second.measure.push([0.0, 0.0, 1.0]).unwrap();
+        assert!(second.measure.current.as_ref().unwrap().complete());
+
+        let mut fresh = desk.user("third");
+        load(&mut fresh, &desk.at("roof.xyz"));
+        fresh.measure.mode = Some(mode);
+        fresh.measure.push([7.0; 3]).unwrap();
+        assert!(open(&mut fresh, &desk.project())
+            .unwrap_err()
+            .contains("measurement"));
+        assert_eq!(fresh.measure.current.unwrap().points, vec![[7.0; 3]]);
+    }
 }
 
 #[test]

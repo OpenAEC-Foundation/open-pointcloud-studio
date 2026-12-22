@@ -574,11 +574,7 @@ impl Studio {
             Some(open) if open.section == section => open.document.section,
             _ => section,
         };
-        document.measurement = self
-            .measure
-            .current
-            .clone()
-            .filter(|measurement| measurement.complete());
+        document.measurement = self.measure.current.clone();
         Ok((document, notes))
     }
 
@@ -588,6 +584,12 @@ impl Studio {
             return Some(reason);
         }
         let Some(open) = &self.project.open else {
+            if self.measure.current.is_some() {
+                return Some(
+                    "the workspace has a measurement; save it or clear the measurement first"
+                        .into(),
+                );
+            }
             return self
                 .clouds
                 .iter()
@@ -782,6 +784,11 @@ impl Studio {
             self.apply_section(section);
         }
         self.sync_section_coordinate_inputs();
+        if let Some(draft) = measurement.as_ref().filter(|value| !value.finished) {
+            self.activate_measure(draft.mode);
+        } else {
+            self.measure.mode = None;
+        }
         self.measure.current = measurement;
         let shown = self.section_state();
         if let Some(open) = &mut self.project.open {

@@ -41,6 +41,8 @@ Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en o
 2. In het project staan de open scans met hun plaats en zichtbaarheid, de opgeslagen views met notities, de tekeningen, de bladen, de snedebox en de meting. De punten blijven in de scanbestanden. Verplaats of deel daarom altijd de hele map.
 3. Open het project net als een scan: met **Puntenwolk importeren**, door het op het venster te slepen of via de opdrachtregel. Studio vergelijkt eerst elke scan met het controlegetal in het project. Ontbreekt een scan of is hij gewijzigd, dan gaat het project niet open en noemt de melding de scan.
 
+Je kunt ook halverwege een afstands- of oppervlaktemeting opslaan. Open het project opnieuw en klik op het volgende punt om verder te meten.
+
 De scans van het project komen in de plaats van de scans die open staan. Heb je nog niet-opgeslagen wijzigingen, dan zegt Studio dat eerst.
 
 Verwijderde punten passen niet in een project. Exporteer de scan dan zonder die punten of maak het verwijderen ongedaan. Heeft een scan fotokleuren, gevonden vlakken of een zelfgemaakte mesh, dan noemt Studio die bewerkingen en blokkeert het opslaan en het openen van een ander project. Exporteer eerst wat je wilt bewaren voordat je de bewerkingen uit de werkruimte verwijdert.

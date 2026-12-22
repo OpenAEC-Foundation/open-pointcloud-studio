@@ -84,6 +84,8 @@ Folders and project files are read in the background, which keeps the window res
 
 **Save project** in the menu of the File view, or Ctrl+S, keeps the work around the scans in one IFCX file (`.ifcx`): which scans are open, where they stand and whether they are shown, their saved views with notes, the drawings and sheets made from them, the section box and the measurement. **Save project as…**, or Ctrl+Shift+S, makes a new file beside the open one. A name that another file has already is refused.
 
+You can save in the middle of measuring a distance or an area. Reopen the project and click the next point to continue the measurement.
+
 The points stay in the scan files. The project names each with its path from the folder of the project and a SHA-256 checksum, so save the project in the folder of the scans or in one above it. Such a folder can be moved, copied or shared as a whole. On a large scan the first checksum takes as long as reading the file once.
 
 Open a project like a scan: with **Import point cloud**, by dropping it on the window or on the command line, one at a time. Every scan is compared with its checksum first. A project with a scan that is missing or changed does not open, since its views and drawings could lie beside the points; the message names the scan. The scans of the project take the place of those that are open. That is refused while the window holds changes that were not saved; **New** starts an empty workspace and leaves the project.
