@@ -5,7 +5,7 @@
  */
 
 import type { ParsedPointcloud, LASHeader } from './LASParser';
-import { FORMATS_WITH_RGB, getRGBOffset, getClassificationOffset } from './LASParser';
+import { FORMATS_WITH_RGB, getRGBOffset, getClassificationOffset, classificationMask } from './LASParser';
 
 export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
   // Dynamically import laz-perf
@@ -25,7 +25,7 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
   const versionMinor = view.getUint8(25);
   const headerSize = view.getUint16(94, true);
   const offsetToPointData = view.getUint32(96, true);
-  const pointDataFormat = view.getUint8(104);
+  const pointDataFormat = view.getUint8(104) & 0x3f;
   const pointDataRecordLength = view.getUint16(105, true);
   const legacyPointCount = view.getUint32(107, true);
 
@@ -92,10 +92,11 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
   const classifications = new Float32Array(actualCount);
 
   // The actual point format might differ from header if LAZ rewrites it
-  const actualFormat = lazPointFormat >= 0 ? (lazPointFormat <= 10 ? lazPointFormat : pointDataFormat) : pointDataFormat;
+  const actualFormat = lazPointFormat >= 0 && lazPointFormat <= 10 ? lazPointFormat : pointDataFormat;
   const hasColor = FORMATS_WITH_RGB.has(actualFormat);
   const rgbOffset = getRGBOffset(actualFormat);
   const classOffset = getClassificationOffset(actualFormat);
+  const classMask = classificationMask(versionMinor, actualFormat);
 
   // Allocate buffer for one decompressed point
   const pointPtr = lp._malloc(lazPointLength);
@@ -124,7 +125,7 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
     intensities[outIdx] = intensity / 65535;
 
     if (classOffset < lazPointLength) {
-      classifications[outIdx] = pointBuf.getUint8(classOffset);
+      classifications[outIdx] = pointBuf.getUint8(classOffset) & classMask;
     }
 
     if (hasColor && rgbOffset >= 0 && rgbOffset + 6 <= lazPointLength) {

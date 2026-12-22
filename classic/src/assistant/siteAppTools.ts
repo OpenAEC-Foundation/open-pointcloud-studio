@@ -112,6 +112,20 @@ function cloudBounds(data: CloudData, version: number) {
   return result;
 }
 
+// Point removal replaces the attributes array. Camera and visibility changes can reuse the result.
+const classesCache = new WeakMap<Float32Array, number[]>();
+function sampledClassCodes(classes: Float32Array): number[] {
+  const cached = classesCache.get(classes);
+  if (cached) return cached;
+  const found = new Set<number>();
+  for (const code of classes) {
+    if (Number.isInteger(code) && code >= 0 && code <= 255) found.add(code);
+  }
+  const codes = [...found].sort((a, b) => a - b);
+  classesCache.set(classes, codes);
+  return codes;
+}
+
 export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   const ready = () => host.state().pointclouds.filter(pc => pc.indexingProgress >= 1 && host.data(pc.id));
   const find = (key: string | undefined) => {
@@ -144,7 +158,13 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   const stand = () => {
     const state = host.state(), list = ready(), camera = host.camera();
     const center = list.length ? reference() : null;
+    const classes = new Set<number>();
+    for (const entry of list) {
+      if (!entry.hasClassification) continue;
+      for (const code of sampledClassCodes(host.data(entry.id)!.classifications)) classes.add(code);
+    }
     return {
+      sampled_classes: [...classes].sort((a, b) => a - b),
       wolken: state.pointclouds.map(pc => {
         const data = host.data(pc.id), bounds = data && pc.indexingProgress >= 1 ? cloudBounds(data, pc.transformVersion) : null;
         return {
@@ -225,7 +245,8 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     let count = 0, sum = 0, low = Infinity, high = -Infinity;
     const list = visible();
     if (!list.length) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
-    for (const { data } of list) {
+    for (const { entry, data } of list) {
+      if (args.classificatie !== undefined && !entry.hasClassification) continue;
       const [cx, cy, cz] = data.center, p = data.positions, cls = data.classifications;
       // Scene x = X - cx and scene z = -(Y - cy); scene y = Z - cz.
       const sx = args.x - cx, sz = -(args.y - cy);

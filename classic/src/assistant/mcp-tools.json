@@ -1,7 +1,7 @@
 [
   {
     "name": "pointcloud_stand",
-    "description": "Stand van de app: de geladen wolken (id, bestand, aantal punten, begrenzing in X/Y/Z met Z omhoog, attributen RGB/intensiteit/classificatie, zichtbaar, actief), kleurmodus, puntgrootte, camera en doorsnede.",
+    "description": "Stand van de app: de geladen wolken (id, bestand, aantal punten, begrenzing in X/Y/Z met Z omhoog, attributen RGB/intensiteit/classificatie, zichtbaar, actief), de klassecodes 0–255 in de geladen punten (sampled_classes), kleurmodus, puntgrootte, camera en doorsnede.",
     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
   },
   {

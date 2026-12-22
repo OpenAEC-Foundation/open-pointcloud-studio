@@ -39,7 +39,7 @@ function setup(withViewer = true, sample?: CloudData) {
     setCamera: (position, target) => { if (!cam) return false; cam = { ...cam, position, target }; return true; },
     capture: (max, type) => { if (!cam) return null; captures.push(max); return `data:${type};base64,${'A'.repeat(max > 300 ? 2_000_000 : 1000)}`; },
   };
-  return { app: createSiteAppTools(host), state, captures };
+  return { app: createSiteAppTools(host), state, captures, data };
 }
 
 test('definitions: 6–12 pointcloud_ tools with a Dutch description and an object schema', async () => {
@@ -82,6 +82,30 @@ test('stand reports clouds in file coordinates, loading clouds and attributes', 
   assert.deepEqual(out.camera.positie, { x: 155000, y: 462900, z: 55 });
   assert.equal(out.doorsnede, null);
   assert.doesNotThrow(() => JSON.stringify(out));
+});
+
+test('stand reports the sorted union of actual class codes across loaded layers', async () => {
+  const { app, state, data } = setup();
+  const codes = async () => (await app.run('pointcloud_stand') as { sampled_classes: number[] }).sampled_classes;
+  const other = cloud([[0, 0, 0, 200], [1, 0, 0, 0], [2, 0, 0, 2]], [0, 0, 0]);
+  data.set('b', other);
+  assert.deepEqual(await codes(), [2, 6]); // The second layer is still loading.
+  Object.assign(state.pointclouds[1], { indexingProgress: 1, visible: false });
+  assert.deepEqual(await codes(), [0, 2, 6, 200]);
+  other.classifications = new Float32Array([6, 6, 6]);
+  assert.deepEqual(await codes(), [2, 6]);
+  state.pointclouds = [];
+  assert.deepEqual(await codes(), []);
+});
+
+test('a cloud without classification contributes no placeholder codes or class-filtered heights', async () => {
+  const { app, state } = setup(true, cloud([[0, 0, 7, 0]], [0, 0, 0]));
+  const query = { x: 0, y: 0, classificatie: 0 };
+  assert.equal((await app.run('pointcloud_hoogte', query) as { hoogste: number }).hoogste, 7);
+  state.pointclouds[0].hasClassification = false;
+  assert.deepEqual((await app.run('pointcloud_stand') as { sampled_classes: number[] }).sampled_classes, []);
+  await assert.rejects(app.run('pointcloud_hoogte', query), /geen_punten/);
+  assert.equal((await app.run('pointcloud_hoogte', { x: 0, y: 0 }) as { hoogste: number }).hoogste, 7);
 });
 
 test('no cloud and no viewer give clear refusals', async () => {

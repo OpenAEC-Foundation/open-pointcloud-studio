@@ -72,6 +72,11 @@ export function getClassificationOffset(format: number): number {
   return format >= 6 ? 16 : 15;
 }
 
+/** LAS 1.1+ packs flags into the upper three bits of legacy point formats. */
+export function classificationMask(versionMinor: number, format: number): number {
+  return versionMinor >= 1 && format < 6 ? 0x1f : 0xff;
+}
+
 export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
   const view = new DataView(buffer);
 
@@ -144,6 +149,7 @@ export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
   const hasColor = FORMATS_WITH_RGB.has(pointDataFormat);
   const rgbOffset = getRGBOffset(pointDataFormat);
   const classOffset = getClassificationOffset(pointDataFormat);
+  const classMask = classificationMask(versionMinor, pointDataFormat);
 
   let outIdx = 0;
 
@@ -171,7 +177,7 @@ export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
     intensities[outIdx] = intensity / 65535;
 
     // Classification
-    classifications[outIdx] = view.getUint8(offset + classOffset);
+    classifications[outIdx] = view.getUint8(offset + classOffset) & classMask;
 
     // RGB color
     if (hasColor && rgbOffset >= 0) {
