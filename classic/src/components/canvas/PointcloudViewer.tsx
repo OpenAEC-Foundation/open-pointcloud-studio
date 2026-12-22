@@ -12,7 +12,7 @@ import { useRef, useEffect, useState, useCallback, memo } from 'react';
 import * as THREE from 'three';
 import { useAppStore } from '../../state/appStore';
 import { LODController } from '../../engine/pointcloud/LODController';
-import { getBrowserPointcloud, removeBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
+import { getBrowserPointcloud, removeBrowserPointcloud, setBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
 import { createPointcloudMaterial, updatePointcloudMaterial } from '../../engine/pointcloud/PointcloudMaterial';
 
 // Dynamically import OrbitControls
@@ -330,21 +330,22 @@ const PointcloudViewerInner = () => {
         writeIdx++;
       }
 
-      // Replace geometry attributes
-      geo.setAttribute('position', new THREE.BufferAttribute(newPositions, 3));
-      if (newColors) geo.setAttribute('aColor', new THREE.BufferAttribute(newColors, 3));
-      if (newIntensities) geo.setAttribute('aIntensity', new THREE.BufferAttribute(newIntensities, 1));
-      if (newClassifications) geo.setAttribute('aClassification', new THREE.BufferAttribute(newClassifications, 1));
-
-      // Reset aSelected
-      geo.setAttribute('aSelected', new THREE.BufferAttribute(new Float32Array(keepCount), 1));
-
-      geo.computeBoundingSphere();
-
-      // Update point count in store
+      const parsed = getBrowserPointcloud(pcId);
+      if (!parsed) continue;
+      setBrowserPointcloud(pcId, {
+        ...parsed,
+        positions: newPositions,
+        colors: newColors ?? new Float32Array(keepCount * 3),
+        intensities: newIntensities ?? new Float32Array(keepCount),
+        classifications: newClassifications ?? new Float32Array(keepCount),
+      });
+      // Rebuild the viewer from the same data used by export and Docs saves.
       useAppStore.setState((s) => {
         const pc = s.pointclouds.find((p) => p.id === pcId);
-        if (pc) pc.totalPoints = keepCount;
+        if (pc) {
+          pc.totalPoints = keepCount;
+          pc.transformVersion++;
+        }
       });
     }
 

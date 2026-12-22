@@ -29,6 +29,7 @@ export async function importBrowserPointcloud(file: File, { docs, filePath = fil
         hasClassification: parsed.hasClassification, indexingProgress: 1, indexingPhase: 'Ready',
       });
     });
+    return id;
   } catch (error) {
     useAppStore.getState().removePointcloud(id);
     throw error;

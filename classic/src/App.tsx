@@ -64,10 +64,14 @@ function App() {
   const initialFile = useRef<{ host: DocsHost; id: string } | null>(null);
   const showDocsPicker = useCallback(() => setDocsPickerOpen(true), []);
 
+  const latestOpen = useRef(0);
   const openFromDocs = useCallback(async (host: DocsHost, id: string) => {
+    const request = ++latestOpen.current;
     setDocsError('');
+    setSaveMessage('');
     try {
-      await openDocsFile(host, id);
+      const layerId = await openDocsFile(host, id);
+      if (layerId && latestOpen.current === request) useAppStore.getState().setActivePointcloudId(layerId);
     } catch (reason) {
       setDocsError(reason instanceof Error ? reason.message : String(reason));
     }

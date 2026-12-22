@@ -37,7 +37,7 @@ export function getDocsHost() {
 export async function openDocsFile(host: DocsHost, id: string) {
   const file = await host.open(id);
   const source = new File([file.bytes], file.name);
-  await importBrowserPointcloud(source, {
+  return importBrowserPointcloud(source, {
     docs: { id: file.id, version: file.version, readOnly: file.readOnly, source },
   });
 }
