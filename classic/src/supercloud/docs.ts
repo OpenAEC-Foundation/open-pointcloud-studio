@@ -1,6 +1,6 @@
 import { useAppStore } from '../state/appStore';
 import { getBrowserPointcloud } from '../engine/pointcloud/BrowserPointcloudStore';
-import { editedXYZBytes } from './editedXYZ';
+import { editedTextCloudBytes } from './editedTextCloud';
 import { importBrowserPointcloud } from '../engine/pointcloud/importBrowserPointcloud';
 
 export interface DocsSaveActions {
@@ -50,7 +50,7 @@ export async function saveDocsFile(host: DocsHost, layerId: string, name?: strin
   if (name === undefined && (docs.readOnly || !docs.id)) throw new Error('Use Save as to create a copy.');
   const bytes = layer.transformVersion === 0
     ? new Uint8Array(await docs.source.arrayBuffer())
-    : await editedXYZBytes(docs.source, getBrowserPointcloud(layerId));
+    : await editedTextCloudBytes(docs.source, getBrowserPointcloud(layerId));
   if (findLayer()?.transformVersion !== layer.transformVersion) throw new Error('The scan changed. Save it again.');
 
   const target = name === undefined ? { id: docs.id, expectedVersion: docs.version } : { name };

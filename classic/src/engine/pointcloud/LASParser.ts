@@ -45,6 +45,8 @@ export interface ParsedPointcloud {
   hasColor: boolean;
   hasIntensity: boolean;
   hasClassification: boolean;
+  /** Row in the original loaded text scan, after thinning or deleting points. */
+  originalPointIndices?: Uint32Array;
   /** Optional triangle face indices (for mesh formats like OBJ) */
   indices?: Uint32Array;
 }

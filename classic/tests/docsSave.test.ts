@@ -1,23 +1,47 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { pointSubset } from '../src/engine/pointcloud/pointSubset.ts';
+import { parsePTS } from '../src/engine/pointcloud/PTSParser.ts';
 import { parseXYZ } from '../src/engine/pointcloud/XYZParser.ts';
-import { editedXYZBytes } from '../src/supercloud/editedXYZ.ts';
+import { editedTextCloudBytes } from '../src/supercloud/editedTextCloud.ts';
 
 test('edited XYZ documents retain their coordinate system after thinning', async () => {
   const file = new File(['155000 463000 10\n155002 463004 16\n'], 'survey.xyz');
-  const data = parseXYZ(await file.arrayBuffer());
-  data.positions = data.positions.slice(3);
+  const data = pointSubset(parseXYZ(await file.arrayBuffer()), Uint32Array.of(1));
   data.positions[1] += 2;
-  const bytes = await editedXYZBytes(file, data);
+  const bytes = await editedTextCloudBytes(file, data);
   assert.equal(new TextDecoder().decode(bytes), '155002 463004 18\n');
 });
 
 test('rejects edited previews, reconstructed faces and unrepresented source fields', async () => {
   const file = new File(['1 2 3\n2 4 6\n'], 'scan.xyz');
   const data = parseXYZ(await file.arrayBuffer());
-  await assert.rejects(editedXYZBytes(new File(['1 2 3 255\n2 4 6 22\n'], 'intensity.xyz'), data));
-  await assert.rejects(editedXYZBytes(new File(['1 2 3\n2 4 6\n3 5 7\n'], 'sampled.xyz'), data));
-  await assert.rejects(editedXYZBytes(new File([file], 'scan.laz'), data));
+  await assert.rejects(editedTextCloudBytes(new File(['1 2 3 255 3\n2 4 6 22 5\n'], 'unknown.xyz'), data));
+  await assert.rejects(editedTextCloudBytes(new File(['1 2 3\n2 4 6\n3 5 7\n'], 'sampled.xyz'), data));
+  await assert.rejects(editedTextCloudBytes(new File([file], 'scan.laz'), data));
   data.indices = new Uint32Array([0, 0, 1]);
-  await assert.rejects(editedXYZBytes(file, data));
+  await assert.rejects(editedTextCloudBytes(file, data));
+});
+
+for (const extension of ['xyz', 'pts']) {
+  test(extension + ' keeps the exact source attributes through two point subsets and a translation', async () => {
+    const rows = ['0 0 0 -19 44 00 8', '1 1 1 +21.50 001 2 03', '2 2 2 18 2 2 2', '3 3 3 -003 004 5 06'];
+    const header = extension === 'pts' ? '4\r\n' : '';
+    const file = new File([header + rows.join('\r\n')], 'site.' + extension);
+    const parse = extension === 'pts' ? parsePTS : parseXYZ;
+    const full = parse(await file.arrayBuffer());
+    const first = pointSubset(full, Uint32Array.of(1, 2, 3));
+    const second = pointSubset(first, Uint32Array.of(0, 2));
+    second.positions[1] += 5;
+    const saved = new TextDecoder().decode(await editedTextCloudBytes(file, second));
+    assert.equal(saved, (extension === 'pts' ? '2\n' : '') + '1 1 6 +21.50 001 2 03\n3 3 3 -003 004 5 06\n');
+  });
+}
+
+test('PTS keeps an absent count header and rejects an incorrect declared count', async () => {
+  const rows = '1 2 3 -2048\n2 4 6 +002\n';
+  const file = new File([rows], 'source.pts');
+  const data = parsePTS(await file.arrayBuffer());
+  assert.equal(new TextDecoder().decode(await editedTextCloudBytes(file, data)), rows);
+  await assert.rejects(editedTextCloudBytes(new File(['3\n' + rows], 'wrong.pts'), data));
 });
