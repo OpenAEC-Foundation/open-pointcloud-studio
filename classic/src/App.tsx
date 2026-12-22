@@ -11,7 +11,7 @@ import { AppMenu } from './components/dialogs/AppMenu/AppMenu';
 import { useAppStore } from './state/appStore';
 
 import { DocsOpenDialog } from './supercloud/DocsOpenDialog';
-import { getDocsHost, openDocsFile, type DocsHost } from './supercloud/docs';
+import { getDocsHost, openDocsFile, saveDocsFile, type DocsHost } from './supercloud/docs';
 
 function App() {
   const rightPanelOpen = useAppStore((s) => s.rightPanelOpen);
@@ -25,6 +25,42 @@ function App() {
   const [docsHost, setDocsHost] = useState(getDocsHost);
   const [docsPickerOpen, setDocsPickerOpen] = useState(false);
   const [docsError, setDocsError] = useState('');
+  const [saveMessage, setSaveMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const activeDocsLayer = useAppStore(s => s.pointclouds.find(layer => layer.id === s.activePointcloudId && layer.docs));
+  const canSaveAs = !!docsHost?.save && !!activeDocsLayer && activeDocsLayer.indexingProgress >= 1 && !saving;
+  const canSave = canSaveAs && !!activeDocsLayer?.docs?.id && !activeDocsLayer?.docs?.readOnly;
+  const save = useCallback(async (asCopy: boolean) => {
+    if (!docsHost?.save || !activeDocsLayer?.docs || savingRef.current) return;
+    if (asCopy ? !canSaveAs : !canSave) return;
+    let name: string | undefined;
+    if (asCopy) {
+      const ext = activeDocsLayer.docs.source.name.match(/\.[^.]+$/)?.[0] ?? '';
+      const copyName = activeDocsLayer.fileName.replace(/\.[^.]+$/, '') + ' (copy)' + ext;
+      const answer = window.prompt('Name of the copy in Docs', copyName)?.trim();
+      if (!answer) return;
+      if (!answer.toLowerCase().endsWith(ext.toLowerCase())) {
+        setDocsError('Keep the original file extension ' + ext + '.');
+        return;
+      }
+      name = answer;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSaveMessage('');
+    setDocsError('');
+    try {
+      const result = await saveDocsFile(docsHost, activeDocsLayer.id, name);
+      setSaveMessage(result.id ? `Saved ${result.name} in Docs (version ${result.version}).` : `Downloaded ${result.name}.`);
+    } catch (reason) {
+      setDocsError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [activeDocsLayer, canSave, canSaveAs, docsHost]);
+  const saveActions = docsHost?.save ? { save, canSave, canSaveAs } : undefined;
   const initialFile = useRef<{ host: DocsHost; id: string } | null>(null);
   const showDocsPicker = useCallback(() => setDocsPickerOpen(true), []);
 
@@ -85,6 +121,11 @@ function App() {
   // Ctrl+O opens the AppMenu / file open
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (docsHost?.save && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void save(e.shiftKey);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         if (docsHost) showDocsPicker();
@@ -93,7 +134,7 @@ function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [docsHost, showDocsPicker, setAppMenuOpen]);
+  }, [docsHost, save, showDocsPicker, setAppMenuOpen]);
 
   // Block browser shortcuts in production
   useEffect(() => {
@@ -122,7 +163,7 @@ function App() {
       <MenuBar onSettingsClick={() => setShowSettings(true)} />
 
       {/* Ribbon */}
-      <Ribbon openDocs={docsHost ? showDocsPicker : undefined} />
+      <Ribbon saveActions={saveActions} openDocs={docsHost ? showDocsPicker : undefined} />
 
       {/* Main Content Area */}
       <div className="flex flex-1 overflow-hidden">
@@ -183,7 +224,7 @@ function App() {
       <StatusBar />
 
       {/* App Menu (File backstage overlay) */}
-      <AppMenu openDocs={docsHost ? showDocsPicker : undefined} isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
+      <AppMenu saveActions={saveActions} openDocs={docsHost ? showDocsPicker : undefined} isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
 
       {docsHost && docsPickerOpen && (
         <DocsOpenDialog host={docsHost} onClose={() => setDocsPickerOpen(false)}
@@ -191,8 +232,15 @@ function App() {
       )}
       {docsError && (
         <div role="alert" className="absolute bottom-8 left-4 z-50 rounded border border-cad-border bg-cad-surface p-3">
-          Could not open file from Docs: {docsError}
+          Docs: {docsError}
           <button type="button" className="ml-3 underline" onClick={() => setDocsError('')}>Dismiss</button>
+        </div>
+      )}
+
+      {saveMessage && !docsError && (
+        <div role="status" className="absolute bottom-8 left-4 z-50 rounded border border-cad-border bg-cad-surface p-3">
+          {saveMessage}
+          <button type="button" className="ml-3 underline" onClick={() => setSaveMessage('')}>Dismiss</button>
         </div>
       )}
 
