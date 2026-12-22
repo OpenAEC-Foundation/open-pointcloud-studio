@@ -36,8 +36,8 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
     'property uchar green',
     'property uchar blue',
     'property float intensity',
-    'property uchar classification',
   ];
+  if (parsed.hasClassification) headerLines.push('property uchar classification');
 
   if (hasFaces) {
     headerLines.push(`element face ${numFaces}`);
@@ -59,9 +59,9 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
       const g = Math.round(parsed.colors[i * 3 + 1] * 255);
       const b = Math.round(parsed.colors[i * 3 + 2] * 255);
       const intensity = parsed.intensities[i];
-      const classification = Math.round(parsed.classifications[i]);
-
-      lines.push(`${x} ${y} ${z} ${r} ${g} ${b} ${intensity} ${classification}`);
+      const fields = [x, y, z, r, g, b, intensity];
+      if (parsed.hasClassification) fields.push(Math.round(parsed.classifications[i]));
+      lines.push(fields.join(' '));
     }
 
     if (hasFaces) {
@@ -80,8 +80,8 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
   // Binary little-endian format
   const headerBytes = new TextEncoder().encode(headerStr);
 
-  // Each vertex: 3 floats (12) + 3 uchars (3) + 1 float (4) + 1 uchar (1) = 20 bytes
-  const vertexSize = 20;
+  // XYZ, RGB and intensity occupy 19 bytes, followed by the optional class byte.
+  const vertexSize = parsed.hasClassification ? 20 : 19;
   // Each face: 1 uchar (count=3) + 3 ints (12) = 13 bytes
   const faceSize = 13;
 
@@ -105,7 +105,7 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
     // Intensity (float32 LE)
     view.setFloat32(offset + 15, parsed.intensities[i], true);
     // Classification (uint8)
-    uint8[offset + 19] = Math.round(parsed.classifications[i]);
+    if (parsed.hasClassification) uint8[offset + 19] = Math.round(parsed.classifications[i]);
     offset += vertexSize;
   }
 

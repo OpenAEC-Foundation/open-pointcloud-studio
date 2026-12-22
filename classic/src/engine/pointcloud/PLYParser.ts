@@ -35,6 +35,11 @@ function readTyped(view: DataView, offset: number, type: string): number {
   }
 }
 
+function classificationCode(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('Invalid PLY classification value');
+  return Math.trunc(Math.max(0, Math.min(255, value)));
+}
+
 export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
   // Parse header as text
   const bytes = new Uint8Array(buffer);
@@ -92,6 +97,7 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
   const gIdx = findProp(['green', 'g']);
   const bIdx = findProp(['blue', 'b']);
   const iIdx = findProp(['intensity', 'scalar_intensity']);
+  const classIdx = findProp(['classification', 'class']);
 
   if (xIdx < 0 || yIdx < 0 || zIdx < 0) {
     throw new Error('PLY file missing x/y/z vertex properties');
@@ -99,6 +105,7 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
 
   const hasColor = rIdx >= 0 && gIdx >= 0 && bIdx >= 0;
   const hasIntensity = iIdx >= 0;
+  const hasClassification = classIdx >= 0;
 
   const maxPoints = 1_000_000;
   const stride = vertexCount > maxPoints ? Math.ceil(vertexCount / maxPoints) : 1;
@@ -166,10 +173,11 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
         intensities[outIdx] = parseFloat(vals[iIdx]);
       }
 
+      if (hasClassification) classifications[outIdx] = classificationCode(Number(vals[classIdx]));
       outIdx++;
     }
 
-    return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity);
+    return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity, hasClassification);
   }
 
   // Binary format
@@ -233,10 +241,14 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
       intensities[outIdx] = readTyped(dataView, base + propOffsets[iIdx], properties[iIdx].type);
     }
 
+    if (hasClassification) {
+      const value = readTyped(dataView, base + propOffsets[classIdx], properties[classIdx].type);
+      classifications[outIdx] = classificationCode(value);
+    }
     outIdx++;
   }
 
-  return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity);
+  return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity, hasClassification);
 }
 
 function buildResult(
@@ -245,7 +257,7 @@ function buildResult(
   intensities: Float32Array, classifications: Float32Array,
   minX: number, minY: number, minZ: number,
   maxX: number, maxY: number, maxZ: number,
-  hasColor: boolean, hasIntensity: boolean,
+  hasColor: boolean, hasIntensity: boolean, hasClassification: boolean,
 ): ParsedPointcloud {
   const header: LASHeader = {
     signature: 'PLY',
@@ -267,6 +279,6 @@ function buildResult(
     center: [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
     hasColor,
     hasIntensity,
-    hasClassification: false,
+    hasClassification,
   };
 }
