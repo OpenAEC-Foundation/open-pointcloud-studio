@@ -10,6 +10,7 @@ import { SettingsDialog } from './components/SettingsDialog/SettingsDialog';
 import { AppMenu } from './components/dialogs/AppMenu/AppMenu';
 import { useAppStore } from './state/appStore';
 
+import { DocsCopyDialog } from './supercloud/DocsCopyDialog';
 import { DocsOpenDialog } from './supercloud/DocsOpenDialog';
 import { getDocsHost, openDocsFile, saveDocsFile, type DocsHost } from './supercloud/docs';
 
@@ -28,23 +29,18 @@ function App() {
   const [saveMessage, setSaveMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string; extension: string } | null>(null);
   const activeDocsLayer = useAppStore(s => s.pointclouds.find(layer => layer.id === s.activePointcloudId && layer.docs));
   const canSaveAs = !!docsHost?.save && !!activeDocsLayer && activeDocsLayer.indexingProgress >= 1 && !saving;
   const canSave = canSaveAs && !!activeDocsLayer?.docs?.id && !activeDocsLayer?.docs?.readOnly;
-  const save = useCallback(async (asCopy: boolean) => {
+  const save = useCallback(async (asCopy: boolean, name?: string) => {
     if (!docsHost?.save || !activeDocsLayer?.docs || savingRef.current) return;
     if (asCopy ? !canSaveAs : !canSave) return;
-    let name: string | undefined;
-    if (asCopy) {
+    if (asCopy && name === undefined) {
       const ext = activeDocsLayer.docs.source.name.match(/\.[^.]+$/)?.[0] ?? '';
       const copyName = activeDocsLayer.fileName.replace(/\.[^.]+$/, '') + ' (copy)' + ext;
-      const answer = window.prompt('Name of the copy in Docs', copyName)?.trim();
-      if (!answer) return;
-      if (!answer.toLowerCase().endsWith(ext.toLowerCase())) {
-        setDocsError('Keep the original file extension ' + ext + '.');
-        return;
-      }
-      name = answer;
+      setCopyTarget({ id: activeDocsLayer.id, name: copyName, extension: ext });
+      return;
     }
     savingRef.current = true;
     setSaving(true);
@@ -125,6 +121,7 @@ function App() {
   // Ctrl+O opens the AppMenu / file open
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
       if (docsHost?.save && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void save(e.shiftKey);
@@ -230,6 +227,10 @@ function App() {
       {/* App Menu (File backstage overlay) */}
       <AppMenu saveActions={saveActions} openDocs={docsHost ? showDocsPicker : undefined} isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
 
+      {copyTarget && copyTarget.id === activeDocsLayer?.id && (
+        <DocsCopyDialog suggestedName={copyTarget.name} extension={copyTarget.extension}
+          onClose={() => setCopyTarget(null)} onSave={name => { setCopyTarget(null); void save(true, name); }} />
+      )}
       {docsHost && docsPickerOpen && (
         <DocsOpenDialog host={docsHost} onClose={() => setDocsPickerOpen(false)}
           onChoose={id => { setDocsPickerOpen(false); void openFromDocs(docsHost, id); }} />
