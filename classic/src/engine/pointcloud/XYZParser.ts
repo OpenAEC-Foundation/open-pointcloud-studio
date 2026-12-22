@@ -9,39 +9,17 @@
  *   X,Y,Z (comma-separated)
  */
 
+import { xyzLayout } from './xyzLayout.ts';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 
 export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const text = new TextDecoder().decode(buffer);
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-
-  if (lines.length === 0) throw new Error('XYZ file is empty');
-
-  // Skip comment lines at the start
-  let startLine = 0;
-  while (startLine < lines.length && (lines[startLine].startsWith('#') || lines[startLine].startsWith('//'))) {
-    startLine++;
-  }
-
-  // Detect delimiter (space, comma, tab, semicolon)
-  const sampleLine = lines[startLine].trim();
-  const delimiter = sampleLine.includes(',') ? /[,\s]+/ :
-                    sampleLine.includes(';') ? /[;\s]+/ :
-                    sampleLine.includes('\t') ? /\t+/ : /\s+/;
-
-  const sampleParts = sampleLine.split(delimiter);
-  const numCols = sampleParts.length;
-
-  // Try to detect if first row is a header
-  if (isNaN(parseFloat(sampleParts[0]))) {
-    startLine++;
-  }
-
+  const { rows: lines, width: numCols, delimiter } = xyzLayout(text);
   const hasIntensity = numCols === 4 || numCols >= 7;
   const hasColor = numCols === 6 || numCols >= 7;
 
   const maxPoints = 1_000_000;
-  const totalLines = lines.length - startLine;
+  const totalLines = lines.length;
   const stride = totalLines > maxPoints ? Math.ceil(totalLines / maxPoints) : 1;
   const estimatedCount = Math.ceil(totalLines / stride);
 
@@ -55,7 +33,7 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
 
   // First pass: bounds (sample)
   const sampleStep = Math.max(1, Math.floor(totalLines / 10000));
-  for (let i = startLine; i < lines.length; i += sampleStep) {
+  for (let i = 0; i < lines.length; i += sampleStep) {
     const parts = lines[i].trim().split(delimiter);
     if (parts.length < 3) continue;
     const x = parseFloat(parts[0]);
@@ -73,7 +51,7 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
 
   let outIdx = 0;
 
-  for (let i = startLine; i < lines.length; i += stride) {
+  for (let i = 0; i < lines.length; i += stride) {
     const parts = lines[i].trim().split(delimiter);
     if (parts.length < 3) continue;
 

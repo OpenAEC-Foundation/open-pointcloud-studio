@@ -34,7 +34,8 @@ for (const extension of ['xyz', 'pts']) {
     const second = pointSubset(first, Uint32Array.of(0, 2));
     second.positions[1] += 5;
     const saved = new TextDecoder().decode(await editedTextCloudBytes(file, second));
-    assert.equal(saved, (extension === 'pts' ? '2\n' : '') + '1 1 6 +21.50 001 2 03\n3 3 3 -003 004 5 06\n');
+    const rowsAfter = ['1 1 6 +21.50 001 2 03', '3 3 3 -003 004 5 06', ''];
+    assert.equal(saved, extension === 'pts' ? ['2', ...rowsAfter].join('\n') : rowsAfter.join('\r\n'));
   });
 }
 
@@ -44,4 +45,24 @@ test('PTS keeps an absent count header and rejects an incorrect declared count',
   const data = parsePTS(await file.arrayBuffer());
   assert.equal(new TextDecoder().decode(await editedTextCloudBytes(file, data)), rows);
   await assert.rejects(editedTextCloudBytes(new File(['3\n' + rows], 'wrong.pts'), data));
+});
+
+for (const sep of [',', ';', '\t']) {
+  test('XYZ preserves its preamble, separator and attribute tokens when saving ' + JSON.stringify(sep), async () => {
+    const preamble = ['# CRS: EPSG:28992', '', '// original survey', ['X','Y','Z','Intensity'].join(sep)];
+    const file = new File([[...preamble, ['155000','463000','10','-003'].join(sep),
+      ['155002','463004','16','+021.50'].join(sep), ''].join('\r\n')], 'site.xyz');
+    const data = pointSubset(parseXYZ(await file.arrayBuffer()), Uint32Array.of(1));
+    data.positions[1] += 2;
+    const bytes = await editedTextCloudBytes(file, data);
+    assert.equal(new TextDecoder().decode(bytes), [...preamble, ['155002','463004','18','+021.50'].join(sep), ''].join('\r\n'));
+    const reopened = parseXYZ(Uint8Array.from(bytes).buffer);
+    assert.deepEqual(reopened.center, [155002, 463004, 18]);
+    assert.equal(reopened.hasIntensity, true);
+  });
+}
+
+test('saving rejects missing delimited fields instead of shifting the next value into them', async () => {
+  const file = new File(['X,Y,Z,I\n1,2,,3,4\n'], 'incomplete.xyz');
+  await assert.rejects(editedTextCloudBytes(file, parseXYZ(await file.arrayBuffer())));
 });
