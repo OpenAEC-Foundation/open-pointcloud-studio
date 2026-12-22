@@ -9,6 +9,7 @@
  * Coordinates for the assistant are those of the file of the active cloud (X east, Y north, Z up). The scene holds
  * every cloud relative to its own centre with Y up: scene = (X - cx, Z - cz, -(Y - cy)).
  */
+import { worldCoordinates } from '../engine/pointcloud/coordinates.ts';
 import toolCatalogue from './mcp-tools.json' with { type: 'json' };
 import type { PointcloudClipBox, PointcloudColorMode, PointcloudEntry } from '../state/slices/pointcloudSlice.ts';
 
@@ -86,7 +87,6 @@ const definitions = toolCatalogue as SiteAppToolDefinition[];
 
 type World = { x: number; y: number; z: number };
 const round = (value: number, digits = 3) => { const f = 10 ** digits; return Math.round(value * f) / f; };
-const worldCoordinates = ([sx, sy, sz]: Vec3, [cx, cy, cz]: Vec3): World => ({ x: sx + cx, y: cy - sz, z: sy + cz });
 const toWorld = (scene: Vec3, center: Vec3): World => {
   const { x, y, z } = worldCoordinates(scene, center);
   return { x: round(x), y: round(y), z: round(z) };

@@ -5,7 +5,14 @@
  * Each function takes a ParsedPointcloud and returns a Blob or string.
  */
 
+import { worldCoordinates } from './coordinates.ts';
 import type { ParsedPointcloud } from './LASParser';
+
+function filePoint(parsed: ParsedPointcloud, index: number) {
+  const offset = index * 3;
+  const points = parsed.positions;
+  return worldCoordinates([points[offset], points[offset + 1], points[offset + 2]], parsed.center);
+}
 
 // ============================================================================
 // PLY Export
@@ -29,9 +36,9 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
     binary ? 'format binary_little_endian 1.0' : 'format ascii 1.0',
     'comment Exported from Open Pointcloud Studio',
     `element vertex ${numVerts}`,
-    'property float x',
-    'property float y',
-    'property float z',
+    'property double x',
+    'property double y',
+    'property double z',
     'property uchar red',
     'property uchar green',
     'property uchar blue',
@@ -52,9 +59,7 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
     const lines: string[] = [headerStr.trimEnd()];
 
     for (let i = 0; i < numVerts; i++) {
-      const x = parsed.positions[i * 3];
-      const y = parsed.positions[i * 3 + 1];
-      const z = parsed.positions[i * 3 + 2];
+      const { x, y, z } = filePoint(parsed, i);
       const r = Math.round(parsed.colors[i * 3] * 255);
       const g = Math.round(parsed.colors[i * 3 + 1] * 255);
       const b = Math.round(parsed.colors[i * 3 + 2] * 255);
@@ -80,8 +85,8 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
   // Binary little-endian format
   const headerBytes = new TextEncoder().encode(headerStr);
 
-  // XYZ, RGB and intensity occupy 19 bytes, followed by the optional class byte.
-  const vertexSize = parsed.hasClassification ? 20 : 19;
+  // Three doubles, three color bytes and a float intensity, followed by the optional class byte.
+  const vertexSize = parsed.hasClassification ? 32 : 31;
   // Each face: 1 uchar (count=3) + 3 ints (12) = 13 bytes
   const faceSize = 13;
 
@@ -94,18 +99,15 @@ export function exportToPLY(parsed: ParsedPointcloud, binary = true): Blob {
   let offset = headerBytes.length;
 
   for (let i = 0; i < numVerts; i++) {
-    // Position (3 x float32 LE)
-    view.setFloat32(offset, parsed.positions[i * 3], true);
-    view.setFloat32(offset + 4, parsed.positions[i * 3 + 1], true);
-    view.setFloat32(offset + 8, parsed.positions[i * 3 + 2], true);
-    // Color (3 x uint8)
-    uint8[offset + 12] = Math.round(parsed.colors[i * 3] * 255);
-    uint8[offset + 13] = Math.round(parsed.colors[i * 3 + 1] * 255);
-    uint8[offset + 14] = Math.round(parsed.colors[i * 3 + 2] * 255);
-    // Intensity (float32 LE)
-    view.setFloat32(offset + 15, parsed.intensities[i], true);
-    // Classification (uint8)
-    if (parsed.hasClassification) uint8[offset + 19] = Math.round(parsed.classifications[i]);
+    const { x, y, z } = filePoint(parsed, i);
+    view.setFloat64(offset, x, true);
+    view.setFloat64(offset + 8, y, true);
+    view.setFloat64(offset + 16, z, true);
+    uint8[offset + 24] = Math.round(parsed.colors[i * 3] * 255);
+    uint8[offset + 25] = Math.round(parsed.colors[i * 3 + 1] * 255);
+    uint8[offset + 26] = Math.round(parsed.colors[i * 3 + 2] * 255);
+    view.setFloat32(offset + 27, parsed.intensities[i], true);
+    if (parsed.hasClassification) uint8[offset + 31] = Math.round(parsed.classifications[i]);
     offset += vertexSize;
   }
 
@@ -139,9 +141,7 @@ export function exportToXYZ(parsed: ParsedPointcloud): string {
   const lines: string[] = [];
 
   for (let i = 0; i < numVerts; i++) {
-    const x = parsed.positions[i * 3];
-    const y = parsed.positions[i * 3 + 1];
-    const z = parsed.positions[i * 3 + 2];
+    const { x, y, z } = filePoint(parsed, i);
     const r = Math.round(parsed.colors[i * 3] * 255);
     const g = Math.round(parsed.colors[i * 3 + 1] * 255);
     const b = Math.round(parsed.colors[i * 3 + 2] * 255);
@@ -169,9 +169,7 @@ export function exportToPTS(parsed: ParsedPointcloud): string {
   const lines: string[] = [String(numVerts)];
 
   for (let i = 0; i < numVerts; i++) {
-    const x = parsed.positions[i * 3];
-    const y = parsed.positions[i * 3 + 1];
-    const z = parsed.positions[i * 3 + 2];
+    const { x, y, z } = filePoint(parsed, i);
     const intensity = parsed.intensities[i];
     const r = Math.round(parsed.colors[i * 3] * 255);
     const g = Math.round(parsed.colors[i * 3 + 1] * 255);
@@ -199,9 +197,7 @@ export function exportToCSV(parsed: ParsedPointcloud): string {
   const lines: string[] = ['x,y,z,r,g,b,intensity,classification'];
 
   for (let i = 0; i < numVerts; i++) {
-    const x = parsed.positions[i * 3];
-    const y = parsed.positions[i * 3 + 1];
-    const z = parsed.positions[i * 3 + 2];
+    const { x, y, z } = filePoint(parsed, i);
     const r = Math.round(parsed.colors[i * 3] * 255);
     const g = Math.round(parsed.colors[i * 3 + 1] * 255);
     const b = Math.round(parsed.colors[i * 3 + 2] * 255);
