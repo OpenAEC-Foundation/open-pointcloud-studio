@@ -19,15 +19,16 @@ export function DocsCopyDialog({ suggestedName, extension, onSave, onClose }: Pr
   return (
     <dialog ref={dialog} onCancel={onClose} aria-labelledby="docs-copy-title"
       className="m-auto w-96 rounded border border-cad-border bg-cad-surface p-4 text-cad-text">
-      <form onSubmit={event => { event.preventDefault(); if (valid) onSave(name.trim()); }}>
-        <h2 id="docs-copy-title" className="mb-3 font-semibold">Save a copy in Docs</h2>
-        <label>File name ({extension})
-          <input autoFocus value={name} onChange={event => setName(event.target.value)}
-            className="mb-3 block w-full rounded border border-cad-border bg-cad-bg p-2" />
-        </label>
-        <button type="submit" className="mr-3 underline" disabled={!valid}>Save copy</button>
-        <button type="button" onClick={onClose}>Cancel</button>
-      </form>
+      <h2 id="docs-copy-title" className="mb-3 font-semibold">Save a copy in Docs</h2>
+      <label>File name ({extension})
+        <input autoFocus value={name} onChange={event => setName(event.target.value)}
+          onKeyDown={event => {
+            if (valid && event.key === 'Enter' && !event.nativeEvent.isComposing) onSave(name.trim());
+          }}
+          className="mb-3 block w-full rounded border border-cad-border bg-cad-bg p-2" />
+      </label>
+      <button type="button" className="mr-3 underline" disabled={!valid} onClick={() => onSave(name.trim())}>Save copy</button>
+      <button type="button" onClick={onClose}>Cancel</button>
     </dialog>
   );
 }
