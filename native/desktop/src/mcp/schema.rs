@@ -309,6 +309,28 @@ fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
                 format!("{at}.{name}")
             }
         };
+        let allowed_names = || {
+            properties
+                .into_iter()
+                .flat_map(|map| map.keys())
+                .map(|name| nested(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        if schema.get("additionalProperties") == Some(&Value::Bool(false)) {
+            if let Some(name) = fields
+                .keys()
+                .find(|name| !properties.is_some_and(|map| map.contains_key(*name)))
+            {
+                let allowed = allowed_names();
+                let hint = if allowed.is_empty() {
+                    "no arguments accepted".to_owned()
+                } else {
+                    format!("allowed arguments: {allowed}")
+                };
+                return Err(format!("unknown argument {} ({hint})", nested(name)));
+            }
+        }
         for name in schema
             .get("required")
             .and_then(Value::as_array)
@@ -322,24 +344,15 @@ fn validate(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
         }
         if let Some(minimum) = schema.get("minProperties").and_then(Value::as_u64) {
             if (fields.len() as u64) < minimum {
-                let names: Vec<String> = properties
-                    .into_iter()
-                    .flat_map(|properties| properties.keys())
-                    .map(|name| nested(name))
-                    .collect();
                 return Err(format!(
                     "give at least {minimum} of the arguments {}",
-                    names.join(", ")
+                    allowed_names()
                 ));
             }
         }
         for (name, field) in fields {
-            match properties.and_then(|properties| properties.get(name)) {
-                Some(field_schema) => validate(field_schema, field, &nested(name))?,
-                None if schema.get("additionalProperties") == Some(&Value::Bool(false)) => {
-                    return Err(format!("unknown argument {}", nested(name)));
-                }
-                None => {}
+            if let Some(field_schema) = properties.and_then(|map| map.get(name)) {
+                validate(field_schema, field, &nested(name))?;
             }
         }
     }
@@ -405,7 +418,10 @@ mod tests {
         );
         assert_eq!(
             check(json!({"yaw": 0, "pan": [1, 2], "zoom": 1})),
-            Err("unknown argument zoom".into())
+            Err(
+                "unknown argument zoom (allowed arguments: count, factor, name, pan, tool, yaw)"
+                    .into()
+            )
         );
         assert_eq!(
             check(json!({"yaw": 0, "pan": [1, 2], "name": "toolong"})),
@@ -431,6 +447,22 @@ mod tests {
             check(json!({"yaw": 0, "pan": [1, 2], "count": 1e300})),
             Err("count must be an integer, not 1e+300".into())
         );
+    }
+
+    #[test]
+    fn unknown_arguments_identify_the_allowed_names_at_the_same_level() {
+        let settings = object(vec![required("size", number("Size"))]);
+        let schema = object(vec![required("settings", settings)]);
+        assert_eq!(
+            validate_arguments(&schema, &json!({"settings": {"szie": 2}})),
+            Err("unknown argument settings.szie (allowed arguments: settings.size)".into())
+        );
+        assert_eq!(
+            validate_arguments(&object(vec![]), &json!({"size": 2})),
+            Err("unknown argument size (no arguments accepted)".into())
+        );
+        let open = json!({"type": "object"});
+        assert_eq!(validate_arguments(&open, &json!({"size": 2})), Ok(()));
     }
 
     #[test]

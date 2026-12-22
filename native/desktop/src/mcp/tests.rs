@@ -454,6 +454,7 @@ fn from_2025_11_25_arguments_that_do_not_fit_are_a_tool_error() {
                 "set_class_visible",
                 json!({"code": 6.0, "visible": true}),
             ),
+            call(7, "set_point_size", json!({"szie": 2})),
         ],
         link,
     );
@@ -472,6 +473,12 @@ fn from_2025_11_25_arguments_that_do_not_fit_are_a_tool_error() {
     // An unknown tool and arguments that are no object stay protocol errors.
     assert_eq!(by_id(&answers, 4)["error"]["code"], INVALID_PARAMS);
     assert_eq!(by_id(&answers, 5)["error"]["code"], INVALID_PARAMS);
+    let typo = &by_id(&answers, 7)["result"];
+    assert_eq!(typo["isError"], true);
+    assert_eq!(
+        typo["content"][0]["text"],
+        "Invalid arguments for set_point_size: unknown argument szie (allowed arguments: size)"
+    );
     // A whole number written with a fraction is an integer.
     assert_eq!(by_id(&answers, 6)["result"]["isError"], false);
     assert_eq!(
