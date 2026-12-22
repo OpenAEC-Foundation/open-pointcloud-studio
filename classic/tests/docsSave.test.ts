@@ -66,3 +66,18 @@ test('saving rejects missing delimited fields instead of shifting the next value
   const file = new File(['X,Y,Z,I\n1,2,,3,4\n'], 'incomplete.xyz');
   await assert.rejects(editedTextCloudBytes(file, parseXYZ(await file.arrayBuffer())));
 });
+
+for (const ext of ['xyz', 'pts']) {
+  test(ext + ' keeps source coordinate precision on untouched axes after thinning and moving a point', async () => {
+    const rows = ['0 0 0 001', '+12345678.123456789 9876543.876543210 -000.1250 002', '40000000 40000000 10 003'];
+    const prefix = ext === 'pts' ? '3\n' : '';
+    const file = new File([prefix + rows.join('\n') + '\n'], 'survey.' + ext);
+    const parse = ext === 'xyz' ? parseXYZ : parsePTS;
+    const point = pointSubset(parse(await file.arrayBuffer()), Uint32Array.of(1));
+    const saved = async () => new TextDecoder().decode(await editedTextCloudBytes(file, point));
+    const count = ext === 'pts' ? '1\n' : '';
+    assert.equal(await saved(), count + rows[1] + '\n');
+    point.positions[1] += 2;
+    assert.equal(await saved(), count + '+12345678.123456789 9876543.876543210 1.875 002\n');
+  });
+}

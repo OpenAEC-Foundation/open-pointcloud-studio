@@ -31,8 +31,6 @@ export async function editedTextCloudBytes(source: File, parsed?: ParsedPointclo
     if (fields.length !== width || !fields.every(field => Number.isFinite(Number(field)) && Number(field) === parseFloat(field))) {
       throw new Error(unsupported);
     }
-    // A PTS intensity may be signed. Keep the original attribute tokens rather than re-encoding display values.
-    rows[i] = fields.slice(3).join(separator);
   }
 
   const points = parsed.positions;
@@ -46,9 +44,14 @@ export async function editedTextCloudBytes(source: File, parsed?: ParsedPointclo
     const offset = i * 3;
     const { x, y, z } = worldCoordinates([points[offset], points[offset + 1], points[offset + 2]], parsed.center);
     if (![x, y, z].every(Number.isFinite)) throw new Error('The edited scan contains invalid coordinates.');
-    const attributes = rows[start + row];
-    const xyz = [x, y, z].join(separator);
-    lines.push(attributes ? xyz + separator + attributes : xyz);
+    const fields = splitFields(rows[start + row]);
+    const [cx, cy, cz] = parsed.center;
+    // The parsers centre and round each axis to float32 for rendering. Preserve the source
+    // token unless the corresponding viewer coordinate actually changed.
+    if (points[offset] !== Math.fround(Number(fields[0]) - cx)) fields[0] = String(x);
+    if (points[offset + 2] !== Math.fround(-(Number(fields[1]) - cy))) fields[1] = String(y);
+    if (points[offset + 1] !== Math.fround(Number(fields[2]) - cz)) fields[2] = String(z);
+    lines.push(fields.join(separator));
   }
   const newline = layout && text.includes('\r\n') ? '\r\n' : '\n';
   return new TextEncoder().encode(lines.join(newline) + newline);
