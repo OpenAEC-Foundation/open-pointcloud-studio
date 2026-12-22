@@ -536,6 +536,48 @@ fn what_a_project_cannot_hold_is_refused_or_named() {
 }
 
 #[test]
+fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    fill(&mut studio, &desk);
+    save(&mut studio, &desk.project()).unwrap();
+    let original = fs::read(desk.project()).unwrap();
+    let copy = desk.at("copy.ifcx");
+
+    let mut fresh = desk.user("second");
+    load(&mut fresh, &studio.clouds[0].cloud.path);
+    let mut colours = pointcloud_core::photo_colour::PointColours::new(4);
+    colours.set(0, [10, 20, 30]);
+    fresh.clouds[0].colours = Some(Arc::new(colours));
+    assert!(open(&mut fresh, &desk.project())
+        .unwrap_err()
+        .contains("photo colours"));
+    assert!(fresh.clouds[0].colours.is_some());
+
+    studio.clouds[0].faces = Some(crate::faces::FaceLayer::showing(Arc::default(), true));
+    studio.clouds[0].mesh = Some(Arc::default());
+    studio.clouds[0].colours = fresh.clouds[0].colours.take();
+    for path in [desk.project(), copy.clone()] {
+        let reason = save(&mut studio, &path).unwrap_err();
+        for detail in [
+            "hall.xyz",
+            "photo colours",
+            "generated mesh",
+            "detected faces",
+        ] {
+            assert!(reason.contains(detail), "{reason}");
+        }
+    }
+    assert_eq!(fs::read(desk.project()).unwrap(), original);
+    assert!(!copy.exists());
+
+    studio.clouds[0].colours = None;
+    studio.clouds[0].faces = None;
+    studio.clouds[0].mesh_from_file = true;
+    assert!(studio.project_document().is_ok());
+}
+
+#[test]
 fn a_project_with_a_missing_or_changed_scan_does_not_open() {
     let desk = Desk::new();
     let mut studio = desk.user("first");

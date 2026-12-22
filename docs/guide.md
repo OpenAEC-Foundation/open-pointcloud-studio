@@ -90,7 +90,7 @@ Open a project like a scan: with **Import point cloud**, by dropping it on the w
 
 - Views, drawings and sheets are also kept on the computer, as before. Those of the project replace the ones with the same identity. One that was changed on this computer without saving the project is kept beside it as a copy, and one that a colleague deleted goes here too.
 - Views that this computer already had of the scans in a project are saved with it. A drawing or sheet that also uses a scan which is not open is left out, and the status line says so.
-- Deleted points are not part of a project: saving is refused until they are exported or the deletion is undone. Photo colours, detected faces and meshes made in the application are left out, and the status line names them.
+- Deleted points are not part of a project: saving is refused until they are exported or the deletion is undone. If a scan has photo colours, detected faces or a generated mesh, Studio names the edits and refuses to save or replace the workspace by opening another project. Export the edits you want to keep before removing them.
 - When someone else changed the file after it was opened, saving puts both changes in it; open the project again to see theirs. When both changed the same place, nothing is written and the message names that place.
 - What other software keeps in the file stays as it is, to the last digit.
 
