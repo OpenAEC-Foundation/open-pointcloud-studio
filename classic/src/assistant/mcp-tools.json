@@ -87,6 +87,26 @@
     }
   },
   {
+    "name": "pointcloud_set_color",
+    "description": "Kies de kleurmodus van de zichtbare puntenwolken. RGB, intensiteit en classificatie vereisen dat een zichtbare wolk het bijbehorende attribuut heeft.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"mode": {"type": "string", "enum": ["rgb", "elevation", "intensity", "classification"]}},
+      "required": ["mode"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_set_point_size",
+    "description": "Stel de puntgrootte van de weergave in. De actieve kleurmodus blijft behouden.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"size": {"type": "number", "minimum": 0.1, "maximum": 20}},
+      "required": ["size"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pointcloud_doorsnede",
     "description": "Toon alleen de punten in een clipbox: soort 'box' met min en max in X/Y/Z; soort 'snede' met as (x, y of z), waarde en dikte (standaard 0,5 m); soort 'uit' toont weer alles.",
     "inputSchema": {

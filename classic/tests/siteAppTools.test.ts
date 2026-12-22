@@ -247,3 +247,30 @@ test('measurements include a point on the edge as uploaded to the float32 shader
   const height = await app.run('pointcloud_hoogte', { x: 1, y: 0 }) as { aantal: number };
   assert.equal(height.aantal, 1);
 });
+
+test('native point size and color commands change independent settings and enforce native input ranges', async () => {
+  const { app, state } = setup();
+  for (const size of [0.1, 3.5, 20]) {
+    assert.deepEqual(await app.run('pointcloud_set_point_size', { size }), { ok: true, point_size: size });
+  }
+  assert.equal(state.pointcloudColorMode, 'rgb');
+  for (const size of [0, 20.1, NaN, '2']) {
+    await assert.rejects(app.run('pointcloud_set_point_size', { size }), /ongeldige_argumenten/);
+  }
+  await assert.rejects(app.run('pointcloud_set_color', { mode: 'hoogte' }), /ongeldige_argumenten/);
+  for (const mode of ['elevation', 'intensity', 'classification']) {
+    assert.deepEqual(await app.run('pointcloud_set_color', { mode }), { ok: true });
+    assert.equal(state.pointcloudColorMode, mode);
+  }
+  assert.equal(state.pointcloudPointSize, 20);
+});
+
+test('native color availability uses visible loaded clouds and permits choosing a mode for an empty view', async () => {
+  const { app, state } = setup();
+  state.pointclouds[1].hasColor = true; // Still loading.
+  await app.run('pointcloud_set_color', { mode: 'elevation' });
+  await assert.rejects(app.run('pointcloud_set_color', { mode: 'rgb' }), /kleurmodus_niet_beschikbaar/);
+  assert.equal(state.pointcloudColorMode, 'elevation');
+  state.pointclouds[0].visible = false;
+  assert.deepEqual(await app.run('pointcloud_set_color', { mode: 'rgb' }), { ok: true });
+});

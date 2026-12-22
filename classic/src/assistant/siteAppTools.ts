@@ -135,6 +135,12 @@ function sampledClassCodes(classes: Float32Array): number[] {
   return codes;
 }
 
+function supportsColorMode(layers: PointcloudEntry[], mode: PointcloudColorMode): boolean {
+  if (layers.length === 0 || mode === 'elevation') return true;
+  const attribute = { rgb: 'hasColor', intensity: 'hasIntensity', classification: 'hasClassification' } as const;
+  return layers.some(layer => layer[attribute[mode]]);
+}
+
 export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   const ready = () => host.state().pointclouds.filter(pc => pc.indexingProgress >= 1 && host.data(pc.id));
   const find = (key: string | undefined) => {
@@ -281,13 +287,23 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     const mode = modes[args.modus];
     host.setColorMode(mode);
     if (args.puntgrootte !== undefined) host.setPointSize(args.puntgrootte);
-    const list = ready(), missing = {
-      rgb: list.length > 0 && !list.some(pc => pc.hasColor), intensity: list.length > 0 && !list.some(pc => pc.hasIntensity),
-      classification: list.length > 0 && !list.some(pc => pc.hasClassification), elevation: false,
-    }[mode];
+    const missing = !supportsColorMode(ready(), mode);
     const state = host.state();
     return { kleurmodus: modeNames[state.pointcloudColorMode], puntgrootte: state.pointcloudPointSize,
       ...(missing ? { waarschuwing: `geen wolk heeft ${args.modus}; de kleuren zeggen dan weinig` } : {}) };
+  };
+
+  const setColor = ({ mode }: { mode: PointcloudColorMode }) => {
+    if (!supportsColorMode(ready().filter(layer => layer.visible), mode)) {
+      throw new Error('kleurmodus_niet_beschikbaar: geen zichtbare wolk heeft het gevraagde attribuut');
+    }
+    host.setColorMode(mode);
+    return { ok: true };
+  };
+
+  const setPointSize = ({ size }: { size: number }) => {
+    host.setPointSize(size);
+    return { ok: true, point_size: host.state().pointcloudPointSize };
   };
 
   const section = (args: { soort: string; min?: World; max?: World; as?: string; waarde?: number; dikte?: number }) => {
@@ -338,6 +354,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   };
 
   const handlers: Record<string, (args: never) => unknown> = {
+    pointcloud_set_color: setColor, pointcloud_set_point_size: setPointSize,
     pointcloud_stand: stand, pointcloud_camera: camera, pointcloud_meten: measure, pointcloud_hoogte: height,
     pointcloud_kleuren: colors, pointcloud_doorsnede: section, pointcloud_wolk: cloudTool, pointcloud_vastleggen: capture,
   };
