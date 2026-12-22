@@ -3,7 +3,6 @@
 //! it commands.
 
 use std::fs;
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -234,12 +233,6 @@ pub fn send(client: &Client, instance: &Instance, command: &Value) -> Result<Val
     )))
 }
 
-/// A port on the loopback interface that nothing listens on now.
-pub fn free_port() -> std::io::Result<u16> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    Ok(listener.local_addr()?.port())
-}
-
 /// Wait until the discovery file of a started process names an instance
 /// that answers, while the process still runs.
 pub fn await_instance(
@@ -271,12 +264,12 @@ pub fn await_instance(
     }
 }
 
-/// The command line that starts a window with its command API on `port`.
-pub fn start_command(program: &Path, port: u16, files: &[PathBuf]) -> Command {
+/// Let the new window bind its own ephemeral port and publish it in its discovery file.
+fn start_command(program: &Path, files: &[PathBuf]) -> Command {
     let mut command = Command::new(program);
     command
         .arg("--api-port")
-        .arg(port.to_string())
+        .arg("0")
         .args(files)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -351,11 +344,10 @@ pub fn start(
     files: &[PathBuf],
     client: &Client,
 ) -> Result<Instance, String> {
-    let port = free_port().map_err(|error| format!("no free port: {error}"))?;
-    let mut child = spawn_detached(start_command(program, port, files))
+    let mut child = spawn_detached(start_command(program, files))
         .map_err(|error| format!("could not start {}: {error}", program.display()))?;
     eprintln!(
-        "open-pointcloud-studio mcp: started {} (pid {}) with its command API on port {port}",
+        "open-pointcloud-studio mcp: started {} (pid {})",
         program.display(),
         child.id()
     );
@@ -518,7 +510,11 @@ mod tests {
     }
 
     fn closed_port() -> u16 {
-        free_port().unwrap()
+        std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
     }
 
     #[test]
@@ -774,10 +770,9 @@ mod tests {
     }
 
     #[test]
-    fn the_start_command_asks_for_the_port_and_opens_the_files() {
+    fn the_started_window_selects_its_port_and_opens_the_requested_files() {
         let command = start_command(
             Path::new("studio"),
-            47_911,
             &[PathBuf::from("/scans/a.e57"), PathBuf::from("/scans/b.laz")],
         );
         let arguments: Vec<_> = command
@@ -786,9 +781,7 @@ mod tests {
             .collect();
         assert_eq!(
             arguments,
-            ["--api-port", "47911", "/scans/a.e57", "/scans/b.laz"]
+            ["--api-port", "0", "/scans/a.e57", "/scans/b.laz"]
         );
-        let port = free_port().unwrap();
-        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     }
 }
