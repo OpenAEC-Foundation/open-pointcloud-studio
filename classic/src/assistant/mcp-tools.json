@@ -1,0 +1,153 @@
+[
+  {
+    "name": "pointcloud_stand",
+    "description": "Stand van de app: de geladen wolken (id, bestand, aantal punten, begrenzing in X/Y/Z met Z omhoog, attributen RGB/intensiteit/classificatie, zichtbaar, actief), kleurmodus, puntgrootte, camera en doorsnede.",
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "name": "pointcloud_camera",
+    "description": "Zet het aanzicht: 'passend' (alles in beeld), 'boven', 'onder', 'voor' (vanuit het zuiden), 'achter', 'links' (vanuit het westen), 'rechts' of 'iso'. Of geef positie en doel in X/Y/Z.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "aanzicht": {
+          "type": "string",
+          "enum": ["passend", "boven", "onder", "voor", "achter", "links", "rechts", "iso"]
+        },
+        "positie": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "camerapositie"
+        },
+        "doel": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "punt waar de camera naar kijkt"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_meten",
+    "description": "Meet tussen twee punten in X/Y/Z: afstand, horizontale afstand en hoogteverschil. Met vastklikken eerst naar het dichtstbijzijnde punt van de zichtbare wolken.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "van": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "beginpunt"
+        },
+        "naar": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "eindpunt"
+        },
+        "vastklikken": {"type": "boolean"}
+      },
+      "required": ["van", "naar"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_hoogte",
+    "description": "Hoogte (Z) van de punten binnen een straal rond (x, y): laagste, hoogste, gemiddelde en aantal. Optioneel alleen één ASPRS-classificatie (2 = maaiveld, 6 = gebouw).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "straal": {"type": "number", "minimum": 0.01, "maximum": 100, "description": "in meters, standaard 0,5"},
+        "classificatie": {"type": "integer", "minimum": 0, "maximum": 255}
+      },
+      "required": ["x", "y"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_kleuren",
+    "description": "Kleur de punten op attribuut: rgb, intensiteit, hoogte of classificatie. Optioneel de puntgrootte (0,1–20).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "modus": {"type": "string", "enum": ["rgb", "intensiteit", "hoogte", "classificatie"]},
+        "puntgrootte": {"type": "number", "minimum": 0.1, "maximum": 20}
+      },
+      "required": ["modus"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_doorsnede",
+    "description": "Toon alleen de punten in een clipbox: soort 'box' met min en max in X/Y/Z; soort 'snede' met as (x, y of z), waarde en dikte (standaard 0,5 m); soort 'uit' toont weer alles.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "soort": {"type": "string", "enum": ["box", "snede", "uit"]},
+        "min": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "hoek van de box"
+        },
+        "max": {
+          "type": "object",
+          "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}},
+          "required": ["x", "y", "z"],
+          "additionalProperties": false,
+          "description": "tegenoverliggende hoek"
+        },
+        "as": {"type": "string", "enum": ["x", "y", "z"]},
+        "waarde": {"type": "number", "description": "positie van de snede op de as"},
+        "dikte": {
+          "type": "number",
+          "minimum": 0.001,
+          "maximum": 1000,
+          "description": "dikte van de snede in meters"
+        }
+      },
+      "required": ["soort"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_wolk",
+    "description": "Maak een wolk zichtbaar of onzichtbaar, of maak hem actief (de coördinaten volgen de actieve wolk).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wolk": {"type": "string", "maxLength": 300, "description": "id of bestandsnaam"},
+        "zichtbaar": {"type": "boolean"},
+        "actief": {"type": "boolean"}
+      },
+      "required": ["wolk"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_vastleggen",
+    "description": "Een kleine schermafdruk van de 3D-weergave als data-URL, om te zien wat er in beeld is.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "maximaal": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 1024,
+          "description": "langste zijde in px, standaard 512"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+]

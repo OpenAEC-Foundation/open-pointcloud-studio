@@ -1,10 +1,24 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { readFileSync } from 'node:fs';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'workspace-tool-catalogue',
+      apply: (_config, env) => env.command === 'build' && env.mode === 'platform',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'mcp-tools.json',
+          source: readFileSync(path.resolve(__dirname, 'src/assistant/mcp-tools.json')),
+        });
+      },
+    },
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

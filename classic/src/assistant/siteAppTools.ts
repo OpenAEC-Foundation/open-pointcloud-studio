@@ -9,6 +9,7 @@
  * Coordinates for the assistant are those of the file of the active cloud (X east, Y north, Z up). The scene holds
  * every cloud relative to its own centre with Y up: scene = (X - cx, Z - cz, -(Y - cy)).
  */
+import toolCatalogue from './mcp-tools.json' with { type: 'json' };
 import type { PointcloudClipBox, PointcloudColorMode, PointcloudEntry } from '../state/slices/pointcloudSlice.ts';
 
 export type Vec3 = [number, number, number];
@@ -54,13 +55,6 @@ type Schema =
   | { type: 'string'; enum?: string[]; maxLength?: number; description?: string }
   | { type: 'boolean'; description?: string };
 
-const object = (properties: Record<string, Schema>, required: string[] = [], description?: string): Schema =>
-  ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false, ...(description ? { description } : {}) });
-const number = (description?: string, minimum?: number, maximum?: number): Schema =>
-  ({ type: 'number', ...(minimum !== undefined ? { minimum } : {}), ...(maximum !== undefined ? { maximum } : {}), ...(description ? { description } : {}) });
-const point = (description: string) => object({ x: number(), y: number(), z: number() }, ['x', 'y', 'z'], description);
-const choice = (values: string[], description?: string): Schema => ({ type: 'string', enum: values, ...(description ? { description } : {}) });
-
 function check(value: unknown, schema: Schema, path: string): void {
   const fail = (reason: string) => { throw new Error(`ongeldige_argumenten: ${path || 'argumenten'} ${reason}`); };
   if (schema.type === 'object') {
@@ -84,29 +78,9 @@ function check(value: unknown, schema: Schema, path: string): void {
   } else if (typeof value !== 'boolean') fail('moet true of false zijn');
 }
 
-const views = ['passend', 'boven', 'onder', 'voor', 'achter', 'links', 'rechts', 'iso'];
 const modes: Record<string, PointcloudColorMode> = { rgb: 'rgb', intensiteit: 'intensity', hoogte: 'elevation', classificatie: 'classification' };
 const modeNames: Record<PointcloudColorMode, string> = { rgb: 'rgb', intensity: 'intensiteit', elevation: 'hoogte', classification: 'classificatie' };
-const cloud: Schema = { type: 'string', maxLength: 300, description: 'id of bestandsnaam; standaard de actieve wolk' };
-
-const definitions: SiteAppToolDefinition[] = [
-  { name: 'pointcloud_stand', description: 'Stand van de app: de geladen wolken (id, bestand, aantal punten, begrenzing in X/Y/Z met Z omhoog, attributen RGB/intensiteit/classificatie, zichtbaar, actief), kleurmodus, puntgrootte, camera en doorsnede.',
-    inputSchema: object({}) },
-  { name: 'pointcloud_camera', description: "Zet het aanzicht: 'passend' (alles in beeld), 'boven', 'onder', 'voor' (vanuit het zuiden), 'achter', 'links' (vanuit het westen), 'rechts' of 'iso'. Of geef positie en doel in X/Y/Z.",
-    inputSchema: object({ aanzicht: choice(views), positie: point('camerapositie'), doel: point('punt waar de camera naar kijkt') }) },
-  { name: 'pointcloud_meten', description: 'Meet tussen twee punten in X/Y/Z: afstand, horizontale afstand en hoogteverschil. Met vastklikken eerst naar het dichtstbijzijnde punt van de zichtbare wolken.',
-    inputSchema: object({ van: point('beginpunt'), naar: point('eindpunt'), vastklikken: { type: 'boolean' } }, ['van', 'naar']) },
-  { name: 'pointcloud_hoogte', description: 'Hoogte (Z) van de punten binnen een straal rond (x, y): laagste, hoogste, gemiddelde en aantal. Optioneel alleen één ASPRS-classificatie (2 = maaiveld, 6 = gebouw).',
-    inputSchema: object({ x: number(), y: number(), straal: number('in meters, standaard 0,5', 0.01, 100), classificatie: { type: 'integer', minimum: 0, maximum: 255 } }, ['x', 'y']) },
-  { name: 'pointcloud_kleuren', description: 'Kleur de punten op attribuut: rgb, intensiteit, hoogte of classificatie. Optioneel de puntgrootte (0,1–20).',
-    inputSchema: object({ modus: choice(Object.keys(modes)), puntgrootte: number(undefined, 0.1, 20) }, ['modus']) },
-  { name: 'pointcloud_doorsnede', description: "Toon alleen de punten in een clipbox: soort 'box' met min en max in X/Y/Z; soort 'snede' met as (x, y of z), waarde en dikte (standaard 0,5 m); soort 'uit' toont weer alles.",
-    inputSchema: object({ soort: choice(['box', 'snede', 'uit']), min: point('hoek van de box'), max: point('tegenoverliggende hoek'), as: choice(['x', 'y', 'z']), waarde: number('positie van de snede op de as'), dikte: number('dikte van de snede in meters', 0.001, 1000) }, ['soort']) },
-  { name: 'pointcloud_wolk', description: 'Maak een wolk zichtbaar of onzichtbaar, of maak hem actief (de coördinaten volgen de actieve wolk).',
-    inputSchema: object({ wolk: { ...cloud, description: 'id of bestandsnaam' }, zichtbaar: { type: 'boolean' }, actief: { type: 'boolean' } }, ['wolk']) },
-  { name: 'pointcloud_vastleggen', description: 'Een kleine schermafdruk van de 3D-weergave als data-URL, om te zien wat er in beeld is.',
-    inputSchema: object({ maximaal: { type: 'integer', minimum: 64, maximum: 1024, description: 'langste zijde in px, standaard 512' } }) },
-];
+const definitions = toolCatalogue as SiteAppToolDefinition[];
 
 // --- Geometry -------------------------------------------------------------------------------------------------------
 
