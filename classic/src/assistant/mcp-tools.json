@@ -87,6 +87,29 @@
     }
   },
   {
+    "name": "pointcloud_set_active",
+    "description": "Maak de scanlaag met de opgegeven index actief. De actuele index staat bij de laag in pointcloud_stand.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {"index": {"type": "integer", "minimum": 0, "description": "Laagindex vanaf nul"}},
+      "required": ["index"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pointcloud_set_visible",
+    "description": "Toon of verberg de scanlaag met de opgegeven index. De actieve laag blijft geselecteerd.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "index": {"type": "integer", "minimum": 0, "description": "Laagindex vanaf nul"},
+        "visible": {"type": "boolean", "description": "true toont de laag, false verbergt haar"}
+      },
+      "required": ["index", "visible"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pointcloud_set_color",
     "description": "Kies de kleurmodus van de zichtbare puntenwolken. RGB, intensiteit en classificatie vereisen dat een zichtbare wolk het bijbehorende attribuut heeft.",
     "inputSchema": {

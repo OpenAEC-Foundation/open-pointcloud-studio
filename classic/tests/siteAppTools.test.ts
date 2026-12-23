@@ -274,3 +274,26 @@ test('native color availability uses visible loaded clouds and permits choosing 
   state.pointclouds[0].visible = false;
   assert.deepEqual(await app.run('pointcloud_set_color', { mode: 'rgb' }), { ok: true });
 });
+
+test('native layer commands use the indices reported by stand, including hidden layers', async () => {
+  const { app, state } = setup();
+  const status = () => app.run('pointcloud_stand') as Promise<{ wolken: { id: string; index: number }[] }>;
+  assert.deepEqual((await status()).wolken.map(layer => layer.index), [0, 1]);
+  const second = state.pointclouds[1];
+  assert.deepEqual(await app.run('pointcloud_set_visible', { index: 1, visible: false }), { ok: true, index: 1, visible: false });
+  assert.equal(second.visible, false);
+  assert.deepEqual(await app.run('pointcloud_set_active', { index: 1 }), { ok: true, active: 1 });
+  assert.equal(state.activePointcloudId, second.id);
+  assert.equal(second.visible, false);
+
+  for (const index of [-1, 0.5, '0', 2]) {
+    await assert.rejects(app.run('pointcloud_set_active', { index }));
+    await assert.rejects(app.run('pointcloud_set_visible', { index, visible: true }));
+  }
+  assert.equal(state.activePointcloudId, second.id);
+  assert.equal(second.visible, false);
+  state.pointclouds.shift();
+  assert.deepEqual((await status()).wolken.map(({ id, index }) => [id, index]), [[second.id, 0]]);
+  assert.deepEqual(await app.run('pointcloud_set_visible', { index: 0, visible: true }), { ok: true, index: 0, visible: true });
+  assert.equal(second.visible, true);
+});

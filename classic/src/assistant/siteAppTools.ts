@@ -180,10 +180,10 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     }
     return {
       sampled_classes: [...classes].sort((a, b) => a - b),
-      wolken: state.pointclouds.map(pc => {
+      wolken: state.pointclouds.map((pc, index) => {
         const data = host.data(pc.id), bounds = data && pc.indexingProgress >= 1 ? cloudBounds(data, pc.transformVersion) : null;
         return {
-          id: pc.id, bestand: pc.fileName, formaat: pc.format, punten: pc.totalPoints, zichtbaar: pc.visible, actief: pc.id === state.activePointcloudId,
+          index, id: pc.id, bestand: pc.fileName, formaat: pc.format, punten: pc.totalPoints, zichtbaar: pc.visible, actief: pc.id === state.activePointcloudId,
           ...(pc.indexingProgress < 1 ? { laden: { voortgang: round(pc.indexingProgress, 2), fase: pc.indexingPhase } } : {}),
           ...(bounds ? { begrenzing: bounds } : {}),
           attributen: { rgb: pc.hasColor, intensiteit: pc.hasIntensity, classificatie: pc.hasClassification },
@@ -293,6 +293,20 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       ...(missing ? { waarschuwing: `geen wolk heeft ${args.modus}; de kleuren zeggen dan weinig` } : {}) };
   };
 
+  const layerAt = (index: number) => {
+    const layer = host.state().pointclouds[index];
+    if (!layer) throw new Error('onbekende_wolk: cloud index is out of range');
+    return layer;
+  };
+  const setActive = ({ index }: { index: number }) => {
+    host.setActive(layerAt(index).id);
+    return { ok: true, active: index };
+  };
+  const setVisible = ({ index, visible }: { index: number; visible: boolean }) => {
+    host.setVisible(layerAt(index).id, visible);
+    return { ok: true, index, visible };
+  };
+
   const setColor = ({ mode }: { mode: PointcloudColorMode }) => {
     if (!supportsColorMode(ready().filter(layer => layer.visible), mode)) {
       throw new Error('kleurmodus_niet_beschikbaar: geen zichtbare wolk heeft het gevraagde attribuut');
@@ -354,6 +368,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   };
 
   const handlers: Record<string, (args: never) => unknown> = {
+    pointcloud_set_active: setActive, pointcloud_set_visible: setVisible,
     pointcloud_set_color: setColor, pointcloud_set_point_size: setPointSize,
     pointcloud_stand: stand, pointcloud_camera: camera, pointcloud_meten: measure, pointcloud_hoogte: height,
     pointcloud_kleuren: colors, pointcloud_doorsnede: section, pointcloud_wolk: cloudTool, pointcloud_vastleggen: capture,
