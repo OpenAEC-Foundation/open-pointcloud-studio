@@ -19,7 +19,7 @@ import type { ParsedPointcloud, LASHeader } from './LASParser';
 interface ScanHeader {
   columns: number;
   rows: number;
-  transform: number[]; // 4x4 column-major
+  transform: number[]; // row-major, applied to a column vector
 }
 
 function parseScanHeader(lines: string[], startIdx: number): { header: ScanHeader; nextLine: number } {
@@ -45,17 +45,40 @@ function parseScanHeader(lines: string[], startIdx: number): { header: ScanHeade
     i++;
   }
 
-  // 4x4 transformation matrix (row-major in file, store as flat array row-major)
-  const transform: number[] = [];
+  const matrix: number[][] = [];
   for (let r = 0; r < 4; r++) {
     while (i < lines.length && lines[i].trim() === '') i++;
-    const parts = lines[i++].trim().split(/\s+/);
-    for (let c = 0; c < 4; c++) {
-      transform.push(parseFloat(parts[c]));
+    const values = lines[i++]?.trim().split(/\s+/).slice(0, 4).map(Number);
+    if (!values || values.length !== 4 || !values.every(Number.isFinite)) {
+      throw new Error(`Invalid PTX transform at line ${i}`);
     }
+    matrix.push(values);
   }
+  return { header: { columns, rows, transform: registration(matrix) }, nextLine: i };
+}
 
-  return { header: { columns, rows, transform }, nextLine: i };
+/** Normalize both PTX matrix conventions once per scanner block, as the desktop reader does. */
+function registration(matrix: number[][]): number[] {
+  const axes = matrix.slice(0, 3);
+  const last = matrix[3];
+  const rowTranslation = last.slice(0, 3).some(value => Math.abs(value) >= 1e-12);
+  const columnTranslation = axes.some(axis => Math.abs(axis[3]) >= 1e-12);
+  if ((rowTranslation && columnTranslation) || Math.abs(last[3] - 1) >= 1e-12) {
+    throw new Error('Non-affine PTX transform');
+  }
+  // Normalize each direction before testing independence, regardless of the units used.
+  const [a, b, c] = axes.map(axis => {
+    const direction = axis.slice(0, 3);
+    const scale = Math.max(...direction.map(Math.abs));
+    if (scale === 0) throw new Error('Singular PTX transform');
+    return direction.map(value => value / scale);
+  });
+  const volume = a[0] * (b[1] * c[2] - b[2] * c[1]) +
+    a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  if (Math.abs(volume) <= 8 * Number.EPSILON) throw new Error('Singular PTX transform');
+
+  // With no translation the reference PTX convention still uses row vectors.
+  return columnTranslation ? matrix.flat() : matrix.flatMap((_, col) => matrix.map(row => row[col]));
 }
 
 /** Apply 4x4 transform (row-major) to a point */
