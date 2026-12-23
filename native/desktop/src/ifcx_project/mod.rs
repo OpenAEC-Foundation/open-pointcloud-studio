@@ -293,15 +293,17 @@ impl Studio {
                         json!({"state": "complete", "operation": "save_project", "written": written,
                                "notes": notes, "project": self.project.value()})
                     }
-                    Err(error) => {
-                        self.status = tr_args("Project not saved: {error}", &[("error", &error)]);
-                        json!({"state": "failed", "operation": "save_project", "error": error})
-                    }
+                    Err(error) => self.project_save_error(error),
                 };
                 self.finish_project_job(job, answer);
                 Task::none()
             }
         }
+    }
+
+    fn project_save_error(&mut self, error: String) -> Value {
+        self.status = tr_args("Project not saved: {error}", &[("error", &error)]);
+        json!({"state": "failed", "operation": "save_project", "error": error})
     }
 
     fn finish_project_job(&mut self, job: Option<String>, answer: Value) {
@@ -394,7 +396,9 @@ impl Studio {
         let (document, notes) = match self.project_document() {
             Ok(found) => found,
             Err(error) => {
-                return self.update_project(ProjectAction::Saved(Err(error), Vec::new(), job))
+                let answer = self.project_save_error(error);
+                self.finish_project_job(job, answer);
+                return Task::none();
             }
         };
         self.project.pending = true;
