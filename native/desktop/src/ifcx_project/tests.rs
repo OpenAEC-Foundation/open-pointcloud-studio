@@ -792,6 +792,47 @@ fn a_new_workspace_leaves_the_project() {
 }
 
 #[test]
+fn refused_window_saves_keep_the_active_project_job_pending() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    load(&mut studio, &desk.at("roof.xyz"));
+    save(&mut studio, &desk.project()).unwrap();
+    let other = desk.at("other.ifcx");
+
+    for open in [false, true] {
+        let (reply, task) = if open {
+            let (send, receive) = std::sync::mpsc::channel();
+            let task = studio.api_open_project(desk.project(), send);
+            (receive.recv().unwrap(), task)
+        } else {
+            studio.api_save_project(None)
+        };
+        let job = reply["job_id"].as_str().unwrap();
+        for action in [
+            ProjectAction::Save,
+            ProjectAction::Chosen(Some(other.clone())),
+        ] {
+            let _ = studio.update(Message::Project(action));
+            assert!(
+                studio.project.busy(),
+                "a refused save released the active project job"
+            );
+            assert_eq!(studio.api_jobs[job]["state"], "running");
+            assert_eq!(studio.api_save_project(Some(other.clone())).0["ok"], false);
+        }
+        let messages =
+            crate::import_api_tests::task_messages(task, |m| matches!(m, Message::Project(_)));
+        assert_eq!(messages.len(), 1);
+        for message in messages {
+            let _ = studio.update(message);
+        }
+        assert!(!studio.project.busy());
+        assert_eq!(studio.api_jobs[job]["state"], "complete");
+        assert!(!other.exists());
+    }
+}
+
+#[test]
 fn the_local_api_saves_and_opens_a_project_as_a_job() {
     let send = |studio: &mut Studio, body: Value| {
         let command: ApiCommand = serde_json::from_value(body).unwrap();
