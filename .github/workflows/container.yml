@@ -59,7 +59,7 @@ jobs:
       IMAGE: open-pointcloud-studio-api:ci
       # The body limit the container runs with, small enough for the smoke
       # test to send a body above it.
-      LIMIT_MIB: '8'
+      LIMIT_MIB: '2'
     steps:
       - uses: actions/checkout@v4
       - name: Read the version
@@ -126,7 +126,7 @@ jobs:
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
           echo "API_KEY=$key" >> "$GITHUB_ENV"
-          docker run -d --name api --read-only --tmpfs /work:uid=10001,gid=10001 --memory 4g \
+          docker run -d --name api --read-only --tmpfs /work:uid=10001,gid=10001 --cpus 2 --memory 4g \
             -e "OPENAEC_API_SLEUTELS=$(printf %s "$key" | sha256sum | cut -d' ' -f1)" \
             -e "OPENAEC_API_MAX_LICHAAM_MIB=$LIMIT_MIB" \
             -p 127.0.0.1:8080:8080 "$IMAGE"
@@ -144,6 +144,14 @@ jobs:
           echo "::error::the container did not become healthy within 60 s (state: $state)"
           docker logs api
           exit 1
+      - name: Record idle memory after startup
+        run: |
+          pid=$(docker inspect --format '{{.State.Pid}}' api)
+          cgroup=$(sed -n 's/^0:://p' "/proc/$pid/cgroup")
+          [[ "$cgroup" == /* && "$cgroup" != / ]]
+          path="/sys/fs/cgroup$cgroup"
+          echo "API_CGROUP=$path" >> "$GITHUB_ENV"
+          echo "Idle container memory: $(cat "$path/memory.current") bytes." | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Smoke-test the container
         env:
           NUMBER: ${{ steps.version.outputs.number }}
@@ -158,6 +166,14 @@ jobs:
         run: |
           "$RUNNER_TEMP/mcp/bin/python" -I native/packaging/mcp-client-check.py \
             --http http://127.0.0.1:8080/mcp --key "$API_KEY" --version "$NUMBER"
+      - name: Check peak memory of the tested workload
+        run: |
+          peak=$(cat "$API_CGROUP/memory.peak")
+          hard_limit=$(cat "$API_CGROUP/memory.max")
+          quota=$(cat "$API_CGROUP/cpu.max")
+          echo "Peak container memory: $peak bytes. Cgroup ceiling: $hard_limit bytes. CPU quota: $quota. Request limit: $LIMIT_MIB MiB." | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$peak" =~ ^[1-9][0-9]*$ && "$hard_limit" == 4294967296 ]]
+          (( peak <= 1024 * 1024 * 1024 ))
       - name: Check that the work folder is empty again
         run: |
           left=$(docker exec api find /work -mindepth 1 -not -path /work/tmp)

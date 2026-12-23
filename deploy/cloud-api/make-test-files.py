@@ -97,12 +97,12 @@ def walls(length, width, height, step):
         z = level * step
         for i in range(along + 1):
             x = i * step
-            rows.append("%.3f %.3f %.3f" % (x, 0.0, z))
-            rows.append("%.3f %.3f %.3f" % (x, width, z))
+            rows.append("%.2f %.2f %.2f" % (x, 0.0, z))
+            rows.append("%.2f %.2f %.2f" % (x, width, z))
         for i in range(1, across):
             y = i * step
-            rows.append("%.3f %.3f %.3f" % (0.0, y, z))
-            rows.append("%.3f %.3f %.3f" % (length, y, z))
+            rows.append("%.2f %.2f %.2f" % (0.0, y, z))
+            rows.append("%.2f %.2f %.2f" % (length, y, z))
     return ("\n".join(rows) + "\n").encode("ascii")
 
 
