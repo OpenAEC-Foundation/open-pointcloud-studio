@@ -1,0 +1,20 @@
+name: Published SDK client compatibility
+on:
+  push:
+    branches: [validation/issue-33-macos-sdk]
+    paths: ['.github/workflows/published-sdk-client.yml', 'scripts/check-published-sdk-client.py', 'scripts/check-sdk-error-contract.py']
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SDK_PACKAGE: macos-universal-dylib.tar.gz
+      SDK_MACHINE: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-published-sdk-client.py
