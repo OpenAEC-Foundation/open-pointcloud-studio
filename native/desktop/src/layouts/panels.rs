@@ -456,11 +456,9 @@ impl Studio {
         }
         block = block.push(opencad_properties::section_header("Output"));
         if !crate::managed::enabled() {
-            let brand = self.layouts.brand.as_ref();
-            let ready = !self.layouts.brand_pending;
-            let choose = ready.then_some(Message::Layouts(LayoutAction::ChooseBrandFolder));
-            let reset =
-                (ready && brand.is_some()).then_some(Message::Layouts(LayoutAction::ClearBrand));
+            let choose = self.layouts.choose_brand_folder();
+            let reset = (choose.is_some() && self.layouts.brand.is_some())
+                .then_some(Message::Layouts(LayoutAction::ClearBrand));
             let controls = row![
                 button(text(tr("Choose folder…")).size(11))
                     .style(ui_style::tool)
@@ -473,7 +471,7 @@ impl Studio {
             block = block
                 .push(opencad_properties::property_row(
                     "Shared house style",
-                    brand.map_or("OpenAEC", |brand| &brand.name).to_owned(),
+                    self.layouts.brand_name().to_owned(),
                 ))
                 .push(container(controls).padding([3, 8]));
         }

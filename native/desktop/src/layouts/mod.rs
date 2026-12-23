@@ -299,6 +299,15 @@ impl LayoutTool {
         self.changed();
     }
 
+    pub(crate) fn brand_name(&self) -> &str {
+        self.brand.as_ref().map_or("OpenAEC", |brand| &brand.name)
+    }
+
+    pub(crate) fn choose_brand_folder(&self) -> Option<Message> {
+        (!crate::managed::enabled() && !self.brand_pending)
+            .then_some(Message::Layouts(LayoutAction::ChooseBrandFolder))
+    }
+
     fn frame_color(&self) -> [u8; 3] {
         self.brand.as_ref().map_or(plot::INK, |brand| brand.frame)
     }
