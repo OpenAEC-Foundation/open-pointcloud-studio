@@ -574,6 +574,7 @@ impl Studio {
             Some(open) if open.section == section => open.document.section,
             _ => section,
         };
+        document.classes = self.class_visibility;
         document.measurement = self.measure.current.clone();
         Ok((document, notes))
     }
@@ -584,6 +585,9 @@ impl Studio {
             return Some(reason);
         }
         let Some(open) = &self.project.open else {
+            if !self.clouds.is_empty() && self.class_visibility != Default::default() {
+                return Some("some classification codes are hidden; save the workspace or show all classes first".into());
+            }
             if self.measure.current.is_some() {
                 return Some(
                     "the workspace has a measurement; save it or clear the measurement first"
@@ -769,10 +773,11 @@ impl Studio {
         if !self.project.waiting.is_empty() {
             return Task::none();
         }
-        let Some((section, measurement, name)) = self.project.open.as_ref().map(|open| {
+        let Some((section, measurement, classes, name)) = self.project.open.as_ref().map(|open| {
             (
                 open.document.section,
                 open.document.measurement.clone(),
+                open.document.classes,
                 display_name(&open.path).to_string(),
             )
         }) else {
@@ -789,6 +794,7 @@ impl Studio {
         } else {
             self.measure.mode = None;
         }
+        self.class_visibility = classes;
         self.measure.current = measurement;
         let shown = self.section_state();
         if let Some(open) = &mut self.project.open {
@@ -802,6 +808,7 @@ impl Studio {
 
     /// Leave the project; its file stays as it was saved.
     pub(crate) fn close_project(&mut self) {
+        self.class_visibility = Default::default();
         self.project.open = None;
         self.project.waiting.clear();
     }

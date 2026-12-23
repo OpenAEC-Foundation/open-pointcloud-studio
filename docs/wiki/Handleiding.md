@@ -38,8 +38,10 @@ Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en o
 ### Een project opslaan en openen
 
 1. Kies **Bestand → Project opslaan** of druk op **Ctrl+S**. Zet het bestand (`.ifcx`) in de map van je scans, of in een map daarboven.
-2. In het project staan de open scans met hun plaats en zichtbaarheid, de opgeslagen views met notities, de tekeningen, de bladen, de snedebox en de meting. De punten blijven in de scanbestanden. Verplaats of deel daarom altijd de hele map.
+2. In het project staan de open scans met hun plaats en zichtbaarheid, de verborgen classificatiecodes, de opgeslagen views met notities, de tekeningen, de bladen, de snedebox en de meting. De punten blijven in de scanbestanden. Verplaats of deel daarom altijd de hele map.
 3. Open het project net als een scan: met **Puntenwolk importeren**, door het op het venster te slepen of via de opdrachtregel. Met de Windows-installer, de macOS-app of het Linux-desktoppakket kun je ook op het project rechtsklikken en **Openen met → Open Pointcloud Studio** kiezen. Studio vergelijkt eerst elke scan met het controlegetal in het project. Ontbreekt een scan of is hij gewijzigd, dan gaat het project niet open en noemt de melding de scan.
+
+Studio gebruikt één klassefilter voor alle scans in het project. Hebben scans in een ander programma verschillende klassefilters gekregen, dan meldt Studio bij welke scan het filter afwijkt en stopt het openen.
 
 Je kunt ook halverwege een afstands- of oppervlaktemeting opslaan. Open het project opnieuw en klik op het volgende punt om verder te meten.
 

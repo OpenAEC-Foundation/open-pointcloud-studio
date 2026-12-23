@@ -82,7 +82,9 @@ Folders and project files are read in the background, which keeps the window res
 
 ### Save and open a project
 
-**Save project** in the menu of the File view, or Ctrl+S, keeps the work around the scans in one IFCX file (`.ifcx`): which scans are open, where they stand and whether they are shown, their saved views with notes, the drawings and sheets made from them, the section box and the measurement. **Save project as…**, or Ctrl+Shift+S, makes a new file beside the open one. A name that another file has already is refused.
+**Save project** in the menu of the File view, or Ctrl+S, keeps the work around the scans in one IFCX file (`.ifcx`): which scans are open, where they stand and whether they are shown, the classification codes hidden in the Project Browser, their saved views with notes, the drawings and sheets made from them, the section box and the measurement. **Save project as…**, or Ctrl+Shift+S, makes a new file beside the open one. A name that another file has already is refused.
+
+Studio applies one classification filter to every scan in the project. If another tool assigned different hidden classes to individual scans, Studio names the scan with the differing filter and stops opening the project.
 
 You can save in the middle of measuring a distance or an area. Reopen the project and click the next point to continue the measurement.
 

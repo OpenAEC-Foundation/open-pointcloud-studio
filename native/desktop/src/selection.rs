@@ -342,6 +342,10 @@ impl Default for ClassVisibility {
 }
 
 impl ClassVisibility {
+    pub fn hidden_codes(self) -> impl Iterator<Item = u8> {
+        (0..=u8::MAX).filter(move |code| !self.allows(Some(*code)))
+    }
+
     pub fn allows(self, code: Option<u8>) -> bool {
         code.is_none_or(|code| {
             let word = usize::from(code / 64);
