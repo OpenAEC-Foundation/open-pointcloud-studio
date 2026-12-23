@@ -9,6 +9,7 @@ name = "open-pointcloud-studio"
 path = "src/main.rs"
 
 [dependencies]
+openaec-huisstijl = { git = "https://github.com/OpenAEC-Foundation/openaec-installer", rev = "5deb70520c9caa737cb83919e704f7e1f37c8858" }
 pointcloud-core = { path = "../core" }
 openaec-ui = { path = "../ui", features = ["gpu-renderer"] }
 # "web-colors" lays a colour with alpha over what lies under it as CSS does,

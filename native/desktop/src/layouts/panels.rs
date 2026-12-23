@@ -454,25 +454,46 @@ impl Studio {
         if let Some(notes) = self.paper_notes_properties() {
             block = block.push(notes);
         }
-        block = block
-            .push(opencad_properties::section_header("Output"))
-            .push(
-                container(
-                    row![
-                        button(text(tr("Export PDF…")).size(11))
-                            .on_press_maybe(
-                                (!self.layouts.export_pending)
-                                    .then_some(Message::Layouts(LayoutAction::ExportPdf))
-                            )
-                            .style(ui_style::tool),
-                        button(text(tr("Fit sheet")).size(11))
-                            .on_press(Message::Layouts(LayoutAction::Fit))
-                            .style(ui_style::tool),
-                    ]
-                    .spacing(3),
-                )
-                .padding([3, 8]),
-            );
+        block = block.push(opencad_properties::section_header("Output"));
+        if !crate::managed::enabled() {
+            let brand = self.layouts.brand.as_ref();
+            let ready = !self.layouts.brand_pending;
+            let choose = ready.then_some(Message::Layouts(LayoutAction::ChooseBrandFolder));
+            let reset =
+                (ready && brand.is_some()).then_some(Message::Layouts(LayoutAction::ClearBrand));
+            let controls = row![
+                button(text(tr("Choose folder…")).size(11))
+                    .style(ui_style::tool)
+                    .on_press_maybe(choose),
+                button(text(tr("Reset shared style")).size(11))
+                    .style(ui_style::tool)
+                    .on_press_maybe(reset),
+            ]
+            .spacing(3);
+            block = block
+                .push(opencad_properties::property_row(
+                    "Shared house style",
+                    brand.map_or("OpenAEC", |brand| &brand.name).to_owned(),
+                ))
+                .push(container(controls).padding([3, 8]));
+        }
+        block = block.push(
+            container(
+                row![
+                    button(text(tr("Export PDF…")).size(11))
+                        .on_press_maybe(
+                            (!self.layouts.export_pending)
+                                .then_some(Message::Layouts(LayoutAction::ExportPdf))
+                        )
+                        .style(ui_style::tool),
+                    button(text(tr("Fit sheet")).size(11))
+                        .on_press(Message::Layouts(LayoutAction::Fit))
+                        .style(ui_style::tool),
+                ]
+                .spacing(3),
+            )
+            .padding([3, 8]),
+        );
         Some(block.into())
     }
 

@@ -18271,7 +18271,10 @@ mod import_api_tests {
 
     /// Run the work of a task as the window would, until it ends or for at
     /// most ten seconds, and keep the messages it gives that `keep` picks.
-    fn task_messages(task: Task<Message>, keep: impl Fn(&Message) -> bool) -> Vec<Message> {
+    pub(super) fn task_messages(
+        task: Task<Message>,
+        keep: impl Fn(&Message) -> bool,
+    ) -> Vec<Message> {
         use iced::futures::StreamExt;
         let Some(mut stream) = iced_runtime::task::into_stream(task) else {
             return Vec::new();

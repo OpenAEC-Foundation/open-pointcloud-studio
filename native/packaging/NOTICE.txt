@@ -16,6 +16,10 @@ licence. Writing a drawing as DXF or DWG uses the crate acadrust, version
 under that name and version. native/NOTICE in the source repository lists
 it with the crates it brings along.
 
+The desktop reads the shared company house style using openaec-huisstijl
+(LGPL-3.0-only). Its source is available at
+https://github.com/OpenAEC-Foundation/openaec-installer/tree/5deb70520c9caa737cb83919e704f7e1f37c8858/crates/openaec-huisstijl.
+
 Every package also carries Open CAD Studio, the open-source CAD
 application, as the program that shows exported drawings: OpenCADStudio
 (OpenCADStudio.exe on Windows) beside the application, or in

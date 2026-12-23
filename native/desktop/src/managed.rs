@@ -70,6 +70,10 @@ pub(crate) fn validate() -> Result<(), String> {
     config().map(|_| ()).map_err(Clone::clone)
 }
 
+pub(crate) fn enabled() -> bool {
+    config().is_ok_and(|config| config.enabled)
+}
+
 pub(crate) fn language() -> Option<Language> {
     config().ok().and_then(|config| config.language)
 }
