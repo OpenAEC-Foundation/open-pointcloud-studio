@@ -159,6 +159,8 @@ bash deploy/cloud-api/smoke.sh http://127.0.0.1:8080 "$API_KEY" --version 2026.4
 
 The test checks the five REST tools, bearer authentication, error responses and MCP discovery. With `--load`, it requests two section drawings concurrently, verifies both DXF files and checks service health afterwards.
 
+The Linux release check runs the published desktop and API image on one room scan encoded as LAS, LAZ and E57. It compares each PLY conversion and DXF section byte for byte and checks the service's temporary directory. To repeat it for an existing version, run **Recheck published desktop and API outputs** under GitHub Actions with the release tag.
+
 ## Examples
 
 Build the request with `jq`, send it with `curl`, and take the file out of the answer:
