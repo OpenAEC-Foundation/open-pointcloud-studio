@@ -2,6 +2,10 @@
 
 This is the record of issue [#33](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/issues/33): what Open Pointcloud Studio delivers for each system, the library and the service it offers besides the desktop application, how its MCP servers, its interface, its signatures and its cloud deployment stand, and for each requirement of the issue which check proves it and what is still open.
 
+## Published SDK compatibility, checked 23 December 2026
+
+A C11 client built against v2026.48.0 ran unchanged with the v2026.52.0 library on all five SDK targets. The macOS 26 arm64 runner compiled the client once and verified its SHA-256 after each library swap. Both versions reported ABI 1.0, read 1,000 points and read back all 500 points exported to LAZ. With the new library, callback cancellation, retry, thread-local errors and export-limit rollback also passed. [Apple silicon test log](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/actions/runs/51257085954/job/158330027443) · [Windows x64, Linux amd64 and arm64, and macOS Intel jobs](https://github.com/boazeggs/open-pointcloud-studio/actions/runs/50898695289)
+
 ## Published evidence, checked 21 December 2026
 
 The latest verified stable release on 21 December was **v2026.52.0**. Its release runners downloaded the published files and verified Windows Authenticode signatures, macOS notarization on Intel and Apple silicon, and OpenPGP signatures on the Linux checksum manifest and both AppImages. The Linux runner also verified the published API image attestation. [Release](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/tag/v2026.52.0) · [Verification report](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/releases/download/v2026.52.0/open-pointcloud-studio_2026.52.0_verification.md)
@@ -11,8 +15,6 @@ On Windows 11 Enterprise ARM64 (build 26200), Edge downloaded the signed x64 ins
 On Linux amd64, the C11 example compiled against the published 2026.48.0 SDK ran unchanged with the 2026.52.0 library. Both libraries reported ABI 1.0, read the 1,000-point XYZ fixture, enforced the export limit and read all 500 exported LAZ points through the index. An independent laspy comparison found identical point records and coordinates in both output files.
 
 The compatibility workflow compiles the older SDK client once on each runner, swaps the shared library, checks the executable hash and verifies the reported library version. It also checks callback cancellation, retry, thread-local errors and export-limit rollback against the new library. [Platform results](https://github.com/boazeggs/open-pointcloud-studio/actions/runs/50898695289) · [Test script](https://github.com/boazeggs/open-pointcloud-studio/blob/5f997bc39ba55c647ab05bf69a9cf91eb4b96808/scripts/check-published-sdk-client.py)
-
-The unchanged 2026.48.0 executable passed on Windows x64, Linux amd64 and arm64, and macOS Intel. The Apple silicon compatibility jobs on macOS 15 and 26 ended before GitHub assigned a runner. Running that older executable with the new dylib on Apple silicon remains unverified. [macOS 15 attempt](https://github.com/boazeggs/open-pointcloud-studio/actions/runs/50898695289/job/157150488805) · [macOS 26 attempt](https://github.com/boazeggs/open-pointcloud-studio/actions/runs/50911021653/job/157155440400)
 
 The published Mac SDK archives contain byte-identical copies of the public C header and `examples/inspect.c`. Inspection of the arm64 slices with LLVM showed the same 15 exported C function names, install name (`@rpath/libops_pointcloud.dylib`) and minimum macOS version (11.0). In the v2026.52.0 release check on Apple silicon, the example built with the new SDK read 1,000 points, exported 500 and read all 500 through the index. [Published arm64 verification](https://github.com/OpenAEC-Foundation/open-pointcloud-studio/actions/runs/50775029996/job/156714640289)
 
