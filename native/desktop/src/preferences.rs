@@ -157,6 +157,30 @@ pub(crate) fn save(preferences: &Preferences) -> io::Result<()> {
     save_to(&path, preferences)
 }
 
+/// A live MCP client checks this marker before starting a closed Studio.
+const REQUIRE_OPEN_WINDOW: &str = "require-open-window";
+
+pub(crate) fn mcp_may_open_window(directory: &Path) -> bool {
+    matches!(fs::symlink_metadata(directory.join(REQUIRE_OPEN_WINDOW)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound)
+}
+
+pub(crate) fn set_mcp_may_open_window(directory: &Path, allow: bool) -> io::Result<()> {
+    let path = directory.join(REQUIRE_OPEN_WINDOW);
+    if allow {
+        return match fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    fs::create_dir_all(directory)?;
+    match fs::File::create_new(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Directory for the settings of this application: `XDG_CONFIG_HOME` when
 /// set, otherwise the roaming application data folder on Windows and
 /// `~/.config` elsewhere. Tests have none: they run beside an installed

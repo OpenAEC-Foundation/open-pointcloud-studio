@@ -428,7 +428,9 @@ impl Connector {
         }
         let instance = match discover(&self.directory, &self.client).into_iter().next() {
             Some(instance) => instance,
-            None if self.start_policy == StartPolicy::Automatic => {
+            None if self.start_policy == StartPolicy::Automatic
+                && crate::preferences::mcp_may_open_window(&self.directory) =>
+            {
                 start(&self.program, &self.directory, &[], &self.client)?
             }
             None => {
@@ -526,7 +528,8 @@ impl Link for Connector {
     }
 
     fn start_instance(&mut self, files: &[PathBuf]) -> Result<Value, String> {
-        if self.start_policy == StartPolicy::RequireRunningWindow
+        if (self.start_policy == StartPolicy::RequireRunningWindow
+            || !crate::preferences::mcp_may_open_window(&self.directory))
             && discover(&self.directory, &self.client).is_empty()
         {
             return Err("Open Pointcloud Studio is closed. Open Studio and retry.".into());
@@ -779,6 +782,34 @@ mod tests {
             .unwrap_err()
             .contains("Open Studio and retry"));
         assert_eq!(connector.list_instances()["instances"], json!([]));
+    }
+
+    #[test]
+    fn an_existing_client_observes_changes_to_the_user_startup_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let mut connector = Connector::new(
+            dir.into(),
+            dir.join("absent-program"),
+            StartPolicy::Automatic,
+        )
+        .unwrap();
+        assert!(crate::preferences::mcp_may_open_window(dir));
+        crate::preferences::set_mcp_may_open_window(dir, false).unwrap();
+        assert!(connector
+            .exec(&json!({"command": "status"}))
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert!(connector
+            .start_instance(&[])
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert_eq!(connector.list_instances()["instances"], json!([]));
+        crate::preferences::set_mcp_may_open_window(dir, true).unwrap();
+        assert!(connector
+            .exec(&json!({"command": "status"}))
+            .unwrap_err()
+            .contains("could not start"));
     }
 
     #[test]

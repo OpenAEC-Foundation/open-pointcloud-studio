@@ -14,6 +14,7 @@ use crate::{Message, Studio};
 pub enum SettingsTab {
     General,
     Appearance,
+    AiConnection,
     About,
 }
 
@@ -21,6 +22,8 @@ pub enum SettingsTab {
 pub enum SettingsAction {
     Open,
     Tab(SettingsTab),
+    AllowExternalCommands(bool),
+    AllowMcpLaunch(bool),
     Language(Language),
     Theme(UiTheme),
     ThemeMenu(bool),
@@ -40,6 +43,9 @@ pub struct SettingsDialog {
     theme_menu_open: bool,
     reset_confirm: bool,
     cad_viewer: String,
+    external_commands: bool,
+    saved_mcp_launch: bool,
+    allow_mcp_launch: bool,
 }
 
 /// What the application is: its name and version, what it is built with and
@@ -98,7 +104,13 @@ impl Studio {
                 // The shortcut also arrives while the dialog is open, which
                 // must not forget what Cancel goes back to.
                 if self.settings.is_none() {
+                    let allow_mcp_launch = crate::preferences::mcp_may_open_window(
+                        &crate::native_api::discovery_directory(),
+                    );
                     self.settings = Some(SettingsDialog {
+                        external_commands: self.mcp_enabled,
+                        saved_mcp_launch: allow_mcp_launch,
+                        allow_mcp_launch,
                         tab: SettingsTab::General,
                         language: i18n::choice(),
                         theme: self.ui_theme,
@@ -128,6 +140,16 @@ impl Studio {
                     }
                 }
             }
+            SettingsAction::AllowExternalCommands(allow) => {
+                if let Some(dialog) = &mut self.settings {
+                    dialog.external_commands = allow;
+                }
+            }
+            SettingsAction::AllowMcpLaunch(allow) => {
+                if let Some(dialog) = &mut self.settings {
+                    dialog.allow_mcp_launch = allow;
+                }
+            }
             SettingsAction::Language(language) => i18n::set(language),
             SettingsAction::Theme(theme) => {
                 self.preview_theme(theme);
@@ -147,11 +169,25 @@ impl Studio {
                     self.cad_viewer.refresh();
                     if let Some(dialog) = &mut self.settings {
                         dialog.reset_confirm = false;
+                        dialog.allow_mcp_launch = true;
+                        dialog.external_commands = true;
                     }
                 }
             }
             SettingsAction::Save => {
-                if self.settings.take().is_some() {
+                if let Some(dialog) = &self.settings {
+                    if dialog.allow_mcp_launch != dialog.saved_mcp_launch {
+                        if let Err(error) = crate::preferences::set_mcp_may_open_window(
+                            &crate::native_api::discovery_directory(),
+                            dialog.allow_mcp_launch,
+                        ) {
+                            self.status = format!("Could not save settings: {error}");
+                            return;
+                        }
+                    }
+                    let enabled = dialog.external_commands;
+                    self.set_external_commands_enabled(enabled);
+                    self.settings = None;
                     i18n::save(i18n::choice());
                     self.ui_theme.save();
                     if let Err(error) = crate::preferences::save(&self.preferences()) {
@@ -204,6 +240,7 @@ impl Studio {
         let sidebar = column![
             tab("General", SettingsTab::General),
             tab("Appearance", SettingsTab::Appearance),
+            tab("Connect to AI", SettingsTab::AiConnection),
             tab("About", SettingsTab::About),
         ]
         .spacing(2)
@@ -259,6 +296,19 @@ impl Studio {
                 .spacing(8)
                 .into()
             }
+            SettingsTab::AiConnection => column![
+                heading("External commands"),
+                ui_style::checkbox(tr("Allow MCP/API commands"), dialog.external_commands)
+                    .on_toggle(|allow| Message::Settings(SettingsAction::AllowExternalCommands(allow))),
+                heading("When Studio is closed"),
+                ui_style::checkbox(tr("Allow MCP to start Studio"), dialog.allow_mcp_launch)
+                    .on_toggle(|allow| Message::Settings(SettingsAction::AllowMcpLaunch(allow))),
+                text(tr("When this is off, open Studio yourself before using an AI client."))
+                    .size(12)
+                    .color(colors.dialog_content_secondary),
+            ]
+            .spacing(12)
+            .into(),
             SettingsTab::About => about(colors).into(),
         };
 
@@ -307,6 +357,23 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_access_is_applied_on_save_and_shared_with_the_status_bar() {
+        let _language = i18n::TestLanguage::hold(Language::English);
+        let mut studio = Studio::default();
+        for action in [SettingsAction::Cancel, SettingsAction::Save] {
+            studio.settings_action(SettingsAction::Open);
+            studio.settings_action(SettingsAction::Tab(SettingsTab::AiConnection));
+            studio.settings_action(SettingsAction::AllowExternalCommands(false));
+            assert!(studio.mcp_enabled);
+            studio.settings_action(action);
+            assert_eq!(studio.mcp_enabled, matches!(action, SettingsAction::Cancel));
+        }
+        let _ = studio.update(Message::SetMcpEnabled(true));
+        studio.settings_action(SettingsAction::Open);
+        assert!(studio.settings.as_ref().unwrap().external_commands);
+    }
 
     #[test]
     fn cancel_puts_the_theme_back_and_save_keeps_it() {

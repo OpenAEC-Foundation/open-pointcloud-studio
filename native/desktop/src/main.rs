@@ -3334,6 +3334,13 @@ impl Studio {
         }
     }
 
+    fn set_external_commands_enabled(&mut self, enabled: bool) {
+        self.mcp_enabled = enabled;
+        if let Some(handle) = &self.api_handle {
+            handle.set_enabled(enabled);
+        }
+    }
+
     fn preferences(&self) -> preferences::Preferences {
         preferences::Preferences {
             mcp_enabled: self.mcp_enabled,
@@ -6770,10 +6777,7 @@ impl Studio {
                 return self.feedback_action(feedback::Action::Close)
             }
             Message::SetMcpEnabled(enabled) => {
-                self.mcp_enabled = enabled;
-                if let Some(handle) = &self.api_handle {
-                    handle.set_enabled(enabled);
-                }
+                self.set_external_commands_enabled(enabled);
                 return self.queue_preferences_save();
             }
             Message::ApiRequest(request) => {
