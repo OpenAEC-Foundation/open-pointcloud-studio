@@ -46,3 +46,28 @@ for (const binary of [false, true]) {
     points.forEach((point, i) => point.forEach((v, k) => assert.ok(Math.abs(v - source[i][k]) < 5e-7)));
   });
 }
+
+for (const binary of [false, true]) {
+  test((binary ? 'binary' : 'ASCII') + ' PLY preserves every RGB byte value through import and export', async () => {
+    const expected = Uint8Array.from({ length: 256 * 3 }, (_, i) => (Math.floor(i / 3) + (i % 3) * 73) % 256);
+    const cloud = example();
+    cloud.positions = new Float32Array(expected.length);
+    cloud.intensities = new Float32Array(256);
+    cloud.colors = Float32Array.from(expected, byte => byte / 255);
+    let source = exportToPLY(cloud, binary);
+    if (!binary) source = new Blob([(await source.text()).replaceAll('property uchar', 'property uint8')]);
+
+    const imported = parsePLY(await source.arrayBuffer());
+    assert.deepEqual(Uint8Array.from(imported.colors, color => Math.round(color * 255)), expected);
+    const text = await exportToPLY(imported, false).text();
+    const rows = text.split('end_header\n')[1].trim().split('\n');
+    assert.deepEqual(rows.flatMap(row => row.split(' ').slice(3, 6).map(Number)), Array.from(expected));
+  });
+}
+
+test('floating-point PLY channels still accept normalized colours', () => {
+  const header = ['ply', 'format ascii 1.0', 'element vertex 1', 'property float x', 'property float y',
+    'property float z', 'property float r', 'property double g', 'property float b', 'end_header'];
+  const cloud = parsePLY(new TextEncoder().encode([...header, '0 0 0 1 0.5 0'].join('\n')).buffer);
+  assert.deepEqual(Array.from(cloud.colors), [1, 0.5, 0]);
+});

@@ -35,6 +35,12 @@ function readTyped(view: DataView, offset: number, type: string): number {
   }
 }
 
+function colorChannel(value: number, type: string): number {
+  // Byte colours are always in 0..255, including the darkest nonzero value.
+  if (type === 'uchar' || type === 'uint8') return value / 255;
+  return value > 1 ? value / 255 : value;
+}
+
 function classificationCode(value: number): number {
   if (!Number.isFinite(value)) throw new Error('Invalid PLY classification value');
   return Math.trunc(Math.max(0, Math.min(255, value)));
@@ -162,9 +168,9 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
         const r = parseFloat(vals[rIdx]);
         const g = parseFloat(vals[gIdx]);
         const b = parseFloat(vals[bIdx]);
-        colors[outIdx * 3] = r > 1 ? r / 255 : r;
-        colors[outIdx * 3 + 1] = g > 1 ? g / 255 : g;
-        colors[outIdx * 3 + 2] = b > 1 ? b / 255 : b;
+        colors[outIdx * 3] = colorChannel(r, properties[rIdx].type);
+        colors[outIdx * 3 + 1] = colorChannel(g, properties[gIdx].type);
+        colors[outIdx * 3 + 2] = colorChannel(b, properties[bIdx].type);
       } else {
         colors[outIdx * 3] = 0.8;
         colors[outIdx * 3 + 1] = 0.8;
@@ -230,9 +236,9 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
       const r = readTyped(dataView, base + propOffsets[rIdx], properties[rIdx].type);
       const g = readTyped(dataView, base + propOffsets[gIdx], properties[gIdx].type);
       const b = readTyped(dataView, base + propOffsets[bIdx], properties[bIdx].type);
-      colors[outIdx * 3] = r > 1 ? r / 255 : r;
-      colors[outIdx * 3 + 1] = g > 1 ? g / 255 : g;
-      colors[outIdx * 3 + 2] = b > 1 ? b / 255 : b;
+      colors[outIdx * 3] = colorChannel(r, properties[rIdx].type);
+      colors[outIdx * 3 + 1] = colorChannel(g, properties[gIdx].type);
+      colors[outIdx * 3 + 2] = colorChannel(b, properties[bIdx].type);
     } else {
       colors[outIdx * 3] = 0.8;
       colors[outIdx * 3 + 1] = 0.8;
