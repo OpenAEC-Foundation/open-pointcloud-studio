@@ -16,6 +16,12 @@ process keeps its console streams and opens no window itself.
 The cloud API has an MCP server of its own, over HTTP and without a window;
 see [The cloud API over HTTP](#the-cloud-api-over-http).
 
+To require a window that the user has opened, configure the stdio client with
+`"args": ["--mcp", "--when-closed", "error"]`. While Studio is closed, calls
+that need a window and explicit `start_instance` requests ask the user to
+open Studio. The same client can continue once a window is available.
+`--when-closed launch` is the default.
+
 ## Starting it from a client
 
 A client starts the server as a child process. Most clients take a JSON

@@ -38,7 +38,7 @@ pub const MODES: &[Mode] = &[
     Mode {
         flag: "--mcp",
         short: None,
-        arguments: "",
+        arguments: "[--when-closed launch|error]",
         description: key(
             "Serves the commands as MCP tools on standard input and output, without a window of its own.",
         ),

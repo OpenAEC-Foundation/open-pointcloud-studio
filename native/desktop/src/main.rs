@@ -824,13 +824,13 @@ fn main() -> iced::Result {
         std::process::exit(mcp::run_http());
     }
     if first.as_deref() == Some(OsStr::new("--mcp")) {
-        if args.next().is_some() {
-            eprintln!("Usage: open-pointcloud-studio --mcp");
+        let Some(policy) = mcp::StartPolicy::from_stdio_args(args) else {
+            eprintln!("Usage: open-pointcloud-studio --mcp [--when-closed launch|error]");
             std::process::exit(2);
-        }
+        };
         // Standard input and output carry the protocol, so the console stays
         // attached and no window opens in this process.
-        std::process::exit(mcp::run());
+        std::process::exit(mcp::run(policy));
     }
     if first.as_deref() == Some(OsStr::new("--index")) {
         let (Some(source), None) = (args.next(), args.next()) else {
