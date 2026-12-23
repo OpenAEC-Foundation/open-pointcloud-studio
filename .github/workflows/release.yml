@@ -133,6 +133,7 @@ jobs:
       IMAGE: ghcr.io/openaec-foundation/open-pointcloud-studio-api
       CRANE_VERSION: v0.22.1
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: api-image
@@ -160,12 +161,9 @@ jobs:
       - name: Push the image by its digest
         id: push
         run: |
-          gunzip -c "$RUNNER_TEMP/image/api-image.tar.gz" > "$RUNNER_TEMP/api-image.tar"
-          digest=$(crane digest --tarball "$RUNNER_TEMP/api-image.tar")
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for the image: $digest"; exit 1; }
-          pushed=$(crane push "$RUNNER_TEMP/api-image.tar" "$IMAGE@$digest")
-          [[ "$pushed" == "$IMAGE@$digest" ]] || { echo "::error::crane pushed $pushed, not $IMAGE@$digest"; exit 1; }
-          [[ "$(crane digest "$IMAGE@$digest")" == "$digest" ]]
+          mkdir "$RUNNER_TEMP/api-layout"
+          tar -xf "$RUNNER_TEMP/image/api-index.tar" -C "$RUNNER_TEMP/api-layout"
+          digest=$(bash deploy/cloud-api/push-index.sh "$RUNNER_TEMP/api-layout" "$IMAGE")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed \`$IMAGE@$digest\`; it gets the tag $NUMBER once the release is public." >> "$GITHUB_STEP_SUMMARY"
       - name: Attest the image
@@ -628,6 +626,12 @@ jobs:
           else
             echo "- \`gh attestation verify oci://$IMAGE@$DIGEST --repo $GITHUB_REPOSITORY\`: not verified" >> "$record"
             failures+=("the attestation of $IMAGE@$DIGEST does not verify")
+          fi
+          if docker buildx imagetools inspect --raw "$IMAGE:$NUMBER" | jq -e \
+            '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64", "linux/arm64"]' > /dev/null; then
+            echo "- Published image platforms: linux/amd64 and linux/arm64." >> "$record"
+          else
+            failures+=("the published API image does not list both tested platforms")
           fi
           if docker pull --quiet "$IMAGE:$NUMBER" > /dev/null; then
             pulled=$(docker image inspect --format '{{join .RepoDigests " "}}' "$IMAGE:$NUMBER")

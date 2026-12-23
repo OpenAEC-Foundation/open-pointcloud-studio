@@ -178,5 +178,5 @@ their cost; the load balancer and its addresses cost while the stack exists.
 ## Not in this template
 
 Autoscaling, a web application firewall, access logs of the load balancer, the
-DNS record, an arm64 image and sign-in with the OpenAEC account are not part of
-it yet.
+DNS record and sign-in with the OpenAEC account are not part of it yet. The
+template uses x86_64 tasks. The release image index also supports arm64.
