@@ -7,8 +7,8 @@ export function pointSubset(cloud: ParsedPointcloud, keep: Uint32Array): ParsedP
   const colors = new Float32Array(count * 3);
   const intensities = new Float32Array(count);
   const classifications = new Float32Array(count);
-  const isText = cloud.header.signature === 'XYZ' || cloud.header.signature === 'PTS';
-  const originalPointIndices = isText ? new Uint32Array(count) : undefined;
+  const keepSourceRows = ['XYZ', 'PTS', 'PLY'].includes(cloud.header.signature);
+  const originalPointIndices = keepSourceRows ? new Uint32Array(count) : undefined;
   for (let dest = 0; dest < count; dest++) {
     const src = keep[dest];
     for (let axis = 0; axis < 3; axis++) {

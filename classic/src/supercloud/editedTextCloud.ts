@@ -1,4 +1,5 @@
 import type { ParsedPointcloud } from '../engine/pointcloud/LASParser';
+import { plySubsetBytes } from './plySubset.ts';
 import { xyzLayout } from '../engine/pointcloud/xyzLayout.ts';
 import { worldCoordinates } from '../engine/pointcloud/coordinates.ts';
 
@@ -6,6 +7,7 @@ import { worldCoordinates } from '../engine/pointcloud/coordinates.ts';
 export async function editedTextCloudBytes(source: File, parsed?: ParsedPointcloud): Promise<Uint8Array> {
   const unsupported = 'Saving these edits to Docs requires a complete XYZ, ASC, TXT, CSV or PTS scan with coordinates and optional intensity or RGB. Use Export to keep other edits.';
   const extension = source.name.match(/\.([^.]+)$/)?.[1].toUpperCase();
+  if (extension === 'PLY') return plySubsetBytes(source, parsed);
   const isXYZ = ['XYZ', 'ASC', 'TXT', 'CSV'].includes(extension ?? '');
   if (!parsed || (!isXYZ && extension !== 'PTS') || parsed.header.signature !== (isXYZ ? 'XYZ' : 'PTS') || parsed.indices?.length) {
     throw new Error(unsupported);
