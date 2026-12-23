@@ -69,6 +69,7 @@ Every answer that is not a success is JSON with `error_code`, `melding` and `rem
 | 404 | `TOOL_ONBEKEND` / `ROUTE_ONBEKEND` | no such tool / no such route |
 | 405 | `METHODE_NIET_TOEGESTAAN` | a method the route does not take, with `Allow` |
 | 413 | `LICHAAM_TE_GROOT` | a body above the limit |
+| 422 | `ARGUMENT_ONGELDIG` | a JSON object is missing a required tool argument or a required field in `input` or `box` |
 | 422 | `TOOL_MISLUKT` | the core refused the work or failed in it; a slab without points gets the hint of its view as `remedie` |
 | 422 | `UITKOMST_TE_GROOT` | a result above the output limit, known before the work where its size is known, else after it |
 | 500 | `INTERNE_FOUT` | a panic, or a failure of the service itself |

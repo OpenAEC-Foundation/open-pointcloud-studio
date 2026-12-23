@@ -826,6 +826,44 @@ async fn the_policy_refuses_what_the_cloud_does_not_allow() {
     assert!(service.clean());
 }
 
+#[tokio::test]
+async fn incomplete_tool_input_names_the_missing_field_over_rest_and_mcp() {
+    let service = Service::new();
+    let router = router_with(service.open());
+    let scan = input("xyz", b"0 0 0\n1 1 1\n");
+    for (tool, arguments, missing) in [
+        ("inspect", json!({}), "input"),
+        ("terrain_mesh", json!({"input": {"format": "xyz"}}), "data"),
+        ("surface_mesh", json!({"input": {"data": ""}}), "format"),
+        ("convert", json!({"input": scan}), "output_format"),
+        ("section_drawing", json!({"input": scan}), "box"),
+        (
+            "convert",
+            json!({"input": scan, "output_format": "xyz", "box": {"min": [0,0,0]}}),
+            "max",
+        ),
+    ] {
+        let (status, headers, rest) =
+            send(&router, post(&format!("/v1/tools/{tool}"), &arguments)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{rest}");
+        assert_triple(status, &headers, &rest, "ARGUMENT_ONGELDIG");
+        assert!(rest["melding"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("`{missing}`")));
+        let request = rpc(
+            json!(1),
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+        );
+        let (status, _, rpc) = send(&router, post("/mcp", &request)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(rpc["result"]["isError"], true);
+        assert_eq!(rpc["result"]["structuredContent"], rest);
+    }
+    assert!(service.clean());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn large_bodies_are_refused_as_small_ones_with_short_messages() {
     let service = Service::new();
