@@ -81,4 +81,10 @@
     <sub-class-of type="application/zip"/>
     <glob pattern="*.rcp"/>
   </mime-type>
+  <mime-type type="application/x-ifcx">
+    <comment>IFCX project</comment>
+    <comment xml:lang="nl">IFCX-project</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ifcx"/>
+  </mime-type>
 </mime-info>

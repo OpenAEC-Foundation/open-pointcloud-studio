@@ -96,6 +96,7 @@ Root: HKA; Subkey: "Software\Classes\.xyz\OpenWithProgids"; ValueType: string; V
 ; A scan project file lists the scans of a project; the application opens
 ; those it finds beside it.
 Root: HKA; Subkey: "Software\Classes\.rcp\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.ifcx\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

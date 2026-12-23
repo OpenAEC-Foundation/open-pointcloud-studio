@@ -65,6 +65,9 @@ expect grid.ptx application/x-ptx
 expect grid.pts application/x-pts
 expect project.rcp application/x-rcp
 
+printf '{}\n' > "$samples/project.ifcx"
+expect project.ifcx application/x-ifcx
+
 # A point-cloud file without a telling name is recognised by its first bytes.
 cp "$samples/grid.e57" "$samples/unnamed-e57"
 expect_type unnamed-e57 model/e57
