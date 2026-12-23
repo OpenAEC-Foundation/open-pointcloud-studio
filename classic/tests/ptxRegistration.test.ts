@@ -29,3 +29,25 @@ test('Classic refuses ambiguous, nonfinite and collapsed PTX registration matric
     assert.throws(() => parsePTX(buffer(block(bad))), /PTX.*transform/i);
   }
 });
+
+test('empty scanner grid cells do not consume the point budget or determine colour and bounds', () => {
+  const count = 1_000_001;
+  const header = [String(count), '1', '0 0 0', '1 0 0', '0 1 0', '0 0 1',
+    '1 0 0 0', '0 1 0 0', '0 0 1 0', '0 0 0 1'].join('\n');
+  const data = '0 0 0 0\n3 5 7 0.5 120 130 140\n' +
+    '0 0 0 0\n'.repeat(count - 4) + '13 15 17 0.5 220 230 240\n0 0 0 0\n';
+  const scan = parsePTX(buffer(header + '\n' + data));
+  assert.equal(scan.header.numberOfPoints, 2);
+  assert.deepEqual(scan.center, [8, 10, 12]);
+  assert.deepEqual(Array.from(scan.positions), [-5, -5, 5, 5, 5, -5]);
+  assert.equal(scan.hasColor, true);
+  assert.deepEqual(Array.from(scan.colors, c => Math.round(c * 255)), [120, 130, 140, 220, 230, 240]);
+});
+
+test('PTX ignores blank lines between returns and refuses an incomplete grid', () => {
+  const twoCells = block(column).replace(/^1\n/, '2\n');
+  const scan = parsePTX(buffer(twoCells + '\n  \r\n2 1 5 0.5\n'));
+  assert.equal(scan.header.numberOfPoints, 2);
+  assert.throws(() => parsePTX(buffer(twoCells + '\n')), /truncated PTX/i);
+  assert.throws(() => parsePTX(buffer(block(column, '0 0 0 0'))), /no .*points/i);
+});
