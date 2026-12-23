@@ -19,6 +19,7 @@ use crate::ifcx_scans::NODE as ROOT;
 use crate::layouts::{Layout, Paper, PaperNote, PlacedKind, Viewport};
 use crate::measure::{MeasureMode, Measurement};
 use crate::saved_drawings::{DrawingBox, SavedDrawing, StoredRequest};
+use crate::selection::ClassVisibility;
 use crate::sheet_dialog::SheetKind;
 use crate::ColorMode;
 
@@ -61,6 +62,7 @@ pub struct Scan {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Document {
     pub scans: Vec<Scan>,
+    pub classes: ClassVisibility,
     pub views: Vec<SavedView>,
     pub drawings: Vec<SavedDrawing>,
     pub sheets: Vec<Layout>,
@@ -125,6 +127,8 @@ fn seconds(value: Option<&String>) -> u64 {
 struct ScanData {
     path: String,
     sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hidden_classes: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -801,10 +805,11 @@ fn sheet_attributes(sheet: &Layout) -> Value {
     json!({(LABEL): sheet.name, (SHEET): value(SheetData::of(sheet))})
 }
 
-fn scan_attributes(scan: &Scan) -> Value {
+fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
     let mut attributes = json!({(SCAN): value(ScanData {
         path: scan.relative.clone(),
         sha256: scan.sha256.clone(),
+        hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
         let CloudTransform { scale, offset } = scan.transform;
@@ -873,7 +878,7 @@ impl Document {
             add(
                 format!("scan-{:016x}", scan.slot),
                 &scan.id,
-                scan_attributes(scan),
+                scan_attributes(scan, self.classes),
             );
         }
         for view in &self.views {
@@ -985,7 +990,15 @@ impl Document {
                     .iter()
                     .find(|node| node.path == *path)
                     .ok_or_else(|| format!("scan {path} is missing"))?;
-                document.scans.push(node.scan(slot, folder)?);
+                let (scan, classes) = node.scan(slot, folder)?;
+                if !document.scans.is_empty() && document.classes != classes {
+                    return Err(format!(
+                        "{} has a different classification filter; Studio uses one filter for all scans",
+                        scan.relative
+                    ));
+                }
+                document.classes = classes;
+                document.scans.push(scan);
             }
         }
         let places: HashMap<&str, PathBuf> = document
@@ -1089,7 +1102,7 @@ impl Node {
             )
     }
 
-    fn scan(&self, slot: u64, folder: &Path) -> Result<Scan, String> {
+    fn scan(&self, slot: u64, folder: &Path) -> Result<(Scan, ClassVisibility), String> {
         let data: ScanData = self
             .get(SCAN)?
             .ok_or_else(|| format!("scan {} has no file", self.path))?;
@@ -1106,7 +1119,11 @@ impl Node {
                     )
                 })?,
         };
-        Ok(Scan {
+        let mut classes = ClassVisibility::default();
+        for code in data.hidden_classes {
+            classes.set(code, false);
+        }
+        let scan = Scan {
             id: self.path.clone(),
             slot,
             path: data
@@ -1120,7 +1137,8 @@ impl Node {
                 .attributes
                 .get(VISIBILITY)
                 .is_none_or(|value| value["visibility"] != "invisible"),
-        })
+        };
+        Ok((scan, classes))
     }
 }
 

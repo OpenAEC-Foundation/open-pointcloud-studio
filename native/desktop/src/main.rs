@@ -4362,9 +4362,7 @@ impl Studio {
                         "thin_pending": self.thin_pending,
                         "color_mode": self.effective_color_mode().to_string(),
                         "theme": self.ui_theme.key(),
-                        "hidden_classes": (0..=u8::MAX)
-                            .filter(|code| !self.class_visibility.allows(Some(*code)))
-                            .collect::<Vec<_>>(),
+                        "hidden_classes": self.class_visibility.hidden_codes().collect::<Vec<_>>(),
                         "eye_dome": self.eye_dome,
                         "scan_positions_visible": self.show_scan_poses,
                         "section_drawing_open": self.drawing_panel_open(),

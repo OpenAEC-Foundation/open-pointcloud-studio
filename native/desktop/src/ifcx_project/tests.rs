@@ -537,6 +537,68 @@ fn what_a_project_cannot_hold_is_refused_or_named() {
 }
 
 #[test]
+fn classification_filters_round_trip_and_old_projects_show_all_classes() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    load(&mut first, &desk.at("scans/hall.xyz"));
+    load(&mut first, &desk.at("roof.xyz"));
+    let plain = desk.at("plain.ifcx");
+    save(&mut first, &plain).unwrap();
+    let codes = [0, 2, 63, 64, 127, 128, 191, 192, 255];
+    for code in codes {
+        let _ = first.update(Message::FilterClass(code, false));
+    }
+    save(&mut first, &desk.project()).unwrap();
+    let original = desk.text();
+    let key = "openaec::pointcloud::scan";
+    let file: Value = serde_json::from_str(&original).unwrap();
+    for node in &file["data"].as_array().unwrap()[1..] {
+        assert_eq!(node["attributes"][key]["hiddenClasses"], json!(codes));
+    }
+
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    assert_eq!(
+        second.class_visibility.hidden_codes().collect::<Vec<_>>(),
+        codes
+    );
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), original);
+    let _ = second.update(Message::FilterClass(255, true));
+    assert!(open(&mut second, &plain).unwrap_err().contains("changes"));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    open(&mut second, &plain).unwrap();
+    assert_eq!(second.class_visibility, Default::default());
+    assert_eq!(save(&mut second, &plain), Ok(false));
+
+    let mut fresh = desk.user("third");
+    load(&mut fresh, &desk.at("scans/hall.xyz"));
+    let _ = fresh.update(Message::FilterClass(2, false));
+    assert!(open(&mut fresh, &plain)
+        .unwrap_err()
+        .contains("classification"));
+    assert!(!fresh.class_visibility.allows(Some(2)));
+    let _ = fresh.file_action(crate::file_view::FileAction::NewWorkspace);
+    assert_eq!(fresh.class_visibility, Default::default());
+
+    let mut mixed = file.clone();
+    mixed["data"][1]["attributes"][key]["hiddenClasses"] = json!([6]);
+    let bytes = serde_json::to_vec(&mixed).unwrap();
+    fs::write(desk.project(), &bytes).unwrap();
+    assert!(open(&mut fresh, &desk.project())
+        .unwrap_err()
+        .contains("different classification filter"));
+    assert_eq!(fs::read(desk.project()).unwrap(), bytes);
+
+    let mut invalid = file;
+    invalid["data"][1]["attributes"][key]["hiddenClasses"] = json!([256]);
+    let bytes = serde_json::to_vec(&invalid).unwrap();
+    fs::write(desk.project(), &bytes).unwrap();
+    assert!(open(&mut fresh, &desk.project()).unwrap_err().contains(key));
+    assert_eq!(fs::read(desk.project()).unwrap(), bytes);
+}
+
+#[test]
 fn picked_measurement_points_survive_saving_and_can_be_continued() {
     for mode in [MeasureMode::Distance, MeasureMode::Area] {
         let desk = Desk::new();
