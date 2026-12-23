@@ -65,7 +65,7 @@ fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
     let result = file::save(
         path,
         document,
-        studio.section_state(),
+        studio.project_section(),
         studio.project.open.clone(),
         studio.project.checksums.clone(),
     );
@@ -533,6 +533,62 @@ fn what_a_project_cannot_hold_is_refused_or_named() {
         other.status.contains("points were deleted"),
         "{}",
         other.status
+    );
+}
+
+#[test]
+fn a_disabled_section_keeps_its_shape_and_can_be_switched_on_again() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    load(&mut first, &desk.at("scans/hall.xyz"));
+    let plain = desk.at("plain.ifcx");
+    save(&mut first, &plain).unwrap();
+    let _ = first.update(Message::SetSectionEnabled(true));
+    let _ = first.update(Message::SectionMin(0, 25.0));
+    let _ = first.update(Message::SectionMax(1, 75.0));
+    let _ = first.update(Message::SectionRotationInput("22.5".into()));
+    let _ = first.update(Message::ApplySectionRotation);
+    let shape = first.section_state().unwrap();
+    assert_eq!(shape.rotation, 22.5);
+    let _ = first.update(Message::SetSectionEnabled(false));
+    save(&mut first, &desk.project()).unwrap();
+    let bytes = desk.text();
+
+    let mut untitled = desk.user("untitled");
+    load(&mut untitled, &desk.at("scans/hall.xyz"));
+    let _ = untitled.update(Message::SetSectionEnabled(true));
+    let _ = untitled.update(Message::SectionMax(1, 50.0));
+    let _ = untitled.update(Message::SetSectionEnabled(false));
+    assert!(open(&mut untitled, &plain)
+        .unwrap_err()
+        .contains("section box"));
+    assert_eq!(untitled.section_max_percent[1], 50.0);
+    let _ = untitled.file_action(crate::file_view::FileAction::NewWorkspace);
+    load(&mut untitled, &desk.at("scans/hall.xyz"));
+    assert!(untitled.project_section().is_none());
+
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    assert!(!second.section_enabled);
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), bytes);
+    let _ = second.update(Message::SetSectionEnabled(true));
+    let restored = second.section_state().unwrap();
+    assert_eq!(restored.rotation, shape.rotation);
+    for axis in 0..3 {
+        assert!((restored.min[axis] - shape.min[axis]).abs() < 1e-8);
+        assert!((restored.max[axis] - shape.max[axis]).abs() < 1e-8);
+    }
+
+    // A project with no section must not inherit the previous project's box.
+    let _ = second.update(Message::SetSectionEnabled(false));
+    open(&mut second, &plain).unwrap();
+    assert!(!second.section_enabled);
+    let _ = second.update(Message::SetSectionEnabled(true));
+    let full = second.section_state().unwrap();
+    assert_eq!(
+        (full.rotation, full.min, full.max),
+        (0.0, [0.0; 3], [12.0, 8.0, 3.0])
     );
 }
 

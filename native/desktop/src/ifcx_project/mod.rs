@@ -399,7 +399,7 @@ impl Studio {
         };
         self.project.pending = true;
         self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
-        let section = self.section_state();
+        let section = self.project_section();
         let open = self.project.open.clone();
         let checksums = self.project.checksums.clone();
         Task::perform(
@@ -414,6 +414,28 @@ impl Studio {
                 Message::Project(ProjectAction::Saved(result, notes.clone(), job.clone()))
             },
         )
+    }
+
+    /// The project keeps the box the user can turn back on. A fresh workspace
+    /// with the whole model in view has no section to write.
+    fn project_section(&self) -> Option<SectionBox> {
+        if !self.section_enabled
+            && self.section_rotation == 0.0
+            && self.section_min_percent == [0.0; 3]
+            && self.section_max_percent == [100.0; 3]
+            && self
+                .section_reference_bounds
+                .is_none_or(|bounds| Some(bounds) == crate::combined_bounds(&self.clouds))
+        {
+            return None;
+        }
+        let shape = self.section_shape()?;
+        Some(SectionBox {
+            enabled: self.section_enabled,
+            rotation: self.section_rotation,
+            min: shape.bounds.min,
+            max: shape.bounds.max,
+        })
     }
 
     /// The project as the window has it now, without the checksums, and what
@@ -569,7 +591,7 @@ impl Studio {
                 ));
             }
         }
-        let section = self.section_state();
+        let section = self.project_section();
         document.section = match &self.project.open {
             Some(open) if open.section == section => open.document.section,
             _ => section,
@@ -587,6 +609,12 @@ impl Studio {
         let Some(open) = &self.project.open else {
             if !self.clouds.is_empty() && self.class_visibility != Default::default() {
                 return Some("some classification codes are hidden; save the workspace or show all classes first".into());
+            }
+            if !self.clouds.is_empty() && self.project_section().is_some() {
+                return Some(
+                    "the workspace has a section box; save the workspace or start a new one first"
+                        .into(),
+                );
             }
             if self.measure.current.is_some() {
                 return Some(
@@ -783,12 +811,7 @@ impl Studio {
         }) else {
             return Task::none();
         };
-        self.section_enabled = false;
-        self.reset_section_reference();
-        if let Some(section) = section {
-            self.apply_section(section);
-        }
-        self.sync_section_coordinate_inputs();
+        self.restore_project_section(section);
         if let Some(draft) = measurement.as_ref().filter(|value| !value.finished) {
             self.activate_measure(draft.mode);
         } else {
@@ -796,7 +819,7 @@ impl Studio {
         }
         self.class_visibility = classes;
         self.measure.current = measurement;
-        let shown = self.section_state();
+        let shown = self.project_section();
         if let Some(open) = &mut self.project.open {
             open.section = shown;
         }
@@ -806,8 +829,26 @@ impl Studio {
         self.schedule_detail()
     }
 
+    fn restore_project_section(&mut self, section: Option<SectionBox>) {
+        self.section_enabled = false;
+        self.set_section_rotation_value(0.0);
+        self.section_min_percent = [0.0; 3];
+        self.section_max_percent = [100.0; 3];
+        self.section_reference_bounds = None;
+        if let Some(section) = section {
+            // The scans currently visible can be smaller than the saved box.
+            if self.place_section(section.oriented()) {
+                self.section_enabled = section.enabled;
+            } else {
+                self.apply_section(section);
+            }
+        }
+        self.sync_section_coordinate_inputs();
+    }
+
     /// Leave the project; its file stays as it was saved.
     pub(crate) fn close_project(&mut self) {
+        self.restore_project_section(None);
         self.class_visibility = Default::default();
         self.project.open = None;
         self.project.waiting.clear();
