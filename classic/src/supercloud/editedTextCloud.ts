@@ -4,13 +4,14 @@ import { worldCoordinates } from '../engine/pointcloud/coordinates.ts';
 
 /** Replace XYZ coordinates while keeping the original intensity and colour fields for each retained point. */
 export async function editedTextCloudBytes(source: File, parsed?: ParsedPointcloud): Promise<Uint8Array> {
-  const unsupported = 'Saving these edits to Docs requires a complete XYZ or PTS scan with coordinates and optional intensity or RGB. Use Export to keep other edits.';
-  const extension = source.name.split('.').pop()?.toUpperCase();
-  if (!parsed || (extension !== 'XYZ' && extension !== 'PTS') || parsed.header.signature !== extension || parsed.indices?.length) {
+  const unsupported = 'Saving these edits to Docs requires a complete XYZ, ASC, TXT, CSV or PTS scan with coordinates and optional intensity or RGB. Use Export to keep other edits.';
+  const extension = source.name.match(/\.([^.]+)$/)?.[1].toUpperCase();
+  const isXYZ = ['XYZ', 'ASC', 'TXT', 'CSV'].includes(extension ?? '');
+  if (!parsed || (!isXYZ && extension !== 'PTS') || parsed.header.signature !== (isXYZ ? 'XYZ' : 'PTS') || parsed.indices?.length) {
     throw new Error(unsupported);
   }
   const text = await source.text();
-  const layout = extension === 'XYZ' ? xyzLayout(text) : undefined;
+  const layout = isXYZ ? xyzLayout(text) : undefined;
   const rows = layout?.rows ?? text.split(/\r?\n/).filter(row => row.trim() !== '');
   const separator = layout?.separator ?? ' ';
   // Preserve empty comma- or semicolon-separated fields for validation.

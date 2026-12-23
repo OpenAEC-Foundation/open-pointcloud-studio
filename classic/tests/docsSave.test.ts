@@ -81,3 +81,17 @@ for (const ext of ['xyz', 'pts']) {
     assert.equal(await saved(), count + '+12345678.123456789 9876543.876543210 1.875 002\n');
   });
 }
+
+for (const [extension, separator] of [['CSV', ','], ['asc', ' '], ['txt', '\t']]) {
+  test('edited ' + extension + ' scans keep the XYZ layout and reopen with the saved coordinates', async () => {
+    const preamble = '# EPSG:28992\r\n' + ['X', 'Y', 'Z', 'I'].join(separator) + '\r\n';
+    const rows = [['150000', '460000', '8', '-001'], ['150002.000000123', '460002', '10', '+002']];
+    const file = new File([preamble + rows.map(row => row.join(separator)).join('\r\n') + '\r\n'], 'survey.' + extension);
+    const data = pointSubset(parseXYZ(await file.arrayBuffer()), Uint32Array.of(1));
+    data.positions[1] += 3;
+    const bytes = await editedTextCloudBytes(file, data);
+    const reopened = parseXYZ(Uint8Array.from(bytes).buffer);
+    assert.deepEqual(reopened.center, [150002.000000123, 460002, 13]);
+    assert.equal(new TextDecoder().decode(bytes), preamble + ['150002.000000123', '460002', '13', '+002'].join(separator) + '\r\n');
+  });
+}
