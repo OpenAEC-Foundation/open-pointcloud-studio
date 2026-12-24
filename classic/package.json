@@ -1,7 +1,7 @@
 {
   "name": "open-pointcloud-studio",
   "private": true,
-  "version": "2026.52.0",
+  "version": "2026.52.1",
   "type": "module",
   "scripts": {
     "build:platform": "tsc && vite build --mode platform --base ./ --outDir dist-platform",
