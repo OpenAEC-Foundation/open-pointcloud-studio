@@ -825,13 +825,13 @@ fn main() -> iced::Result {
         std::process::exit(mcp::run_http());
     }
     if first.as_deref() == Some(OsStr::new("--mcp")) {
-        if args.next().is_some() {
-            eprintln!("Usage: open-pointcloud-studio --mcp");
+        let Some(policy) = mcp::StartPolicy::from_stdio_args(args) else {
+            eprintln!("Usage: open-pointcloud-studio --mcp [--when-closed launch|error]");
             std::process::exit(2);
-        }
+        };
         // Standard input and output carry the protocol, so the console stays
         // attached and no window opens in this process.
-        std::process::exit(mcp::run());
+        std::process::exit(mcp::run(policy));
     }
     if first.as_deref() == Some(OsStr::new("--index")) {
         let (Some(source), None) = (args.next(), args.next()) else {
@@ -3357,6 +3357,13 @@ impl Studio {
             300.0
         } else {
             openaec_ui::model::metrics::PANEL_DEFAULT as f32
+        }
+    }
+
+    fn set_external_commands_enabled(&mut self, enabled: bool) {
+        self.mcp_enabled = enabled;
+        if let Some(handle) = &self.api_handle {
+            handle.set_enabled(enabled);
         }
     }
 
@@ -6786,10 +6793,7 @@ impl Studio {
                 return self.feedback_action(feedback::Action::Close)
             }
             Message::SetMcpEnabled(enabled) => {
-                self.mcp_enabled = enabled;
-                if let Some(handle) = &self.api_handle {
-                    handle.set_enabled(enabled);
-                }
+                self.set_external_commands_enabled(enabled);
                 return self.queue_preferences_save();
             }
             Message::ApiRequest(request) => {

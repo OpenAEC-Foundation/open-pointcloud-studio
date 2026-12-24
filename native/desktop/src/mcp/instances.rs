@@ -359,6 +359,27 @@ pub fn start(
     result
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartPolicy {
+    Automatic,
+    ExplicitOnly,
+    RequireRunningWindow,
+}
+
+impl StartPolicy {
+    pub fn from_stdio_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Self> {
+        match (args.next(), args.next(), args.next()) {
+            (None, None, None) => Some(Self::Automatic),
+            (Some(flag), Some(value), None) if flag == "--when-closed" => match value.to_str()? {
+                "launch" => Some(Self::Automatic),
+                "error" => Some(Self::RequireRunningWindow),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 /// The link to the windows of this computer: the instance the tools drive,
 /// found in the discovery directory or started when there is none.
 pub struct Connector {
@@ -368,18 +389,22 @@ pub struct Connector {
     current: Option<Instance>,
     /// Whether the client chose the current instance itself.
     chosen: bool,
-    auto_start: bool,
+    start_policy: StartPolicy,
 }
 
 impl Connector {
-    pub fn new(directory: PathBuf, program: PathBuf, auto_start: bool) -> Result<Self, String> {
+    pub fn new(
+        directory: PathBuf,
+        program: PathBuf,
+        start_policy: StartPolicy,
+    ) -> Result<Self, String> {
         Ok(Self {
             directory,
             program,
             client: http_client()?,
             current: None,
             chosen: false,
-            auto_start,
+            start_policy,
         })
     }
 
@@ -395,12 +420,16 @@ impl Connector {
         }
         let instance = match discover(&self.directory, &self.client).into_iter().next() {
             Some(instance) => instance,
-            None if self.auto_start => start(&self.program, &self.directory, &[], &self.client)?,
+            None if self.start_policy == StartPolicy::Automatic
+                && crate::preferences::mcp_may_open_window(&self.directory) =>
+            {
+                start(&self.program, &self.directory, &[], &self.client)?
+            }
             None => {
                 return Err(format!(
-                    "no running Open Pointcloud Studio window was found in {}",
-                    self.directory.display()
-                ))
+                "no running Open Pointcloud Studio window was found in {}. Open Studio and retry.",
+                self.directory.display()
+            ))
             }
         };
         eprintln!(
@@ -491,6 +520,12 @@ impl Link for Connector {
     }
 
     fn start_instance(&mut self, files: &[PathBuf]) -> Result<Value, String> {
+        if (self.start_policy == StartPolicy::RequireRunningWindow
+            || !crate::preferences::mcp_may_open_window(&self.directory))
+            && discover(&self.directory, &self.client).is_empty()
+        {
+            return Err("Open Pointcloud Studio is closed. Open Studio and retry.".into());
+        }
         let instance = start(&self.program, &self.directory, files, &self.client)?;
         self.choose(&instance, true);
         Ok(json!({"ok": true, "started": instance.summary(true)}))
@@ -674,8 +709,12 @@ mod tests {
             "instance-2.json",
             json!({"pid": me, "port": newer.port, "token": "new", "api": API_NAME, "started": 2}),
         );
-        let mut connector =
-            Connector::new(directory.path().into(), PathBuf::from("unused"), false).unwrap();
+        let mut connector = Connector::new(
+            directory.path().into(),
+            PathBuf::from("unused"),
+            StartPolicy::ExplicitOnly,
+        )
+        .unwrap();
         assert_eq!(
             connector.exec(&json!({"command": "status"})).unwrap()["ok"],
             true
@@ -704,10 +743,80 @@ mod tests {
     }
 
     #[test]
+    fn stdio_launch_policy_defaults_to_launch_and_rejects_malformed_options() {
+        let parse =
+            |args: &[&str]| StartPolicy::from_stdio_args(args.iter().map(std::ffi::OsString::from));
+        assert_eq!(parse(&[]), Some(StartPolicy::Automatic));
+        assert_eq!(
+            parse(&["--when-closed", "launch"]),
+            Some(StartPolicy::Automatic)
+        );
+        assert_eq!(
+            parse(&["--when-closed", "error"]),
+            Some(StartPolicy::RequireRunningWindow)
+        );
+        assert_eq!(parse(&["--when-closed"]), None);
+        assert_eq!(parse(&["--when-closed", "unknown"]), None);
+        assert_eq!(parse(&["--when-closed", "error", "unexpected"]), None);
+    }
+
+    #[test]
+    fn closed_window_policy_also_applies_to_explicit_start_requests() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut connector = Connector::new(
+            directory.path().into(),
+            PathBuf::from("unused"),
+            StartPolicy::RequireRunningWindow,
+        )
+        .unwrap();
+        assert!(connector
+            .exec(&json!({"command": "status"}))
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert!(connector
+            .start_instance(&[])
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert_eq!(connector.list_instances()["instances"], json!([]));
+    }
+
+    #[test]
+    fn an_existing_client_observes_changes_to_the_user_startup_setting() {
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let mut connector = Connector::new(
+            dir.into(),
+            dir.join("absent-program"),
+            StartPolicy::Automatic,
+        )
+        .unwrap();
+        assert!(crate::preferences::mcp_may_open_window(dir));
+        crate::preferences::set_mcp_may_open_window(dir, false).unwrap();
+        assert!(connector
+            .exec(&json!({"command": "status"}))
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert!(connector
+            .start_instance(&[])
+            .unwrap_err()
+            .contains("Open Studio and retry"));
+        assert_eq!(connector.list_instances()["instances"], json!([]));
+        crate::preferences::set_mcp_may_open_window(dir, true).unwrap();
+        assert!(connector
+            .exec(&json!({"command": "status"}))
+            .unwrap_err()
+            .contains("could not start"));
+    }
+
+    #[test]
     fn without_instances_and_auto_start_the_connector_says_so() {
         let directory = tempfile::tempdir().unwrap();
-        let mut connector =
-            Connector::new(directory.path().into(), PathBuf::from("unused"), false).unwrap();
+        let mut connector = Connector::new(
+            directory.path().into(),
+            PathBuf::from("unused"),
+            StartPolicy::ExplicitOnly,
+        )
+        .unwrap();
         let error = connector.exec(&json!({"command": "status"})).unwrap_err();
         assert!(
             error.starts_with("no running Open Pointcloud Studio window"),

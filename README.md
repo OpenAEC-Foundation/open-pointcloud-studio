@@ -385,7 +385,7 @@ The first argument chooses a mode. Without one, the arguments are files, folders
 | --- | --- |
 | `open-pointcloud-studio [INPUT ...]` | Opens the window with the scans, scan folders and scan project files given |
 | `--api-port PORT [INPUT ...]` | Opens the window with its command API on a fixed port |
-| `--mcp` | Serves the commands as MCP tools on standard input and output, without a window of its own |
+| `--mcp [--when-closed launch\|error]` | Serves MCP tools over standard input and output. Choose `error` to require an open window |
 | `--mcp-http` | Serves the desktop MCP tools over authenticated HTTP using the configured environment |
 | `--scan-project OUTPUT.ifcx SCAN [SCAN ...]` | Creates a new IFCX scan manifest. Keep the sources beside or below the manifest. Each scan has its own IFCX node with a relative path and SHA-256 checksum. The project links to these nodes in selection order. Existing files are never replaced. |
 | `--list-scans PATH [PATH ...]` | Prints the scan files found in files, folders and scan project files. For an IFCX scan manifest, verifies every referenced file before listing its scans. This reads scan references only |

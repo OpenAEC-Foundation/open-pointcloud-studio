@@ -261,7 +261,7 @@ fn handle(mut request: Request, state: &Arc<State>) {
                     return;
                 }
             },
-            false,
+            instances::StartPolicy::ExplicitOnly,
         );
         let connector = match connector {
             Ok(link) => link,

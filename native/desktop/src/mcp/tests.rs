@@ -1932,7 +1932,12 @@ fn end_to_end_against_a_mock_command_api() {
     write_discovery(directory.path(), me, api.port, "secret-a", 10);
     // A newer window that the client does not choose.
     write_discovery(directory.path(), me, other.port, "secret-b", 20);
-    let link = Connector::new(directory.path().into(), PathBuf::from("unused"), false).unwrap();
+    let link = Connector::new(
+        directory.path().into(),
+        PathBuf::from("unused"),
+        super::StartPolicy::ExplicitOnly,
+    )
+    .unwrap();
     let answers = session(
         &[
             initialize(1, "2025-06-18"),

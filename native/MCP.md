@@ -16,6 +16,17 @@ process keeps its console streams and opens no window itself.
 The cloud API has an MCP server of its own, over HTTP and without a window;
 see [The cloud API over HTTP](#the-cloud-api-over-http).
 
+To require a window that the user has opened, configure the stdio client with
+`"args": ["--mcp", "--when-closed", "error"]`. While Studio is closed, calls
+that need a window and explicit `start_instance` requests ask the user to
+open Studio. The same client can continue once a window is available.
+Starting Studio is allowed by default. To require a running window for all local
+MCP clients, clear **Settings → Connect to AI → Allow MCP to start Studio**
+and save. Even an already connected client using `--when-closed launch` must
+then wait for you to open Studio. The per-client `error` option still works
+when this setting allows startup. **Allow MCP/API commands** in the same dialog
+controls external access to the open window, just like the status bar switch.
+
 ## Starting it from a client
 
 A client starts the server as a child process. Most clients take a JSON

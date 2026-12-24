@@ -27,6 +27,7 @@ pub(crate) use tools::busy;
 // The commands an extension may declare it calls.
 pub(crate) use tools::command_names;
 // The tests hold the arguments of the cloud API to those of these tools.
+pub use instances::StartPolicy;
 #[cfg(test)]
 pub(crate) use tools::find as find_tool;
 use tools::{CallError, Link, Outcome};
@@ -48,13 +49,13 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 
-const INSTRUCTIONS: &str = "These tools drive a running Open Pointcloud Studio window, a point-cloud viewer and editor, through its local command API. The first tool call uses the most recently started window, or starts one when none runs; list_instances and select_instance choose another. Positions are scene coordinates in the units of the scans (normally metres), angles are radians and screen positions are viewport pixels from the top-left corner. Call wait_until_idle after open and before screenshot or export_bcf. Exports, selections, picks, meshes, face detections and merges answer with a job_id: pass wait_seconds or call wait_for_job. screenshot returns the 3D viewport as an image, or the drawing while drawing_view shows it.";
+const INSTRUCTIONS: &str = "These tools drive a running Open Pointcloud Studio window, a point-cloud viewer and editor, through its local command API. The first tool call uses the most recently started window, or, by default, starts one when none runs; list_instances and select_instance choose another. Positions are scene coordinates in the units of the scans (normally metres), angles are radians and screen positions are viewport pixels from the top-left corner. Call wait_until_idle after open and before screenshot or export_bcf. Exports, selections, picks, meshes, face detections and merges answer with a job_id: pass wait_seconds or call wait_for_job. screenshot returns the 3D viewport as an image, or the drawing while drawing_view shows it.";
 
 type Failure = (i64, String);
 
 /// Run the server on standard input and output until the input ends, and
 /// return the exit code of the process.
-pub fn run() -> i32 {
+pub fn run(start_policy: StartPolicy) -> i32 {
     let program = match window_program(
         std::env::var_os("APPIMAGE"),
         std::env::var_os("APPDIR"),
@@ -68,7 +69,7 @@ pub fn run() -> i32 {
         }
     };
     let directory = crate::native_api::discovery_directory();
-    let link = match instances::Connector::new(directory, program, true) {
+    let link = match instances::Connector::new(directory, program, start_policy) {
         Ok(link) => link,
         Err(error) => {
             eprintln!("open-pointcloud-studio mcp: {error}");
