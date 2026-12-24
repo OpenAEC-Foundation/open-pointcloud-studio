@@ -5,7 +5,7 @@
  */
 
 import type { ParsedPointcloud, LASHeader } from './LASParser';
-import { FORMATS_WITH_RGB, getRGBOffset, getClassificationOffset, classificationMask } from './LASParser';
+import { FORMATS_WITH_RGB, getRGBOffset, getClassificationOffset, classificationMask, writeLaserColor } from './LASParser';
 
 export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
   // Dynamically import laz-perf
@@ -132,9 +132,7 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
       const r = pointBuf.getUint16(rgbOffset, true);
       const g = pointBuf.getUint16(rgbOffset + 2, true);
       const b = pointBuf.getUint16(rgbOffset + 4, true);
-      colors[outIdx * 3] = r > 255 ? r / 65535 : r / 255;
-      colors[outIdx * 3 + 1] = g > 255 ? g / 65535 : g / 255;
-      colors[outIdx * 3 + 2] = b > 255 ? b / 65535 : b / 255;
+      writeLaserColor(colors, outIdx * 3, r, g, b);
     } else {
       colors[outIdx * 3] = 0.8;
       colors[outIdx * 3 + 1] = 0.8;
