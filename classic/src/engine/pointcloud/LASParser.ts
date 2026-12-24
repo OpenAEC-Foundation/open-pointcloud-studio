@@ -65,11 +65,24 @@ export function getRGBOffset(format: number): number {
   }
 }
 
+/** Match the desktop reader: legacy byte colors and full-width RGB triplets can coexist in one scan. */
+export function writeLaserColor(colors: Float32Array, offset: number, red: number, green: number, blue: number) {
+  const divisor = Math.max(red, green, blue) > 255 ? 257 : 1;
+  colors[offset] = Math.floor(red / divisor) / 255;
+  colors[offset + 1] = Math.floor(green / divisor) / 255;
+  colors[offset + 2] = Math.floor(blue / divisor) / 255;
+}
+
 /** Classification byte offset within point record */
 export function getClassificationOffset(format: number): number {
   // Formats 0–5: classification at byte 15
   // Formats 6–10: classification at byte 16
   return format >= 6 ? 16 : 15;
+}
+
+/** LAS 1.1+ packs flags into the upper three bits of legacy point formats. */
+export function classificationMask(versionMinor: number, format: number): number {
+  return versionMinor >= 1 && format < 6 ? 0x1f : 0xff;
 }
 
 export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
@@ -144,6 +157,7 @@ export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
   const hasColor = FORMATS_WITH_RGB.has(pointDataFormat);
   const rgbOffset = getRGBOffset(pointDataFormat);
   const classOffset = getClassificationOffset(pointDataFormat);
+  const classMask = classificationMask(versionMinor, pointDataFormat);
 
   let outIdx = 0;
 
@@ -171,7 +185,7 @@ export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
     intensities[outIdx] = intensity / 65535;
 
     // Classification
-    classifications[outIdx] = view.getUint8(offset + classOffset);
+    classifications[outIdx] = view.getUint8(offset + classOffset) & classMask;
 
     // RGB color
     if (hasColor && rgbOffset >= 0) {
@@ -179,10 +193,7 @@ export function parseLAS(buffer: ArrayBuffer): ParsedPointcloud {
       const r = view.getUint16(offset + rgbOffset, true);
       const g = view.getUint16(offset + rgbOffset + 2, true);
       const b = view.getUint16(offset + rgbOffset + 4, true);
-      // Detect 8-bit vs 16-bit colors: if max values are ≤255, treat as 8-bit
-      colors[outIdx * 3] = r > 255 ? r / 65535 : r / 255;
-      colors[outIdx * 3 + 1] = g > 255 ? g / 65535 : g / 255;
-      colors[outIdx * 3 + 2] = b > 255 ? b / 65535 : b / 255;
+      writeLaserColor(colors, outIdx * 3, r, g, b);
     } else {
       // No color data — use white
       colors[outIdx * 3] = 0.8;

@@ -4,6 +4,11 @@ import App from './App';
 import { applyDisplay } from '@openaec/ui-react';
 import './styles/openaec-overrides.css';
 import './styles/globals.css';
+import { installSiteAppTools } from './assistant/siteAppTools';
+import { createPointcloudHost } from './assistant/pointcloudHost';
+
+// The assistant of OpenAEC SuperCloud operates the app through this interface: browser build only, not under Tauri.
+installSiteAppTools(createPointcloudHost());
 
 const darkMode = window.matchMedia('(prefers-color-scheme: dark)');
 function syncTheme() {

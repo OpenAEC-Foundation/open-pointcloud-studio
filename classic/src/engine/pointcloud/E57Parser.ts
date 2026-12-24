@@ -15,6 +15,8 @@
  *   - CRC checksums are not validated (for speed)
  */
 
+import { compactE57Points } from './e57Points.ts';
+import { decodeField, numericField, normalizeE57Colors, type NumericField } from './e57Numeric.ts';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -29,21 +31,12 @@ interface E57FileHeader {
   pageSize: number;
 }
 
-interface E57FieldDef {
-  name: string;
-  type: 'float' | 'scaledInteger' | 'integer';
-  precision: number; // 32 or 64 for float; bit count for integer
-  minimum: number;
-  maximum: number;
-  scale: number;
-  offset: number;
-}
-
 interface E57ScanDescriptor {
   name: string;
   pointCount: number;
   binaryPhysicalOffset: number;
-  prototype: E57FieldDef[];
+  prototype: NumericField[];
+  colorLimits: Map<string, [number, number]>;
   translation?: [number, number, number];
   rotation?: [number, number, number, number]; // quaternion w,x,y,z
 }
@@ -142,6 +135,13 @@ function readPagedData(
 
 // ── XML parsing ────────────────────────────────────────────────────────
 
+function limitValue(element: Element): number {
+  const raw = Number(element.textContent);
+  return element.getAttribute('type') === 'ScaledInteger'
+    ? raw * Number(element.getAttribute('scale') ?? 1) + Number(element.getAttribute('offset') ?? 0)
+    : raw;
+}
+
 function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlString, 'application/xml');
@@ -171,22 +171,20 @@ function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
     }
 
     // Parse prototype fields
-    const prototype: E57FieldDef[] = [];
+    const prototype: NumericField[] = [];
     const prototypeEl = pointsEl.querySelector('prototype');
     if (prototypeEl) {
       for (const fieldEl of prototypeEl.children) {
-        const name = fieldEl.tagName;
-        const type = fieldEl.getAttribute('type') as 'float' | 'scaledInteger' | 'integer' | null;
-        if (!type) continue;
-
-        const precision = parseFloat(fieldEl.getAttribute('precision') || (type === 'float' ? '64' : '0'));
-        const minimum = parseFloat(fieldEl.getAttribute('minimum') || '0');
-        const maximum = parseFloat(fieldEl.getAttribute('maximum') || '0');
-        const scale = parseFloat(fieldEl.getAttribute('scale') || '1');
-        const offset = parseFloat(fieldEl.getAttribute('offset') || '0');
-
-        prototype.push({ name, type, precision, minimum, maximum, scale, offset });
+        prototype.push(numericField(fieldEl.localName, fieldEl));
       }
+    }
+
+    const colorLimits = new Map<string, [number, number]>();
+    const limits = child.querySelector('colorLimits');
+    for (const channel of ['colorRed', 'colorGreen', 'colorBlue']) {
+      const min = limits?.querySelector(channel + 'Minimum');
+      const max = limits?.querySelector(channel + 'Maximum');
+      if (min && max) colorLimits.set(channel, [limitValue(min), limitValue(max)]);
     }
 
     // Parse pose (optional)
@@ -217,7 +215,7 @@ function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
       name: nameEl?.textContent || `scan_${scans.length}`,
       pointCount: recordCount,
       binaryPhysicalOffset: fileOffset,
-      prototype,
+      prototype, colorLimits,
       translation,
       rotation,
     });
@@ -226,112 +224,10 @@ function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
   return scans;
 }
 
-// ── BitReader ──────────────────────────────────────────────────────────
-
-class BitReader {
-  private data: Uint8Array;
-  private bytePos: number;
-  private bitPos: number; // 0-7, bits consumed in current byte
-
-  constructor(data: Uint8Array, offset = 0) {
-    this.data = data;
-    this.bytePos = offset;
-    this.bitPos = 0;
-  }
-
-  /** Read up to 32 bits unsigned, LSB-first */
-  readBits(count: number): number {
-    if (count === 0) return 0;
-    let result = 0;
-    let bitsRead = 0;
-
-    while (bitsRead < count) {
-      if (this.bytePos >= this.data.length) return result;
-      const available = 8 - this.bitPos;
-      const need = count - bitsRead;
-      const take = Math.min(available, need);
-      const mask = (1 << take) - 1;
-      const bits = (this.data[this.bytePos] >> this.bitPos) & mask;
-      result |= bits << bitsRead;
-      bitsRead += take;
-      this.bitPos += take;
-      if (this.bitPos >= 8) {
-        this.bitPos = 0;
-        this.bytePos++;
-      }
-    }
-
-    // JS bitwise ops produce signed int32; convert to unsigned for 32-bit reads
-    return result >>> 0;
-  }
-
-  readFloat32(): number {
-    // Align to byte boundary first
-    if (this.bitPos !== 0) {
-      this.bitPos = 0;
-      this.bytePos++;
-    }
-    if (this.bytePos + 4 > this.data.length) return 0;
-    const dv = new DataView(this.data.buffer, this.data.byteOffset + this.bytePos, 4);
-    this.bytePos += 4;
-    return dv.getFloat32(0, true);
-  }
-
-  readFloat64(): number {
-    if (this.bitPos !== 0) {
-      this.bitPos = 0;
-      this.bytePos++;
-    }
-    if (this.bytePos + 8 > this.data.length) return 0;
-    const dv = new DataView(this.data.buffer, this.data.byteOffset + this.bytePos, 8);
-    this.bytePos += 8;
-    return dv.getFloat64(0, true);
-  }
-
-  get position(): number {
-    return this.bytePos;
-  }
-}
-
-// ── Binary section decoding ────────────────────────────────────────────
-
-function bitsForRange(min: number, max: number): number {
-  if (max <= min) return 0;
-  const range = max - min;
-  return Math.ceil(Math.log2(range + 1));
-}
-
-/**
- * Decode a binary section for a scan descriptor.
- * Returns arrays of decoded field values indexed by field name.
- *
- * The binary layout is:
- *   1. CompressedVectorSectionHeader (32 bytes at binaryPhysicalOffset):
- *        uint8  sectionId (= 1)
- *        7 bytes reserved
- *        uint64 sectionLogicalLength
- *        uint64 dataPhysicalOffset   ← actual data packets start here
- *        uint64 indexPhysicalOffset
- *   2. Data packets (at dataPhysicalOffset):
- *        uint8  packetType (1 = data)
- *        uint8  reserved
- *        uint16 packetLengthMinus1
- *        uint16 bytestreamCount
- *        uint16 bytestreamLength[bytestreamCount]
- *        <bytestream data>
- */
+// A numeric bytestream can span packets independently of the other fields.
 function decodeBinarySection(
-  buffer: ArrayBuffer,
-  scan: E57ScanDescriptor,
-  pageSize: number,
+  buffer: ArrayBuffer, scan: E57ScanDescriptor, pageSize: number,
 ): Map<string, Float64Array> {
-  const result = new Map<string, Float64Array>();
-  const fieldCount = scan.prototype.length;
-
-  for (const field of scan.prototype) {
-    result.set(field.name, new Float64Array(scan.pointCount));
-  }
-
   // Read the CompressedVector section header (32 bytes)
   const sectionHeader = readPagedData(buffer, scan.binaryPhysicalOffset, 32, pageSize);
   const shView = new DataView(sectionHeader.buffer, sectionHeader.byteOffset, sectionHeader.byteLength);
@@ -341,150 +237,54 @@ function decodeBinarySection(
     throw new Error(`Invalid CompressedVector section ID: ${sectionHeader[0]}`);
   }
 
-  // Data packets start at dataPhysicalOffset (uint64 at byte 16)
-  const dataPhysLo = shView.getUint32(16, true);
-  const dataPhysHi = shView.getUint32(20, true);
-  const dataPhysicalOffset = dataPhysLo + dataPhysHi * 0x100000000;
-
-  // Estimate logical data size for all points
-  let bitsPerPoint = 0;
-  for (const field of scan.prototype) {
-    if (field.type === 'float') {
-      bitsPerPoint += field.precision; // 32 or 64
-    } else if (field.type === 'scaledInteger' || field.type === 'integer') {
-      bitsPerPoint += bitsForRange(field.minimum, field.maximum);
-    }
-  }
-
-  // Generous estimate (plus packet headers overhead)
-  const packetOverhead = Math.ceil(scan.pointCount / 1000) * (6 + fieldCount * 2) + 4096;
-  const estimatedLogicalBytes = Math.ceil((bitsPerPoint * scan.pointCount) / 8) + packetOverhead;
-
-  // Read paged data starting from the actual data packet offset
-  const rawData = readPagedData(buffer, dataPhysicalOffset, estimatedLogicalBytes, pageSize);
-  const rawWritten = rawData.length;
-
-  // Parse data packets
+  const dataOffset = Number(shView.getBigUint64(16, true));
+  const sectionSize = Number(shView.getBigUint64(8, true));
+  const logical = (physical: number) => physical - 4 * Math.floor(physical / pageSize);
+  const dataSize = sectionSize - (logical(dataOffset) - logical(scan.binaryPhysicalOffset));
+  if (dataSize < 0 || dataOffset < scan.binaryPhysicalOffset + 32) throw new Error('Invalid E57 point section');
+  const data = readPagedData(buffer, dataOffset, dataSize, pageSize);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const streams = scan.prototype.map(() => ({ chunks: [] as Uint8Array[], length: 0 }));
   let offset = 0;
-  let pointsDecoded = 0;
-
-  while (pointsDecoded < scan.pointCount && offset < rawWritten) {
-    // Packet header: 1 byte type
-    const packetType = rawData[offset];
-
-    if (packetType === 0) {
-      // Index packet (16 bytes total)
-      offset += 16;
-      continue;
-    }
-
-    if (packetType !== 1) {
-      // Unknown packet type — stop
-      break;
-    }
-
-    // Data packet (type 1):
-    //   byte 0: packetType = 1
-    //   byte 1: reserved
-    //   bytes 2-3: packetLengthMinus1 (uint16 LE)
-    //   bytes 4-5: bytestreamCount (uint16 LE)
-    //   then 2 bytes per bytestream: buffer length
-    if (offset + 5 >= rawWritten) break;
-
-    const packetLengthMinus1 = rawData[offset + 2] | (rawData[offset + 3] << 8);
-    const packetLength = packetLengthMinus1 + 1;
-    const bytestreamCount = rawData[offset + 4] | (rawData[offset + 5] << 8);
-
-    // Packet header size: 6 + 2 * bytestreamCount
-    const headerSize = 6 + bytestreamCount * 2;
-    if (offset + headerSize > rawWritten) break;
-
-    // Read per-bytestream lengths
-    const streamLengths: number[] = [];
-    for (let s = 0; s < bytestreamCount; s++) {
-      const lenOff = offset + 6 + s * 2;
-      streamLengths.push(rawData[lenOff] | (rawData[lenOff + 1] << 8));
-    }
-
-    // Decode each bytestream (only process fields we know about)
-    let dataOffset = offset + headerSize;
-    const fieldsToProcess = Math.min(fieldCount, bytestreamCount);
-
-    for (let s = 0; s < fieldsToProcess; s++) {
-      const field = scan.prototype[s];
-      const streamLen = streamLengths[s] || 0;
-      const streamStart = dataOffset;
-      const arr = result.get(field.name)!;
-
-      if (field.type === 'float') {
-        const reader = new BitReader(rawData, streamStart);
-        const bytesPerVal = field.precision === 32 ? 4 : 8;
-        const valsInStream = Math.min(
-          Math.floor(streamLen / bytesPerVal),
-          scan.pointCount - pointsDecoded,
-        );
-
-        for (let p = 0; p < valsInStream; p++) {
-          arr[pointsDecoded + p] = field.precision === 32
-            ? reader.readFloat32()
-            : reader.readFloat64();
+  while (offset < data.length) {
+    if (offset + 4 > data.length) throw new Error('Incomplete E57 packet header');
+    const end = offset + view.getUint16(offset + 2, true) + 1;
+    if (end > data.length || end - offset < 4) throw new Error('Invalid E57 packet length');
+    if (data[offset] === 1) {
+      let cursor = offset + 6 + 2 * streams.length;
+      if (cursor > end || view.getUint16(offset + 4, true) !== streams.length) throw new Error('Invalid E57 point streams');
+      for (const [i, stream] of streams.entries()) {
+        const length = view.getUint16(offset + 6 + 2 * i, true);
+        if (cursor + length > end) throw new Error('Incomplete E57 point stream');
+        if ((data[offset + 1] & 1) && stream.length && scan.prototype[i].bits % 8 !== 0) {
+          throw new Error('E57 restart packets with packed integer fields are not supported');
         }
-      } else {
-        // integer or scaledInteger
-        const bits = bitsForRange(field.minimum, field.maximum);
-        const reader = new BitReader(rawData, streamStart);
-
-        if (bits === 0) {
-          const valsInStream = Math.min(
-            streamLen > 0 ? scan.pointCount - pointsDecoded : 0,
-            scan.pointCount - pointsDecoded,
-          );
-          const constVal = field.type === 'scaledInteger'
-            ? field.minimum * field.scale + field.offset
-            : field.minimum;
-          for (let p = 0; p < valsInStream; p++) {
-            arr[pointsDecoded + p] = constVal;
-          }
-        } else {
-          const valsInStream = Math.min(
-            Math.floor((streamLen * 8) / bits),
-            scan.pointCount - pointsDecoded,
-          );
-          for (let p = 0; p < valsInStream; p++) {
-            const raw = reader.readBits(bits) + field.minimum;
-            arr[pointsDecoded + p] = field.type === 'scaledInteger'
-              ? raw * field.scale + field.offset
-              : raw;
-          }
-        }
+        stream.chunks.push(data.subarray(cursor, cursor + length));
+        stream.length += length;
+        cursor += length;
       }
-
-      dataOffset += streamLen;
+    } else if (data[offset] !== 0 && data[offset] !== 2) {
+      throw new Error('Unknown E57 point packet type');
     }
-
-    // Skip remaining bytestreams we didn't process
-    for (let s = fieldsToProcess; s < bytestreamCount; s++) {
-      dataOffset += streamLengths[s] || 0;
+    offset = end;
+  }
+  const result = new Map<string, Float64Array>();
+  for (const [i, field] of scan.prototype.entries()) {
+    const stream = streams[i];
+    let bytes = stream.chunks[0];
+    if (stream.chunks.length !== 1) {
+      bytes = new Uint8Array(stream.length);
+      let at = 0;
+      for (const chunk of stream.chunks) {
+        bytes.set(chunk, at);
+        at += chunk.length;
+      }
     }
-
-    // Count points decoded — use first field's stream
-    const firstField = scan.prototype[0];
-    const firstStreamLen = streamLengths[0] || 0;
-    let pointsInPacket: number;
-    if (firstField.type === 'float') {
-      const bytesPerVal = firstField.precision === 32 ? 4 : 8;
-      pointsInPacket = Math.floor(firstStreamLen / bytesPerVal);
-    } else {
-      const bits = bitsForRange(firstField.minimum, firstField.maximum);
-      pointsInPacket = bits === 0
-        ? (firstStreamLen > 0 ? scan.pointCount - pointsDecoded : 0)
-        : Math.floor((firstStreamLen * 8) / bits);
+    const values = decodeField(field, bytes, scan.pointCount);
+    if (field.name === 'colorRed' || field.name === 'colorGreen' || field.name === 'colorBlue') {
+      normalizeE57Colors(values, field, scan.colorLimits.get(field.name));
     }
-    pointsInPacket = Math.min(pointsInPacket, scan.pointCount - pointsDecoded);
-    pointsDecoded += pointsInPacket;
-
-    // Advance to next packet
-    offset += packetLength;
+    result.set(field.name, values);
   }
 
   return result;
@@ -527,17 +327,6 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     throw new Error('No point cloud data found in E57 file.');
   }
 
-  // Count total points and determine stride for sampling
-  const totalPoints = scans.reduce((sum, s) => sum + s.pointCount, 0);
-  const maxPoints = 1_000_000;
-  const stride = totalPoints > maxPoints ? Math.ceil(totalPoints / maxPoints) : 1;
-  const estimatedCount = Math.ceil(totalPoints / stride);
-
-  const positions = new Float32Array(estimatedCount * 3);
-  const colors = new Float32Array(estimatedCount * 3);
-  const intensities = new Float32Array(estimatedCount);
-  const classifications = new Float32Array(estimatedCount);
-
   // Track bounds for centering
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -546,62 +335,19 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
   let outIdx = 0;
 
   // First pass: decode all scans and find bounds
-  interface DecodedScan {
-    xs: Float64Array;
-    ys: Float64Array;
-    zs: Float64Array;
-    rs?: Float64Array;
-    gs?: Float64Array;
-    bs?: Float64Array;
-    ints?: Float64Array;
-    count: number;
-  }
-  const decodedScans: DecodedScan[] = [];
-
+  const decodedScans = [];
   for (const scan of scans) {
     const fields = decodeBinarySection(buffer, scan, header.pageSize);
-
-    // Determine coordinate system
-    const hasCartesian = fields.has('cartesianX') && fields.has('cartesianY') && fields.has('cartesianZ');
-    const hasSpherical = fields.has('sphericalRange') && fields.has('sphericalAzimuth') && fields.has('sphericalElevation');
-
-    if (!hasCartesian && !hasSpherical) {
-      continue; // Skip scan without coordinates
-    }
-
-    let xs: Float64Array;
-    let ys: Float64Array;
-    let zs: Float64Array;
-
-    if (hasCartesian) {
-      xs = fields.get('cartesianX')!;
-      ys = fields.get('cartesianY')!;
-      zs = fields.get('cartesianZ')!;
-    } else {
-      // Convert spherical to cartesian
-      const range = fields.get('sphericalRange')!;
-      const azimuth = fields.get('sphericalAzimuth')!;
-      const elevation = fields.get('sphericalElevation')!;
-      xs = new Float64Array(scan.pointCount);
-      ys = new Float64Array(scan.pointCount);
-      zs = new Float64Array(scan.pointCount);
-      for (let i = 0; i < scan.pointCount; i++) {
-        const r = range[i];
-        const az = azimuth[i];
-        const el = elevation[i];
-        const cosEl = Math.cos(el);
-        xs[i] = r * cosEl * Math.cos(az);
-        ys[i] = r * cosEl * Math.sin(az);
-        zs[i] = r * Math.sin(el);
-      }
-    }
+    const decoded = compactE57Points(fields, scan.pointCount);
+    if (!decoded || !decoded.count) continue;
+    const { xs, ys, zs, count } = decoded;
 
     // Apply pose transform
     if (scan.rotation || scan.translation) {
       const [w, qx, qy, qz] = scan.rotation || [1, 0, 0, 0];
       const [tx, ty, tz] = scan.translation || [0, 0, 0];
 
-      for (let i = 0; i < scan.pointCount; i++) {
+      for (let i = 0; i < count; i++) {
         const [rx, ry, rz] = rotateByQuaternion(xs[i], ys[i], zs[i], w, qx, qy, qz);
         xs[i] = rx + tx;
         ys[i] = ry + ty;
@@ -610,7 +356,7 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     }
 
     // Update bounds
-    for (let i = 0; i < scan.pointCount; i++) {
+    for (let i = 0; i < count; i++) {
       if (xs[i] < minX) minX = xs[i];
       if (xs[i] > maxX) maxX = xs[i];
       if (ys[i] < minY) minY = ys[i];
@@ -619,27 +365,25 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
       if (zs[i] > maxZ) maxZ = zs[i];
     }
 
-    const rs = fields.get('colorRed');
-    const gs = fields.get('colorGreen');
-    const bs = fields.get('colorBlue');
-    const ints = fields.get('intensity');
-
-    if (rs && gs && bs) hasColor = true;
-    if (ints) hasIntensity = true;
-
-    decodedScans.push({
-      xs, ys, zs,
-      rs: rs || undefined,
-      gs: gs || undefined,
-      bs: bs || undefined,
-      ints: ints || undefined,
-      count: scan.pointCount,
-    });
+    if (decoded.rs && decoded.gs && decoded.bs) hasColor = true;
+    if (decoded.ints) hasIntensity = true;
+    decodedScans.push(decoded);
   }
 
   if (decodedScans.length === 0) {
     throw new Error('No valid point data found in E57 file.');
   }
+
+  // Count total points and determine stride for sampling
+  const totalPoints = decodedScans.reduce((sum, scan) => sum + scan.count, 0);
+  const maxPoints = 1_000_000;
+  const stride = totalPoints > maxPoints ? Math.ceil(totalPoints / maxPoints) : 1;
+  const estimatedCount = Math.ceil(totalPoints / stride);
+
+  const positions = new Float32Array(estimatedCount * 3);
+  const colors = new Float32Array(estimatedCount * 3);
+  const intensities = new Float32Array(estimatedCount);
+  const classifications = new Float32Array(estimatedCount);
 
   // Center of bounds
   const cx = (minX + maxX) / 2;
@@ -650,7 +394,7 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
   let globalIdx = 0;
   for (const ds of decodedScans) {
     for (let i = 0; i < ds.count; i++) {
-      if (globalIdx % stride === 0 && outIdx < estimatedCount) {
+      if (globalIdx % stride === 0) {
         const x = ds.xs[i] - cx;
         const y = ds.ys[i] - cy;
         const z = ds.zs[i] - cz;
@@ -662,20 +406,9 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
 
         // Colors
         if (ds.rs && ds.gs && ds.bs) {
-          let r = ds.rs[i];
-          let g = ds.gs[i];
-          let b = ds.bs[i];
-          // E57 colors are typically 0-255 (uint8) or 0-65535 (uint16) or 0.0-1.0 (float)
-          if (r > 1 || g > 1 || b > 1) {
-            if (r > 255 || g > 255 || b > 255) {
-              r /= 65535; g /= 65535; b /= 65535;
-            } else {
-              r /= 255; g /= 255; b /= 255;
-            }
-          }
-          colors[outIdx * 3] = r;
-          colors[outIdx * 3 + 1] = g;
-          colors[outIdx * 3 + 2] = b;
+          colors[outIdx * 3] = ds.rs[i];
+          colors[outIdx * 3 + 1] = ds.gs[i];
+          colors[outIdx * 3 + 2] = ds.bs[i];
         } else {
           colors[outIdx * 3] = 0.8;
           colors[outIdx * 3 + 1] = 0.8;
@@ -698,12 +431,6 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     }
   }
 
-  // Trim arrays
-  const finalPositions = outIdx < estimatedCount ? positions.slice(0, outIdx * 3) : positions;
-  const finalColors = outIdx < estimatedCount ? colors.slice(0, outIdx * 3) : colors;
-  const finalIntensities = outIdx < estimatedCount ? intensities.slice(0, outIdx) : intensities;
-  const finalClassifications = outIdx < estimatedCount ? classifications.slice(0, outIdx) : classifications;
-
   // Create a synthetic LAS-compatible header
   const lasHeader: LASHeader = {
     signature: 'E57',
@@ -722,10 +449,10 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
 
   return {
     header: lasHeader,
-    positions: finalPositions,
-    colors: finalColors,
-    intensities: finalIntensities,
-    classifications: finalClassifications,
+    positions,
+    colors,
+    intensities,
+    classifications,
     center: [cx, cy, cz],
     hasColor,
     hasIntensity,

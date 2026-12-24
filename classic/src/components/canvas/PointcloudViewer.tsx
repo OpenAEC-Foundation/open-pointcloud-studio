@@ -11,6 +11,7 @@
 import { useRef, useEffect, useState, useCallback, memo } from 'react';
 import * as THREE from 'three';
 import { useAppStore } from '../../state/appStore';
+import { insideClip } from '../../engine/pointcloud/coordinates';
 import { LODController } from '../../engine/pointcloud/LODController';
 import { getBrowserPointcloud, removeBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
 import { createPointcloudMaterial, updatePointcloudMaterial } from '../../engine/pointcloud/PointcloudMaterial';
@@ -22,6 +23,7 @@ let OrbitControls: any = null;
 let _viewerScene: THREE.Scene | null = null;
 let _viewerCamera: THREE.PerspectiveCamera | null = null;
 let _viewerControls: any = null;
+let _viewerRenderer: THREE.WebGLRenderer | null = null;
 let _meshMaterialRef: { current: THREE.MeshStandardMaterial | null } = { current: null };
 let _bag3dMeshes: THREE.Mesh[] = [];
 
@@ -110,6 +112,12 @@ export function zoomToFit(): void {
   console.log(`[zoomToFit] Camera at (${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}), near=${camera.near.toFixed(4)}, far=${camera.far.toFixed(0)}`);
 }
 
+/** The live scene, camera, controls and renderer (for the assistant tools); null until the viewer is up. */
+export function getViewer() {
+  if (!_viewerScene || !_viewerCamera || !_viewerRenderer) return null;
+  return { scene: _viewerScene, camera: _viewerCamera, controls: _viewerControls, renderer: _viewerRenderer };
+}
+
 const isTauri = !!(window as any).__TAURI_INTERNALS__;
 
 interface BoxSelectState {
@@ -138,8 +146,10 @@ const PointcloudViewerInner = () => {
   const colorMode = useAppStore((s) => s.pointcloudColorMode);
   const pointSize = useAppStore((s) => s.pointcloudPointSize);
   const pointBudget = useAppStore((s) => s.pointBudget);
+  const visibleClassifications = useAppStore(s => s.visibleClassifications);
   const editMode = useAppStore((s) => s.editMode);
   const selectedPointIndices = useAppStore((s) => s.selectedPointIndices);
+  const clipBox = useAppStore((s) => s.clipBox);
 
   const [boxSelect, setBoxSelect] = useState<BoxSelectState>({
     active: false, startX: 0, startY: 0, currentX: 0, currentY: 0,
@@ -231,6 +241,8 @@ const PointcloudViewerInner = () => {
     vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
     const projected = new THREE.Vector4();
+    const scenePoint = new THREE.Vector3();
+    const section = useAppStore.getState().clipBox;
 
     // Select points for each pointcloud
     for (const [pcId, pts] of browserPointsRef.current.entries()) {
@@ -244,10 +256,18 @@ const PointcloudViewerInner = () => {
       const mvpMatrix = new THREE.Matrix4();
       mvpMatrix.multiplyMatrices(vpMatrix, pts.matrixWorld);
 
-      for (let i = 0; i < numPoints; i++) {
+      const index = pts.geometry.index;
+      const drawn = Math.min(numPoints, pts.geometry.drawRange.count);
+      for (let j = 0; pts.visible && j < drawn; j++) {
+        const i = index ? index.getX(j) : j;
         const px = positions[i * 3];
         const py = positions[i * 3 + 1];
         const pz = positions[i * 3 + 2];
+
+        if (section) {
+          scenePoint.set(px, py, pz).applyMatrix4(pts.matrixWorld);
+          if (!insideClip(section, Math.fround(scenePoint.x), Math.fround(scenePoint.y), Math.fround(scenePoint.z))) continue;
+        }
 
         projected.set(px, py, pz, 1.0);
         projected.applyMatrix4(mvpMatrix);
@@ -262,9 +282,7 @@ const PointcloudViewerInner = () => {
         }
       }
 
-      if (selected.length > 0) {
-        useAppStore.getState().setSelectedPoints(pcId, selected);
-      }
+      useAppStore.getState().setSelectedPoints(pcId, selected);
     }
 
     setBoxSelect((prev) => ({ ...prev, active: false }));
@@ -396,6 +414,7 @@ const PointcloudViewerInner = () => {
     renderer.setPixelRatio(window.devicePixelRatio);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
+    _viewerRenderer = renderer;
 
     // OrbitControls (from three/examples)
     // Left=Rotate, Right=Pan, Scroll=Zoom
@@ -429,11 +448,22 @@ const PointcloudViewerInner = () => {
         const raycaster = new THREE.Raycaster();
         raycaster.params.Points = { threshold: 1 };
         raycaster.setFromCamera(mouse, camera);
-        const intersects = raycaster.intersectObjects(scene.children, true);
-        if (intersects.length > 0) {
-          const point = intersects[0].point;
+        const visible: THREE.Object3D[] = [];
+        scene.traverseVisible(object => visible.push(object));
+        const section = useAppStore.getState().clipBox;
+        const point = new THREE.Vector3();
+        for (const hit of raycaster.intersectObjects(visible, false)) {
+          if (hit.object instanceof THREE.Points && hit.index !== undefined) {
+            // Three.js reports the closest place on the ray. Orbit about the actual scan point.
+            point.fromBufferAttribute(hit.object.geometry.getAttribute('position'), hit.index);
+            hit.object.localToWorld(point);
+            if (section && !insideClip(section, Math.fround(point.x), Math.fround(point.y), Math.fround(point.z))) continue;
+          } else {
+            point.copy(hit.point);
+          }
           controls.target.copy(point);
           controls.update();
+          break;
         }
       });
     });
@@ -519,6 +549,7 @@ const PointcloudViewerInner = () => {
       _viewerScene = null;
       _viewerCamera = null;
       _viewerControls = null;
+      _viewerRenderer = null;
 
       // Dispose Three.js resources
       if (controlsRef.current) controlsRef.current.dispose();
@@ -654,13 +685,15 @@ const PointcloudViewerInner = () => {
             console.log(`[viewer] baseSpacing=${baseSpacing.toFixed(4)}, footprint=${sizeX.toFixed(1)}x${sizeY.toFixed(1)}, points=${numPoints}`);
 
             if (!browserMaterialRef.current) {
+              // Positions are relative to the centre of the cloud, so is the elevation range.
               browserMaterialRef.current = createPointcloudMaterial({
                 pointSize,
                 colorMode,
                 screenHeight: containerRef.current?.clientHeight ?? 800,
-                elevationMin: pc.bounds.minZ,
-                elevationMax: pc.bounds.maxZ,
+                elevationMin: pc.bounds.minZ - parsed.center[2],
+                elevationMax: pc.bounds.maxZ - parsed.center[2],
                 baseSpacing,
+                clipBox: useAppStore.getState().clipBox,
               });
             } else {
               updatePointcloudMaterial(browserMaterialRef.current, { baseSpacing });
@@ -747,8 +780,9 @@ const PointcloudViewerInner = () => {
             pointSize,
             colorMode,
             screenHeight: containerRef.current?.clientHeight ?? 800,
-            elevationMin: pc.bounds.minZ,
-            elevationMax: pc.bounds.maxZ,
+            elevationMin: pc.bounds.minZ - parsed.center[2],
+            elevationMax: pc.bounds.maxZ - parsed.center[2],
+            clipBox: useAppStore.getState().clipBox,
           });
         }
 
@@ -766,6 +800,29 @@ const PointcloudViewerInner = () => {
       }
     }
   }, [pointclouds]);
+
+  useEffect(() => {
+    const visible = new Set(visibleClassifications);
+    for (const [id, points] of browserPointsRef.current) {
+      const geometry = points.geometry;
+      if (geometry.userData.visibleClasses === visibleClassifications) continue;
+      geometry.userData.visibleClasses = visibleClassifications;
+      const data = getBrowserPointcloud(id);
+      if (!data?.hasClassification || (visible.size === 256 && !geometry.index)) continue;
+      const classes = data.classifications;
+      let index = geometry.index;
+      if (!index) {
+        index = new THREE.BufferAttribute(new Uint32Array(classes.length), 1);
+        geometry.setIndex(index);
+      }
+      let count = 0;
+      for (let i = 0; i < classes.length; i++) {
+        if (visible.has(classes[i])) index.setX(count++, i);
+      }
+      index.needsUpdate = true;
+      geometry.setDrawRange(0, count);
+    }
+  }, [pointclouds, visibleClassifications]);
 
   // Update visibility when toggled
   useEffect(() => {
@@ -795,6 +852,16 @@ const PointcloudViewerInner = () => {
       updatePointcloudMaterial(browserMaterialRef.current, opts);
     }
   }, [pointSize, colorMode]);
+
+  // Clip box (section) from the store
+  useEffect(() => {
+    for (const ctrl of lodControllersRef.current.values()) {
+      ctrl.updateMaterial({ clipBox });
+    }
+    if (browserMaterialRef.current) {
+      updatePointcloudMaterial(browserMaterialRef.current, { clipBox });
+    }
+  }, [clipBox]);
 
   // LOD update loop — runs alongside render loop
   useEffect(() => {

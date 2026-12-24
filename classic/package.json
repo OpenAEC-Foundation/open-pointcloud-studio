@@ -7,6 +7,7 @@
     "build:platform": "tsc && vite build --mode platform --base ./ --outDir dist-platform",
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "node --test tests/*.test.ts",
     "preview": "vite preview",
     "tauri": "tauri"
   },

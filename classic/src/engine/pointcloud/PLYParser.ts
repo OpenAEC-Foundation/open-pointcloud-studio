@@ -35,27 +35,40 @@ function readTyped(view: DataView, offset: number, type: string): number {
   }
 }
 
-export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
-  // Parse header as text
-  const bytes = new Uint8Array(buffer);
-  let headerEnd = 0;
-  for (let i = 0; i < Math.min(bytes.length, 10000); i++) {
-    // Look for "end_header\n"
-    if (bytes[i] === 0x65 && i + 10 < bytes.length) { // 'e'
-      const chunk = new TextDecoder().decode(bytes.slice(i, i + 11));
-      if (chunk.startsWith('end_header')) {
-        headerEnd = i + 10;
-        // Skip \r\n or \n
-        if (bytes[headerEnd] === 0x0d) headerEnd++;
-        if (bytes[headerEnd] === 0x0a) headerEnd++;
-        break;
-      }
+function colorChannel(value: number, type: string): number {
+  // Byte colours are always in 0..255, including the darkest nonzero value.
+  if (type === 'uchar' || type === 'uint8') return value / 255;
+  return value > 1 ? value / 255 : value;
+}
+
+function classificationCode(value: number): number {
+  if (!Number.isFinite(value)) throw new Error('Invalid PLY classification value');
+  return Math.trunc(Math.max(0, Math.min(255, value)));
+}
+
+/** Byte offset of the body after the standalone terminator line (LF or CRLF). */
+function plyHeaderEnd(bytes: Uint8Array): number {
+  const marker = new TextEncoder().encode('end_header');
+  let start = 0;
+  while (start < bytes.length) {
+    const newline = bytes.indexOf(0x0a, start);
+    if (newline < 0) break;
+    let end = newline;
+    if (end > start && bytes[end - 1] === 0x0d) end--;
+    while (start < end && (bytes[start] === 0x20 || bytes[start] === 0x09)) start++;
+    while (end > start && (bytes[end - 1] === 0x20 || bytes[end - 1] === 0x09)) end--;
+    if (end - start === marker.length && marker.every((byte, i) => byte === bytes[start + i])) {
+      return newline + 1;
     }
+    start = newline + 1;
   }
+  throw new Error('Invalid PLY file: no end_header found');
+}
 
-  if (headerEnd === 0) throw new Error('Invalid PLY file: no end_header found');
-
-  const headerText = new TextDecoder().decode(bytes.slice(0, headerEnd));
+export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
+  const bytes = new Uint8Array(buffer);
+  const headerEnd = plyHeaderEnd(bytes);
+  const headerText = new TextDecoder().decode(bytes.subarray(0, headerEnd));
   const headerLines = headerText.split(/\r?\n/);
 
   if (!headerLines[0].trim().startsWith('ply')) {
@@ -92,6 +105,7 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
   const gIdx = findProp(['green', 'g']);
   const bIdx = findProp(['blue', 'b']);
   const iIdx = findProp(['intensity', 'scalar_intensity']);
+  const classIdx = findProp(['classification', 'class']);
 
   if (xIdx < 0 || yIdx < 0 || zIdx < 0) {
     throw new Error('PLY file missing x/y/z vertex properties');
@@ -99,6 +113,7 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
 
   const hasColor = rIdx >= 0 && gIdx >= 0 && bIdx >= 0;
   const hasIntensity = iIdx >= 0;
+  const hasClassification = classIdx >= 0;
 
   const maxPoints = 1_000_000;
   const stride = vertexCount > maxPoints ? Math.ceil(vertexCount / maxPoints) : 1;
@@ -153,9 +168,9 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
         const r = parseFloat(vals[rIdx]);
         const g = parseFloat(vals[gIdx]);
         const b = parseFloat(vals[bIdx]);
-        colors[outIdx * 3] = r > 1 ? r / 255 : r;
-        colors[outIdx * 3 + 1] = g > 1 ? g / 255 : g;
-        colors[outIdx * 3 + 2] = b > 1 ? b / 255 : b;
+        colors[outIdx * 3] = colorChannel(r, properties[rIdx].type);
+        colors[outIdx * 3 + 1] = colorChannel(g, properties[gIdx].type);
+        colors[outIdx * 3 + 2] = colorChannel(b, properties[bIdx].type);
       } else {
         colors[outIdx * 3] = 0.8;
         colors[outIdx * 3 + 1] = 0.8;
@@ -166,10 +181,11 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
         intensities[outIdx] = parseFloat(vals[iIdx]);
       }
 
+      if (hasClassification) classifications[outIdx] = classificationCode(Number(vals[classIdx]));
       outIdx++;
     }
 
-    return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity);
+    return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity, hasClassification);
   }
 
   // Binary format
@@ -220,9 +236,9 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
       const r = readTyped(dataView, base + propOffsets[rIdx], properties[rIdx].type);
       const g = readTyped(dataView, base + propOffsets[gIdx], properties[gIdx].type);
       const b = readTyped(dataView, base + propOffsets[bIdx], properties[bIdx].type);
-      colors[outIdx * 3] = r > 1 ? r / 255 : r;
-      colors[outIdx * 3 + 1] = g > 1 ? g / 255 : g;
-      colors[outIdx * 3 + 2] = b > 1 ? b / 255 : b;
+      colors[outIdx * 3] = colorChannel(r, properties[rIdx].type);
+      colors[outIdx * 3 + 1] = colorChannel(g, properties[gIdx].type);
+      colors[outIdx * 3 + 2] = colorChannel(b, properties[bIdx].type);
     } else {
       colors[outIdx * 3] = 0.8;
       colors[outIdx * 3 + 1] = 0.8;
@@ -233,10 +249,14 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
       intensities[outIdx] = readTyped(dataView, base + propOffsets[iIdx], properties[iIdx].type);
     }
 
+    if (hasClassification) {
+      const value = readTyped(dataView, base + propOffsets[classIdx], properties[classIdx].type);
+      classifications[outIdx] = classificationCode(value);
+    }
     outIdx++;
   }
 
-  return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity);
+  return buildResult(outIdx, positions, colors, intensities, classifications, minX, minY, minZ, maxX, maxY, maxZ, hasColor, hasIntensity, hasClassification);
 }
 
 function buildResult(
@@ -245,7 +265,7 @@ function buildResult(
   intensities: Float32Array, classifications: Float32Array,
   minX: number, minY: number, minZ: number,
   maxX: number, maxY: number, maxZ: number,
-  hasColor: boolean, hasIntensity: boolean,
+  hasColor: boolean, hasIntensity: boolean, hasClassification: boolean,
 ): ParsedPointcloud {
   const header: LASHeader = {
     signature: 'PLY',
@@ -267,6 +287,6 @@ function buildResult(
     center: [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2],
     hasColor,
     hasIntensity,
-    hasClassification: false,
+    hasClassification,
   };
 }
