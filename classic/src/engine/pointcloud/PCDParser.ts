@@ -530,3 +530,5 @@ function buildResult(
     hasClassification,
   };
 }
+
+export { parsePCDHeader, applyViewpoint, readField as readPCDField };
