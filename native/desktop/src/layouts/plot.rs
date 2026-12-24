@@ -217,7 +217,11 @@ fn text(at: [f64; 2], height: f64, value: impl Into<String>, align: Align) -> Ma
 }
 
 /// The marks of a sheet, with what each viewport shows from `content`.
-pub fn plot<'a>(layout: &Layout, content: impl Fn(&Viewport) -> Content<'a>) -> Plot {
+pub fn plot<'a>(
+    layout: &Layout,
+    frame_color: [u8; 3],
+    content: impl Fn(&Viewport) -> Content<'a>,
+) -> Plot {
     let mut plot = Plot {
         size: layout.size(),
         ..Plot::default()
@@ -225,8 +229,8 @@ pub fn plot<'a>(layout: &Layout, content: impl Fn(&Viewport) -> Content<'a>) -> 
     let mut paper = Group::default();
     paper
         .marks
-        .push(rectangle(layout.border(), BORDER_WIDTH, INK));
-    title_block(layout, &mut paper.marks);
+        .push(rectangle(layout.border(), BORDER_WIDTH, frame_color));
+    title_block(layout, frame_color, &mut paper.marks);
     plot.groups.push(paper);
     for viewport in &layout.viewports {
         let shown = content(viewport);
@@ -489,10 +493,10 @@ fn drawing_marks(
 
 /// The title block: the project at the top, the name of the sheet under
 /// it, and a row with the number, the scale, the date and who drew it.
-fn title_block(layout: &Layout, marks: &mut Vec<Mark>) {
+fn title_block(layout: &Layout, frame_color: [u8; 3], marks: &mut Vec<Mark>) {
     let [min, max] = layout.title_block();
     let width = max[0] - min[0];
-    marks.push(rectangle([min, max], FRAME_WIDTH, INK));
+    marks.push(rectangle([min, max], FRAME_WIDTH, frame_color));
     let row = min[1] + 9.0;
     let middle = min[1] + 20.5;
     marks.push(line(vec![[min[0], row], [max[0], row]], false, THIN_WIDTH));
