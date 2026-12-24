@@ -1281,7 +1281,11 @@ impl LevelSums {
                 *sum += share * part;
             }
         }
-        (weight > 0.0).then(|| (value / weight, normal, weight))
+        if weight > 0.0 {
+            Some((value / weight, normal, weight))
+        } else {
+            None
+        }
     }
 }
 

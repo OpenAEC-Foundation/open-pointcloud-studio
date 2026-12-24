@@ -828,7 +828,11 @@ impl Merged {
             return None;
         }
         let (count, sum) = self.cells[y as usize * self.width as usize + x as usize];
-        (count > 0).then(|| sum / count as f64)
+        if count > 0 {
+            Some(sum / count as f64)
+        } else {
+            None
+        }
     }
 
     fn filled(&self) -> usize {
