@@ -40,3 +40,34 @@ test('binary PCD retains complete records, refuses truncated, organized or compr
   await assert.rejects(editedTextCloudBytes(file([header('binary', 4).replace('WIDTH 4', 'WIDTH 2').replace('HEIGHT 1', 'HEIGHT 2'), ...rows]), subset));
   await assert.rejects(editedTextCloudBytes(file([header('binary_compressed', 4), ...rows]), subset));
 });
+
+test('Docs keeps PCD header metadata and locates records after a tab-separated DATA line', async () => {
+  const comment = '# survey notes ' + 'x'.repeat(65_536) + '\r\n';
+  const base = (mode: string, count: number) => [
+    'FIELDS x y z', 'SIZE 4 4 4', 'TYPE F F F', 'COUNT 1 1 1',
+    'WIDTH ' + count, 'HEIGHT 1', 'POINTS ' + count, 'DATA\t' + mode, '',
+  ].join('\r\n');
+
+  for (const [mode, prefix] of [['ascii', ''], ['binary', comment]]) {
+    const rows = mode === 'ascii'
+      ? ['1 2 3\r\n', '4 5 6\r\n']
+      : [[1, 2, 3], [4, 5, 6]].map(values => {
+        const record = new DataView(new ArrayBuffer(12));
+        values.forEach((v, i) => record.setFloat32(i * 4, v, true));
+        return record.buffer;
+      });
+    const source = file([prefix, base(mode, 2), ...rows]);
+    const scan = parsePCD(await source.arrayBuffer());
+    assert.deepEqual(scan.center, [2.5, 3.5, 4.5]);
+    const saved = await editedTextCloudBytes(source, pointSubset(scan, Uint32Array.of(1)));
+    assert.deepEqual(saved, new Uint8Array(await file([prefix, base(mode, 1), rows[1]]).arrayBuffer()));
+    assert.deepEqual(parsePCD(Uint8Array.from(saved).buffer).center, [4, 5, 6]);
+  }
+});
+
+test('missing and unsupported PCD data modes have explicit import errors', async () => {
+  const missing = await file([header('ascii', 1).replace('DATA ascii\r\n', '')]).arrayBuffer();
+  const unknown = await file([header('other', 1)]).arrayBuffer();
+  assert.throws(() => parsePCD(missing), /missing DATA/i);
+  assert.throws(() => parsePCD(unknown), /unsupported PCD DATA mode/i);
+});

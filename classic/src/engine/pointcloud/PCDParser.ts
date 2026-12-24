@@ -69,36 +69,25 @@ function decompressLZF(input: Uint8Array, outputLength: number): Uint8Array {
 }
 
 function parsePCDHeader(buffer: ArrayBuffer): PCDHeader {
-  // Read header as text (headers are always ASCII, terminated by DATA line)
   const bytes = new Uint8Array(buffer);
+  const decoder = new TextDecoder();
   let headerEnd = 0;
-  let headerText = '';
-
-  // Find end of header (line starting with DATA)
-  for (let i = 0; i < Math.min(bytes.length, 65536); i++) {
-    if (bytes[i] === 0x0A) { // newline
-      const line = headerText.split('\n').pop()?.trim() ?? '';
-      if (line.startsWith('DATA ')) {
-        headerEnd = i + 1;
-        headerText += String.fromCharCode(bytes[i]);
-        break;
-      }
-    }
-    headerText += String.fromCharCode(bytes[i]);
-  }
-
-  const headerLines = headerText.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-
   let version = '0.7';
   const fieldNames: string[] = [];
   const fieldSizes: number[] = [];
   const fieldTypes: string[] = [];
   const fieldCounts: number[] = [];
   let width = 0, height = 1, points = 0;
-  let data: 'ascii' | 'binary' | 'binary_compressed' = 'ascii';
+  let data: PCDHeader['data'] | undefined;
   const viewpoint = [0, 0, 0, 1, 0, 0, 0];
 
-  for (const line of headerLines) {
+  while (!data && headerEnd < bytes.length) {
+    const newline = bytes.indexOf(10, headerEnd);
+    if (newline < 0) break;
+    const start = headerEnd;
+    headerEnd = newline + 1;
+    if (bytes[start] === 35) continue; // PCD header comment
+    const line = decoder.decode(bytes.subarray(start, newline)).trim();
     const parts = line.split(/\s+/);
     const key = parts[0];
 
@@ -130,12 +119,18 @@ function parsePCDHeader(buffer: ArrayBuffer): PCDHeader {
       case 'VIEWPOINT':
         for (let i = 1; i < Math.min(parts.length, 8); i++) viewpoint[i - 1] = parseFloat(parts[i]);
         break;
-      case 'DATA':
-        data = parts[1].toLowerCase() as 'ascii' | 'binary' | 'binary_compressed';
+      case 'DATA': {
+        const mode = parts[1]?.toLowerCase();
+        if (mode !== 'ascii' && mode !== 'binary' && mode !== 'binary_compressed') {
+          throw new Error('Unsupported PCD DATA mode. Expected ascii, binary or binary_compressed.');
+        }
+        data = mode;
         break;
+      }
     }
   }
 
+  if (!data) throw new Error('PCD header is missing DATA.');
   if (points === 0) points = width * height;
 
   // Build field descriptors with offsets
@@ -243,14 +238,9 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
   let hasClassification = false;
 
   if (dataMode === 'ascii') {
-    // Parse ASCII data
-    const text = new TextDecoder().decode(buffer);
+    const text = new TextDecoder().decode(new Uint8Array(buffer, header.headerLength));
     const allLines = text.split(/\r?\n/);
-
-    // Find first data line (after header)
-    const headerLineCount = new TextDecoder().decode(new Uint8Array(buffer, 0, header.headerLength))
-      .split(/\r?\n/).length - 1;
-    let dataLineStart = headerLineCount;
+    let dataLineStart = 0;
 
     // Skip empty lines
     while (dataLineStart < allLines.length && allLines[dataLineStart].trim() === '') dataLineStart++;
