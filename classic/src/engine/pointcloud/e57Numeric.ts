@@ -1,15 +1,19 @@
 /** Numeric fields in an E57 CompressedVector prototype, using the default bitPack codec. */
 export type NumericField =
-  | { name: string; kind: 'float'; bits: 32 | 64 }
-  | { name: string; kind: 'integer'; bits: number; minimum: bigint; scale: number; offset: number };
+  | { name: string; kind: 'float'; bits: 32 | 64; minimum: number; maximum: number }
+  | { name: string; kind: 'integer'; bits: number; minimum: bigint; maximum: bigint; scale: number; offset: number };
 
 export function numericField(name: string, attrs: Pick<Element, 'getAttribute'>): NumericField {
   const type = attrs.getAttribute('type')?.toLowerCase();
   if (type === 'float') {
     const precision = attrs.getAttribute('precision') ?? 'double';
-    if (precision === 'single' || precision === '32') return { name, kind: 'float', bits: 32 };
-    if (precision === 'double' || precision === '64') return { name, kind: 'float', bits: 64 };
-    throw new Error('Unsupported E57 float precision: ' + precision);
+    const bits = precision === 'single' || precision === '32' ? 32 :
+      precision === 'double' || precision === '64' ? 64 : undefined;
+    if (!bits) throw new Error('Unsupported E57 float precision: ' + precision);
+    // Without explicit limits Classic treats floating-point colors as unit values.
+    const minimum = Number(attrs.getAttribute('minimum') ?? 0);
+    const maximum = Number(attrs.getAttribute('maximum') ?? 1);
+    return { name, kind: 'float', bits, minimum, maximum };
   }
   if (type !== 'integer' && type !== 'scaledinteger') throw new Error('Unsupported E57 point field: ' + name);
   const minimum = BigInt(attrs.getAttribute('minimum') ?? '-9223372036854775808');
@@ -18,7 +22,7 @@ export function numericField(name: string, attrs: Pick<Element, 'getAttribute'>)
   const bits = minimum === maximum ? 0 : (maximum - minimum).toString(2).length;
   const scale = type === 'scaledinteger' ? Number(attrs.getAttribute('scale') ?? '1') : 1;
   const offset = type === 'scaledinteger' ? Number(attrs.getAttribute('offset') ?? '0') : 0;
-  return { name, kind: 'integer', bits, minimum, scale, offset };
+  return { name, kind: 'integer', bits, minimum, maximum, scale, offset };
 }
 
 export function decodeField(field: NumericField, bytes: Uint8Array, count: number): Float64Array {
@@ -50,4 +54,24 @@ export function decodeField(field: NumericField, bytes: Uint8Array, count: numbe
     values[i] = integer * field.scale + field.offset;
   }
   return values;
+}
+
+export function normalizeE57Colors(values: Float64Array, field: NumericField, limits?: readonly [number, number]) {
+  const scale = field.kind === 'integer' ? field.scale : 1;
+  const offset = field.kind === 'integer' ? field.offset : 0;
+  const min = limits?.[0] ?? Number(field.minimum) * scale + offset;
+  const max = limits?.[1] ?? Number(field.maximum) * scale + offset;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) {
+    throw new Error('Invalid E57 color limits: ' + field.name);
+  }
+  if (max === min) {
+    values.fill(0);
+    return;
+  }
+  // Opposite extreme floating-point limits may have an infinite difference.
+  const factor = Number.isFinite(max - min) ? 1 : 0.5;
+  const lower = min * factor, span = max * factor - lower;
+  for (let i = 0; i < values.length; i++) {
+    values[i] = (Math.min(max, Math.max(min, values[i])) * factor - lower) / span;
+  }
 }

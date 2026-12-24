@@ -16,7 +16,7 @@
  */
 
 import { compactE57Points } from './e57Points.ts';
-import { decodeField, numericField, type NumericField } from './e57Numeric.ts';
+import { decodeField, numericField, normalizeE57Colors, type NumericField } from './e57Numeric.ts';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 
 // ── Types ──────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ interface E57ScanDescriptor {
   pointCount: number;
   binaryPhysicalOffset: number;
   prototype: NumericField[];
+  colorLimits: Map<string, [number, number]>;
   translation?: [number, number, number];
   rotation?: [number, number, number, number]; // quaternion w,x,y,z
 }
@@ -134,6 +135,13 @@ function readPagedData(
 
 // ── XML parsing ────────────────────────────────────────────────────────
 
+function limitValue(element: Element): number {
+  const raw = Number(element.textContent);
+  return element.getAttribute('type') === 'ScaledInteger'
+    ? raw * Number(element.getAttribute('scale') ?? 1) + Number(element.getAttribute('offset') ?? 0)
+    : raw;
+}
+
 function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlString, 'application/xml');
@@ -171,6 +179,14 @@ function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
       }
     }
 
+    const colorLimits = new Map<string, [number, number]>();
+    const limits = child.querySelector('colorLimits');
+    for (const channel of ['colorRed', 'colorGreen', 'colorBlue']) {
+      const min = limits?.querySelector(channel + 'Minimum');
+      const max = limits?.querySelector(channel + 'Maximum');
+      if (min && max) colorLimits.set(channel, [limitValue(min), limitValue(max)]);
+    }
+
     // Parse pose (optional)
     let translation: [number, number, number] | undefined;
     let rotation: [number, number, number, number] | undefined;
@@ -199,7 +215,7 @@ function parseE57Xml(xmlString: string): E57ScanDescriptor[] {
       name: nameEl?.textContent || `scan_${scans.length}`,
       pointCount: recordCount,
       binaryPhysicalOffset: fileOffset,
-      prototype,
+      prototype, colorLimits,
       translation,
       rotation,
     });
@@ -264,7 +280,11 @@ function decodeBinarySection(
         at += chunk.length;
       }
     }
-    result.set(field.name, decodeField(field, bytes, scan.pointCount));
+    const values = decodeField(field, bytes, scan.pointCount);
+    if (field.name === 'colorRed' || field.name === 'colorGreen' || field.name === 'colorBlue') {
+      normalizeE57Colors(values, field, scan.colorLimits.get(field.name));
+    }
+    result.set(field.name, values);
   }
 
   return result;
@@ -386,20 +406,9 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
 
         // Colors
         if (ds.rs && ds.gs && ds.bs) {
-          let r = ds.rs[i];
-          let g = ds.gs[i];
-          let b = ds.bs[i];
-          // E57 colors are typically 0-255 (uint8) or 0-65535 (uint16) or 0.0-1.0 (float)
-          if (r > 1 || g > 1 || b > 1) {
-            if (r > 255 || g > 255 || b > 255) {
-              r /= 65535; g /= 65535; b /= 65535;
-            } else {
-              r /= 255; g /= 255; b /= 255;
-            }
-          }
-          colors[outIdx * 3] = r;
-          colors[outIdx * 3 + 1] = g;
-          colors[outIdx * 3 + 2] = b;
+          colors[outIdx * 3] = ds.rs[i];
+          colors[outIdx * 3 + 1] = ds.gs[i];
+          colors[outIdx * 3 + 2] = ds.bs[i];
         } else {
           colors[outIdx * 3] = 0.8;
           colors[outIdx * 3 + 1] = 0.8;
