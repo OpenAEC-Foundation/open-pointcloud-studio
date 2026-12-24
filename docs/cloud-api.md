@@ -127,6 +127,15 @@ A value that is not 64 hex digits stops the start; the message gives its place a
 
 `OPENAEC_API_TOEGANG=open` drops the key check, for local use only. It is refused together with `OPENAEC_API_SLEUTELS`, and in a managed container runtime: when `ECS_CONTAINER_METADATA_URI_V4`, `ECS_CONTAINER_METADATA_URI` or `AWS_EXECUTION_ENV` is set, the service does not start open.
 
+## Release image
+
+The release workflow runs the container tests on native Linux amd64 and arm64 runners and collects both images in one OCI index. A version tag selects the image for the host, including arm64 on AWS Graviton. The release attests the digest of the complete index. To check a particular release, use its version and digest from the release notes:
+
+```bash
+docker buildx imagetools inspect "ghcr.io/openaec-foundation/open-pointcloud-studio-api:$NUMBER"
+gh attestation verify "oci://ghcr.io/openaec-foundation/open-pointcloud-studio-api@$DIGEST" --repo OpenAEC-Foundation/open-pointcloud-studio
+```
+
 ## Running locally
 
 ```bash
