@@ -276,8 +276,8 @@ pub fn write_las_scene(
                         y: p[1],
                         z: p[2],
                         intensity: point.intensity.unwrap_or(0),
-                        return_number: 1,
-                        number_of_returns: 1,
+                        return_number: las_point.map_or(1, |record| record.return_number),
+                        number_of_returns: las_point.map_or(1, |record| record.number_of_returns),
                         classification: las::point::Classification::new(if class == 12 {
                             1
                         } else {
@@ -657,6 +657,7 @@ mod tests {
             ((1, 2), 3, 8, las::GpsTimeType::Week, 304530.125),
             ((1, 4), 7, 16, las::GpsTimeType::Standard, 474530000.375),
         ] {
+            let returns_per_pulse = if format == 3 { 5 } else { 15 };
             let input = dir.path().join("flags.las");
             let mut builder = las::Builder::from(version);
             builder.point_format = las::point::Format::new(format).unwrap();
@@ -667,6 +668,8 @@ mod tests {
                 writer
                     .write_point(las::Point {
                         x: f64::from(bits),
+                        return_number: 1 + bits % returns_per_pulse,
+                        number_of_returns: returns_per_pulse,
                         classification: las::point::Classification::Ground,
                         is_synthetic: bits & 1 != 0,
                         is_key_point: bits & 2 != 0,
@@ -698,6 +701,8 @@ mod tests {
                 assert_eq!(reader.header().gps_time_type(), time_type);
                 for bits in 0..combinations {
                     let p = reader.read_point().unwrap().unwrap();
+                    assert_eq!(p.return_number, 1 + bits % returns_per_pulse);
+                    assert_eq!(p.number_of_returns, returns_per_pulse);
                     assert_eq!(p.gps_time, Some(start + f64::from(bits)));
                     assert_eq!(p.color, Some(source_colour(bits)));
                     assert_eq!(p.classification, las::point::Classification::Ground);
@@ -712,6 +717,10 @@ mod tests {
                         && !text_point.is_key_point
                         && !text_point.is_withheld
                         && !text_point.is_overlap
+                );
+                assert_eq!(
+                    (text_point.return_number, text_point.number_of_returns),
+                    (1, 1)
                 );
                 assert_eq!(text_point.gps_time, Some(0.));
                 assert_eq!(text_point.color, Some(las::Color::default()));
