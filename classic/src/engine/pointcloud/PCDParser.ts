@@ -265,12 +265,11 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
     const intIdx = fieldMap.get('intensity')?.column ?? -1;
     const lblIdx = fields.find(f => f.name === 'label' || f.name === 'classification')?.column ?? -1;
 
-    // First pass: bounds
+    // Bounds describe the entire source, including points skipped in the preview.
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    const sampleStep = Math.max(1, Math.floor(points / 10000));
 
-    for (let i = 0; i < points; i += sampleStep) {
+    for (let i = 0; i < points; i++) {
       const li = dataLineStart + i;
       if (li >= allLines.length) break;
       const parts = allLines[li].trim().split(/\s+/);
@@ -358,23 +357,22 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
   const dataView = new DataView(dataBytes.buffer, dataBytes.byteOffset, dataBytes.byteLength);
   const isColumnMajor = dataMode === 'binary_compressed';
 
-  // First pass: bounds
+  // Bounds describe the entire source, including points skipped in the preview.
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  const sampleStep = Math.max(1, Math.floor(points / 10000));
 
   const xField = fieldMap.get('x')!;
   const yField = fieldMap.get('y')!;
   const zField = fieldMap.get('z')!;
 
-  for (let i = 0; i < points; i += sampleStep) {
+  for (let i = 0; i < points; i++) {
     let x: number, y: number, z: number;
 
     if (isColumnMajor) {
       // Column-major: each field is stored contiguously for all points
-      x = readFieldColumnMajor(dataView, i, xField, points, fields);
-      y = readFieldColumnMajor(dataView, i, yField, points, fields);
-      z = readFieldColumnMajor(dataView, i, zField, points, fields);
+      x = readFieldColumnMajor(dataView, i, xField, points);
+      y = readFieldColumnMajor(dataView, i, yField, points);
+      z = readFieldColumnMajor(dataView, i, zField, points);
     } else {
       const base = i * recordSize;
       x = readField(dataView, base + xField.offset, xField);
@@ -405,9 +403,9 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
     let x: number, y: number, z: number;
 
     if (isColumnMajor) {
-      x = readFieldColumnMajor(dataView, i, xField, points, fields);
-      y = readFieldColumnMajor(dataView, i, yField, points, fields);
-      z = readFieldColumnMajor(dataView, i, zField, points, fields);
+      x = readFieldColumnMajor(dataView, i, xField, points);
+      y = readFieldColumnMajor(dataView, i, yField, points);
+      z = readFieldColumnMajor(dataView, i, zField, points);
     } else {
       const base = i * recordSize;
       x = readField(dataView, base + xField.offset, xField);
@@ -426,7 +424,7 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
     if (rgbField) {
       let packed: number;
       if (isColumnMajor) {
-        packed = readFieldColumnMajor(dataView, i, rgbField, points, fields);
+        packed = readFieldColumnMajor(dataView, i, rgbField, points);
       } else {
         packed = readField(dataView, i * recordSize + rgbField.offset, rgbField);
       }
@@ -437,9 +435,9 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
       hasColor = true;
     } else if (rField && gField && bField) {
       if (isColumnMajor) {
-        colors[outIdx * 3] = readFieldColumnMajor(dataView, i, rField, points, fields) / 255;
-        colors[outIdx * 3 + 1] = readFieldColumnMajor(dataView, i, gField, points, fields) / 255;
-        colors[outIdx * 3 + 2] = readFieldColumnMajor(dataView, i, bField, points, fields) / 255;
+        colors[outIdx * 3] = readFieldColumnMajor(dataView, i, rField, points) / 255;
+        colors[outIdx * 3 + 1] = readFieldColumnMajor(dataView, i, gField, points) / 255;
+        colors[outIdx * 3 + 2] = readFieldColumnMajor(dataView, i, bField, points) / 255;
       } else {
         const base = i * recordSize;
         colors[outIdx * 3] = readField(dataView, base + rField.offset, rField) / 255;
@@ -455,14 +453,14 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
 
     if (intensityField) {
       intensities[outIdx] = isColumnMajor
-        ? readFieldColumnMajor(dataView, i, intensityField, points, fields)
+        ? readFieldColumnMajor(dataView, i, intensityField, points)
         : readField(dataView, i * recordSize + intensityField.offset, intensityField);
       hasIntensity = true;
     }
 
     if (labelField) {
       classifications[outIdx] = isColumnMajor
-        ? readFieldColumnMajor(dataView, i, labelField, points, fields)
+        ? readFieldColumnMajor(dataView, i, labelField, points)
         : readField(dataView, i * recordSize + labelField.offset, labelField);
       hasClassification = true;
     }
@@ -477,16 +475,10 @@ export function parsePCD(buffer: ArrayBuffer): ParsedPointcloud {
 /** Read a field value from column-major layout */
 function readFieldColumnMajor(
   view: DataView, pointIdx: number, field: PCDField,
-  totalPoints: number, allFields: PCDField[],
+  totalPoints: number,
 ): number {
-  // In column-major, each field's data for all points is stored contiguously.
-  // Calculate the column offset: sum of (size * count * totalPoints) for all preceding fields
-  let columnOffset = 0;
-  for (const f of allFields) {
-    if (f === field) break;
-    columnOffset += f.size * f.count * totalPoints;
-  }
-  const offset = columnOffset + pointIdx * field.size;
+  // A field block contains one complete field value (including COUNT) per point.
+  const offset = field.offset * totalPoints + pointIdx * field.size * field.count;
   return readField(view, offset, field);
 }
 

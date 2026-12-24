@@ -31,3 +31,45 @@ test('ASCII PCD reads packed integer and floating-point colour with the declared
     assert.deepEqual(Array.from(scan.colors, c => Math.round(c * 255)), [18, 52, 86]);
   }
 });
+
+test('PCD bounds include points between preview samples in all three encodings', () => {
+  const count = 20_000;
+  const rows = Array<string>(count).fill('1 2 3');
+  rows[1] = '-80 200 -7';
+  rows[count - 1] = '120 -100 93';
+  const scans = [ascii('x y z', 'F F F', '1 1 1', rows)];
+
+  for (const mode of ['binary', 'binary_compressed']) {
+    const header = Buffer.from([
+      'VERSION 0.7', 'FIELDS x y z', 'SIZE 4 4 4', 'TYPE F F F',
+      'COUNT 1 1 1', 'WIDTH ' + count, 'HEIGHT 1', 'POINTS ' + count, 'DATA ' + mode, '',
+    ].join('\n'));
+    const bytes = Buffer.alloc(count * 12);
+    rows.forEach((row, i) => row.split(' ').forEach((value, axis) => {
+      const index = mode === 'binary' ? i * 3 + axis : axis * count + i;
+      bytes.writeFloatLE(Number(value), index * 4);
+    }));
+    let body = bytes;
+    if (mode === 'binary_compressed') {
+      // Each LZF literal run contains up to 32 bytes.
+      const runs: Buffer[] = [];
+      for (let i = 0; i < bytes.length; i += 32) {
+        const run = bytes.subarray(i, i + 32);
+        runs.push(Buffer.from([run.length - 1]), run);
+      }
+      const compressed = Buffer.concat(runs);
+      const sizes = Buffer.alloc(8);
+      sizes.writeUInt32LE(compressed.length, 0);
+      sizes.writeUInt32LE(bytes.length, 4);
+      body = Buffer.concat([sizes, compressed]);
+    }
+    scans.push(parsePCD(Uint8Array.from(Buffer.concat([header, body])).buffer));
+  }
+
+  for (const scan of scans) {
+    const h = scan.header;
+    assert.equal(h.numberOfPoints, count);
+    assert.deepEqual([h.minX, h.minY, h.minZ, h.maxX, h.maxY, h.maxZ], [-80, -100, -7, 120, 200, 93]);
+    assert.deepEqual(scan.center, [20, 50, 43]);
+  }
+});
