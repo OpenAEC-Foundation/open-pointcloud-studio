@@ -14,7 +14,7 @@ import type { ParsedPointcloud, LASHeader } from './LASParser';
 
 export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const text = new TextDecoder().decode(buffer);
-  const { rows: lines, width: numCols, delimiter, classicCsv } = xyzLayout(text);
+  const { rows: lines, width: numCols, separator, delimiter, classicCsv } = xyzLayout(text);
   const axes = classicCsv ? [classicCsv.x, classicCsv.y, classicCsv.z] : [0, 1, 2];
   const hasIntensity = numCols === 4 || numCols >= 7;
   const hasColor = numCols === 6 || numCols >= 7;
@@ -29,9 +29,10 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const intensities = new Float32Array(estimatedCount);
   const classifications = new Float32Array(estimatedCount);
 
+  const rowSeparator = classicCsv && (separator === ',' || separator === ';') ? separator : delimiter;
   function readRow(line: string): string[] {
-    const fields = line.trim().split(delimiter);
-    if (classicCsv && (fields.length !== numCols || fields.some(field => !Number.isFinite(Number(field))))) {
+    const fields = line.trim().split(rowSeparator);
+    if (classicCsv && (fields.length !== numCols || fields.some(field => !field.trim() || !Number.isFinite(Number(field))))) {
       throw new Error('Classic CSV row does not match the numeric column header.');
     }
     return fields;

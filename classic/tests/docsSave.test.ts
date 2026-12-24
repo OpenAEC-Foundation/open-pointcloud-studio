@@ -120,7 +120,7 @@ test('Docs changes only the named coordinate when Classic CSV fields are reorder
 
 test('incomplete or nonnumeric Classic CSV rows are rejected', () => {
   const header = 'x,y,z,r,g,b,intensity,classification\n';
-  for (const row of ['1,2,3,4,,6,0.5,2', '1,2,3,4,5,blue,0.5,2']) {
+  for (const row of ['1,2,3,4,,6,0.5,2', '1,2,3,4,5,blue,0.5,2', '1,2,3,4,5,6,0.5,', '1,2,3,4,,5,6,0.5,2']) {
     assert.throws(() => parseXYZ(new TextEncoder().encode(header + row).buffer), /numeric column header/);
   }
 });
