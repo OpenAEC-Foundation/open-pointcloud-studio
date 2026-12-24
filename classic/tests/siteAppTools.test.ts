@@ -71,6 +71,19 @@ test('arguments are checked and errors are short codes', async () => {
   await assert.rejects(app.run('pointcloud_camera', { aanzicht: 'boven', positie: { x: 0, y: 0, z: 0 } }), /positie en doel horen samen/);
 });
 
+test('unknown arguments name the accepted fields before any change', async () => {
+  const { app } = setup();
+  const before = await app.run('pointcloud_stand');
+  await assert.rejects(app.run('pointcloud_set_point_size', { szie: 4 }),
+    /argumenten kent szie niet\. Toegestane velden: size\./);
+  await assert.rejects(app.run('pointcloud_camera', { positie: { x: 1, y: 2, zz: 3 }, doel: { x: 0, y: 0, z: 0 } }),
+    /positie kent zz niet\. Toegestane velden: x, y, z\./);
+  await assert.rejects(app.run('pointcloud_stand', { extra: true }),
+    /argumenten kent extra niet\. Deze opdracht heeft geen parameters\./);
+  assert.deepEqual(await app.run('pointcloud_stand'), before);
+  assert.deepEqual(await app.run('pointcloud_set_point_size', { size: 4 }), { ok: true, point_size: 4 });
+});
+
 test('stand reports clouds in file coordinates, loading clouds and attributes', async () => {
   const { app } = setup();
   const out = await app.run('pointcloud_stand') as Record<string, any>;

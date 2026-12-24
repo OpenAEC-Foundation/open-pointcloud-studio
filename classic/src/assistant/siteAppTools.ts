@@ -63,9 +63,16 @@ function check(value: unknown, schema: Schema, path: string): void {
   if (schema.type === 'object') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('moet een object zijn');
     const record = value as Record<string, unknown>;
+    const fields = Object.entries(record);
+    for (const [key] of fields) {
+      if (!Object.prototype.hasOwnProperty.call(schema.properties, key)) {
+        const accepted = Object.keys(schema.properties).sort();
+        const hint = accepted.length ? `Toegestane velden: ${accepted.join(', ')}.` : 'Deze opdracht heeft geen parameters.';
+        fail(`kent ${key} niet. ${hint}`);
+      }
+    }
     for (const key of schema.required ?? []) if (record[key] === undefined) fail(`mist ${key}`);
-    for (const [key, item] of Object.entries(record)) {
-      if (!Object.prototype.hasOwnProperty.call(schema.properties, key)) fail(`kent ${key} niet`);
+    for (const [key, item] of fields) {
       if (item !== undefined) check(item, schema.properties[key], path ? `${path}.${key}` : key);
     }
   } else if (schema.type === 'number' || schema.type === 'integer') {
