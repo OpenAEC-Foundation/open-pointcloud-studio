@@ -95,3 +95,25 @@ for (const [extension, separator] of [['CSV', ','], ['asc', ' '], ['txt', '\t']]
     assert.equal(new TextDecoder().decode(bytes), preamble + ['150002.000000123', '460002', '13', '+002'].join(separator) + '\r\n');
   });
 }
+
+test('Classic CSV retains byte colours, raw intensity and classes when reopened and saved in Docs', async () => {
+  const csv = 'x,y,z,r,g,b,intensity,classification\n0,2,4,1,128,255,0.25,226\n10,3,5,0,1,2,140,6\n';
+  const file = new File([csv], 'survey.csv');
+  const scan = parseXYZ(await file.arrayBuffer());
+  assert.deepEqual(Array.from(scan.colors, c => Math.round(c * 255)), [1, 128, 255, 0, 1, 2]);
+  assert.deepEqual(Array.from(scan.intensities), [0.25, 140]);
+  assert.deepEqual(Array.from(scan.classifications), [226, 6]);
+  assert.equal(scan.hasClassification, true);
+  const bytes = await editedTextCloudBytes(file, pointSubset(scan, Uint32Array.of(1)));
+  assert.equal(new TextDecoder().decode(bytes), csv.split('\n')[0] + '\n10,3,5,0,1,2,140,6\n');
+});
+
+test('Docs changes only the named coordinate when Classic CSV fields are reordered', async () => {
+  const header = 'classification;Y;r;X;g;intensity;b;Z\r\n';
+  const file = new File([header + '226;20;1;+155001.123456789;5;0.25;9;10\r\n'], 'survey.csv');
+  const scan = parseXYZ(await file.arrayBuffer());
+  assert.deepEqual(scan.center, [155001.123456789, 20, 10]);
+  scan.positions[1] += 3;
+  const bytes = await editedTextCloudBytes(file, scan);
+  assert.equal(new TextDecoder().decode(bytes), header + '226;20;1;+155001.123456789;5;0.25;9;13\r\n');
+});

@@ -30,7 +30,8 @@ export async function editedTextCloudBytes(source: File, parsed?: ParsedPointclo
   }
 
   const width = layout?.width ?? splitFields(rows[start]).length;
-  if (![3, 4, 6, 7].includes(width)) throw new Error(unsupported);
+  const columns = layout?.classicCsv ?? { x: 0, y: 1, z: 2 };
+  if (!layout?.classicCsv && ![3, 4, 6, 7].includes(width)) throw new Error(unsupported);
   for (let i = start; i < rows.length; i++) {
     const fields = splitFields(rows[i]);
     if (fields.length !== width || !fields.every(field => Number.isFinite(Number(field)) && Number(field) === parseFloat(field))) {
@@ -53,9 +54,9 @@ export async function editedTextCloudBytes(source: File, parsed?: ParsedPointclo
     const [cx, cy, cz] = parsed.center;
     // The parsers centre and round each axis to float32 for rendering. Preserve the source
     // token unless the corresponding viewer coordinate actually changed.
-    if (points[offset] !== Math.fround(Number(fields[0]) - cx)) fields[0] = String(x);
-    if (points[offset + 2] !== Math.fround(-(Number(fields[1]) - cy))) fields[1] = String(y);
-    if (points[offset + 1] !== Math.fround(Number(fields[2]) - cz)) fields[2] = String(z);
+    if (points[offset] !== Math.fround(Number(fields[columns.x]) - cx)) fields[columns.x] = String(x);
+    if (points[offset + 2] !== Math.fround(-(Number(fields[columns.y]) - cy))) fields[columns.y] = String(y);
+    if (points[offset + 1] !== Math.fround(Number(fields[columns.z]) - cz)) fields[columns.z] = String(z);
     lines.push(fields.join(separator));
   }
   const newline = layout && text.includes('\r\n') ? '\r\n' : '\n';
