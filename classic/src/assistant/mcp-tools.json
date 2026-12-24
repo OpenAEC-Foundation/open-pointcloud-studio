@@ -178,6 +178,19 @@
     }
   },
   {
+    "name": "pointcloud_set_class_visible",
+    "description": "Toon of verberg een klassecode in de puntenweergave, puntselecties en metingen.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "integer", "minimum": 0, "maximum": 255},
+        "visible": {"type": "boolean"}
+      },
+      "required": ["code", "visible"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "pointcloud_vastleggen",
     "description": "Een kleine schermafdruk van de 3D-weergave als data-URL, om te zien wat er in beeld is.",
     "inputSchema": {

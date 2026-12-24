@@ -145,6 +145,7 @@ const PointcloudViewerInner = () => {
   const colorMode = useAppStore((s) => s.pointcloudColorMode);
   const pointSize = useAppStore((s) => s.pointcloudPointSize);
   const pointBudget = useAppStore((s) => s.pointBudget);
+  const visibleClassifications = useAppStore(s => s.visibleClassifications);
   const editMode = useAppStore((s) => s.editMode);
   const selectedPointIndices = useAppStore((s) => s.selectedPointIndices);
   const clipBox = useAppStore((s) => s.clipBox);
@@ -252,7 +253,10 @@ const PointcloudViewerInner = () => {
       const mvpMatrix = new THREE.Matrix4();
       mvpMatrix.multiplyMatrices(vpMatrix, pts.matrixWorld);
 
-      for (let i = 0; i < numPoints; i++) {
+      const index = pts.geometry.index;
+      const drawn = Math.min(numPoints, pts.geometry.drawRange.count);
+      for (let j = 0; pts.visible && j < drawn; j++) {
+        const i = index ? index.getX(j) : j;
         const px = positions[i * 3];
         const py = positions[i * 3 + 1];
         const pz = positions[i * 3 + 2];
@@ -270,9 +274,7 @@ const PointcloudViewerInner = () => {
         }
       }
 
-      if (selected.length > 0) {
-        useAppStore.getState().setSelectedPoints(pcId, selected);
-      }
+      useAppStore.getState().setSelectedPoints(pcId, selected);
     }
 
     setBoxSelect((prev) => ({ ...prev, active: false }));
@@ -779,6 +781,29 @@ const PointcloudViewerInner = () => {
       }
     }
   }, [pointclouds]);
+
+  useEffect(() => {
+    const visible = new Set(visibleClassifications);
+    for (const [id, points] of browserPointsRef.current) {
+      const geometry = points.geometry;
+      if (geometry.userData.visibleClasses === visibleClassifications) continue;
+      geometry.userData.visibleClasses = visibleClassifications;
+      const data = getBrowserPointcloud(id);
+      if (!data?.hasClassification || (visible.size === 256 && !geometry.index)) continue;
+      const classes = data.classifications;
+      let index = geometry.index;
+      if (!index) {
+        index = new THREE.BufferAttribute(new Uint32Array(classes.length), 1);
+        geometry.setIndex(index);
+      }
+      let count = 0;
+      for (let i = 0; i < classes.length; i++) {
+        if (visible.has(classes[i])) index.setX(count++, i);
+      }
+      index.needsUpdate = true;
+      geometry.setDrawRange(0, count);
+    }
+  }, [pointclouds, visibleClassifications]);
 
   // Update visibility when toggled
   useEffect(() => {

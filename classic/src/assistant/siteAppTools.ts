@@ -28,10 +28,12 @@ export interface PointcloudHost {
     pointcloudPointSize: number;
     edlEnabled: boolean;
     clipBox: PointcloudClipBox | null;
+    visibleClassifications: number[];
   };
   data(id: string): CloudData | undefined;
   setColorMode(mode: PointcloudColorMode): void;
   setPointSize(size: number): void;
+  setVisibleClassifications(codes: number[]): void;
   setVisible(id: string, visible: boolean): void;
   setActive(id: string): void;
   setClipBox(box: PointcloudClipBox | null): void;
@@ -179,6 +181,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       for (const code of sampledClassCodes(host.data(entry.id)!.classifications)) classes.add(code);
     }
     return {
+      hidden_classes: Array.from({ length: 256 }, (_, code) => code).filter(code => !state.visibleClassifications.includes(code)),
       sampled_classes: [...classes].sort((a, b) => a - b),
       wolken: state.pointclouds.map((pc, index) => {
         const data = host.data(pc.id), bounds = data && pc.indexingProgress >= 1 ? cloudBounds(data, pc.transformVersion) : null;
@@ -227,10 +230,12 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     const layers = visible();
     if (!layers.length) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
     const box = host.state().clipBox;
-    for (const { data } of layers) {
+    const classes = new Set(host.state().visibleClassifications);
+    for (const { entry, data } of layers) {
       const [px, py, pz] = toScene(at, data.center), p = data.positions;
       let bestIndex = -1, bestSquare = Infinity;
       for (let i = 0; i < p.length; i += 3) {
+        if (entry.hasClassification && !classes.has(data.classifications[i / 3])) continue;
         if (box && !insideClip(box, p, i)) continue;
         const dx = p[i] - px, dy = p[i + 1] - py, dz = p[i + 2] - pz, square = dx * dx + dy * dy + dz * dz;
         if (square < bestSquare) { bestSquare = square; bestIndex = i; }
@@ -265,6 +270,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     const list = visible();
     const box = host.state().clipBox;
     if (!list.length) throw new Error('geen_wolk: er is geen zichtbare puntenwolk');
+    const classes = new Set(host.state().visibleClassifications);
     for (const { entry, data } of list) {
       if (args.classificatie !== undefined && !entry.hasClassification) continue;
       const [cx, cy, cz] = data.center, p = data.positions, cls = data.classifications;
@@ -274,6 +280,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
         const dx = p[i] - sx, dz = p[i + 2] - sz;
         if (dx * dx + dz * dz > square) continue;
         if (box && !insideClip(box, p, i)) continue;
+        if (entry.hasClassification && !classes.has(cls[j])) continue;
         if (args.classificatie !== undefined && cls[j] !== args.classificatie) continue;
         const z = p[i + 1] + cz;
         count++; sum += z; if (z < low) low = z; if (z > high) high = z;
@@ -307,6 +314,14 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     return { ok: true, index, visible };
   };
 
+  const setClassVisible = ({ code, visible }: { code: number; visible: boolean }) => {
+    const current = host.state().visibleClassifications;
+    if (current.includes(code) !== visible) {
+      host.setVisibleClassifications(visible ? [...current, code] : current.filter(c => c !== code));
+    }
+    return { ok: true, code, visible };
+  };
+
   const setColor = ({ mode }: { mode: PointcloudColorMode }) => {
     if (!supportsColorMode(ready().filter(layer => layer.visible), mode)) {
       throw new Error('kleurmodus_niet_beschikbaar: geen zichtbare wolk heeft het gevraagde attribuut');
@@ -338,9 +353,11 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     const box: PointcloudClipBox = { min: [a[0], a[1], Math.min(a[2], b[2])], max: [b[0], b[1], Math.max(a[2], b[2])] };
     host.setClipBox(box);
     let inside = 0;
-    for (const { data } of visible()) {
+    const classes = new Set(host.state().visibleClassifications);
+    for (const { entry, data } of visible()) {
       const p = data.positions;
       for (let i = 0; i < p.length; i += 3) {
+        if (entry.hasClassification && !classes.has(data.classifications[i / 3])) continue;
         if (insideClip(box, p, i)) inside++;
       }
     }
@@ -368,6 +385,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   };
 
   const handlers: Record<string, (args: never) => unknown> = {
+    pointcloud_set_class_visible: setClassVisible,
     pointcloud_set_active: setActive, pointcloud_set_visible: setVisible,
     pointcloud_set_color: setColor, pointcloud_set_point_size: setPointSize,
     pointcloud_stand: stand, pointcloud_camera: camera, pointcloud_meten: measure, pointcloud_hoogte: height,

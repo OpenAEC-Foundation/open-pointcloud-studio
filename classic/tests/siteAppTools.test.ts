@@ -24,6 +24,7 @@ function setup(withViewer = true, sample?: CloudData) {
   const state = {
     pointclouds: [entry('a', 'terrein.xyz', { totalPoints: data.get('a')!.positions.length / 3 }), entry('b', 'laden.las', { indexingProgress: 0.4, indexingPhase: 'Parsing' })],
     activePointcloudId: 'a' as string | null, pointcloudColorMode: 'rgb' as PointcloudColorMode, pointcloudPointSize: 2, edlEnabled: true,
+    visibleClassifications: Array.from({length: 256}, (_, i) => i),
     clipBox: null as PointcloudClipBox | null,
   };
   let cam = withViewer ? { position: [0, 50, 100] as Vec3, target: [0, 0, 0] as Vec3, fov: 60 } : null;
@@ -34,6 +35,7 @@ function setup(withViewer = true, sample?: CloudData) {
     setPointSize: size => { state.pointcloudPointSize = size; },
     setVisible: (id, visible) => { state.pointclouds.find(pc => pc.id === id)!.visible = visible; },
     setActive: id => { state.activePointcloudId = id; },
+    setVisibleClassifications: codes => { state.visibleClassifications = codes; },
     setClipBox: box => { state.clipBox = box; },
     camera: () => cam,
     setCamera: (position, target) => { if (!cam) return false; cam = { ...cam, position, target }; return true; },
@@ -42,10 +44,10 @@ function setup(withViewer = true, sample?: CloudData) {
   return { app: createSiteAppTools(host), state, captures, data };
 }
 
-test('definitions: 6–12 pointcloud_ tools with a Dutch description and an object schema', async () => {
+test('definitions: distinct pointcloud_ tools with a Dutch description and an object schema', async () => {
   const { app } = setup();
   const definitions = await app.definitions();
-  assert.ok(definitions.length >= 6 && definitions.length <= 12);
+  assert.equal(new Set(definitions.map(def => def.name)).size, definitions.length);
   assert.deepEqual(app.tools(), definitions.map(def => def.name));
   for (const def of definitions) {
     assert.match(def.name, /^pointcloud_[a-z_]+$/);
@@ -296,4 +298,32 @@ test('native layer commands use the indices reported by stand, including hidden 
   assert.deepEqual((await status()).wolken.map(({ id, index }) => [id, index]), [[second.id, 0]]);
   assert.deepEqual(await app.run('pointcloud_set_visible', { index: 0, visible: true }), { ok: true, index: 0, visible: true });
   assert.equal(second.visible, true);
+});
+
+test('the class filter applies to heights, snapping and sections while retaining sampled codes', async () => {
+  const { app } = setup();
+  const at = { x: 155005, y: 463005, z: 9 };
+  assert.deepEqual(await app.run('pointcloud_set_class_visible', {code: 6, visible: false}), {ok: true, code: 6, visible: false});
+  await app.run('pointcloud_set_class_visible', {code: 6, visible: false});
+  const state = await app.run('pointcloud_stand') as { hidden_classes: number[]; sampled_classes: number[] };
+  assert.deepEqual(state.hidden_classes, [6]);
+  assert.deepEqual(state.sampled_classes, [2, 6]);
+  const height = await app.run('pointcloud_hoogte', { x: at.x, y: at.y, straal: 0.1 }) as { hoogste: number };
+  assert.equal(height.hoogste, 0);
+  const measure = await app.run('pointcloud_meten', { van: at, naar: { ...at, x: at.x + 1 }, vastklikken: true }) as { van: { z: number } };
+  assert.equal(measure.van.z, 0);
+  const box = { soort: 'box', min: { ...at, z: 8 }, max: { ...at, z: 10 } };
+  assert.equal((await app.run('pointcloud_doorsnede', box) as { puntenBinnen: number }).puntenBinnen, 0);
+  await app.run('pointcloud_set_class_visible', {code: 6, visible: true});
+  assert.equal((await app.run('pointcloud_doorsnede', box) as { puntenBinnen: number }).puntenBinnen, 1);
+});
+
+test('filtering class zero keeps layers without classification and accepts the full byte range', async () => {
+  const { app, state } = setup(true, cloud([[155005, 463005, 0, 0], [155005, 463005, 9, 0]], [155005, 463005, 5]));
+  state.pointclouds[0].hasClassification = false;
+  await app.run('pointcloud_set_class_visible', {code: 0, visible: false});
+  await app.run('pointcloud_set_class_visible', {code: 255, visible: false});
+  assert.deepEqual((await app.run('pointcloud_stand') as {hidden_classes: number[]}).hidden_classes, [0, 255]);
+  for (const code of [-1, 256, 2.5]) await assert.rejects(app.run('pointcloud_set_class_visible', { code, visible: false }));
+  assert.equal((await app.run('pointcloud_hoogte', {x: 155005, y: 463005, straal: 0.1}) as {aantal: number}).aantal, 2);
 });

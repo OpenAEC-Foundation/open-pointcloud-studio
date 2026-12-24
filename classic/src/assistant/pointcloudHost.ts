@@ -11,6 +11,7 @@ export function createPointcloudHost(): PointcloudHost {
   return {
     state: store,
     data: id => getBrowserPointcloud(id),
+    setVisibleClassifications: codes => store().setVisibleClassifications(codes),
     setColorMode: mode => store().setPointcloudColorMode(mode),
     setPointSize: size => store().setPointcloudPointSize(size),
     setVisible: (id, visible) => store().setPointcloudVisible(id, visible),
