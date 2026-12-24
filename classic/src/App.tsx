@@ -10,6 +10,10 @@ import { SettingsDialog } from './components/SettingsDialog/SettingsDialog';
 import { AppMenu } from './components/dialogs/AppMenu/AppMenu';
 import { useAppStore } from './state/appStore';
 
+import { DocsCopyDialog } from './supercloud/DocsCopyDialog';
+import { DocsOpenDialog } from './supercloud/DocsOpenDialog';
+import { getDocsHost, openDocsFile, saveDocsFile, type DocsHost } from './supercloud/docs';
+
 function App() {
   const rightPanelOpen = useAppStore((s) => s.rightPanelOpen);
   const toggleRightPanel = useAppStore((s) => s.toggleRightPanel);
@@ -18,6 +22,71 @@ function App() {
   const appMenuOpen = useAppStore((s) => s.appMenuOpen);
   const setAppMenuOpen = useAppStore((s) => s.setAppMenuOpen);
   const [showSettings, setShowSettings] = useState(false);
+
+  const [docsHost, setDocsHost] = useState(getDocsHost);
+  const [docsPickerOpen, setDocsPickerOpen] = useState(false);
+  const [docsError, setDocsError] = useState('');
+  const [saveMessage, setSaveMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string; extension: string } | null>(null);
+  const activeDocsLayer = useAppStore(s => s.pointclouds.find(layer => layer.id === s.activePointcloudId && layer.docs));
+  const canSaveAs = !!docsHost?.save && !!activeDocsLayer && activeDocsLayer.indexingProgress >= 1 && !saving;
+  const canSave = canSaveAs && !!activeDocsLayer?.docs?.id && !activeDocsLayer?.docs?.readOnly;
+  const save = useCallback(async (asCopy: boolean, name?: string) => {
+    if (!docsHost?.save || !activeDocsLayer?.docs || savingRef.current) return;
+    if (asCopy ? !canSaveAs : !canSave) return;
+    if (asCopy && name === undefined) {
+      const ext = activeDocsLayer.docs.source.name.match(/\.[^.]+$/)?.[0] ?? '';
+      const copyName = activeDocsLayer.fileName.replace(/\.[^.]+$/, '') + ' (copy)' + ext;
+      setCopyTarget({ id: activeDocsLayer.id, name: copyName, extension: ext });
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setSaveMessage('');
+    setDocsError('');
+    try {
+      const result = await saveDocsFile(docsHost, activeDocsLayer.id, name);
+      setSaveMessage(result.id ? `Saved ${result.name} in Docs (version ${result.version}).` : `Downloaded ${result.name}.`);
+    } catch (reason) {
+      setDocsError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [activeDocsLayer, canSave, canSaveAs, docsHost]);
+  const saveActions = docsHost?.save ? { save, canSave, canSaveAs } : undefined;
+  const initialFile = useRef<{ host: DocsHost; id: string } | null>(null);
+  const showDocsPicker = useCallback(() => setDocsPickerOpen(true), []);
+
+  const latestOpen = useRef(0);
+  const openFromDocs = useCallback(async (host: DocsHost, id: string) => {
+    const request = ++latestOpen.current;
+    setDocsError('');
+    setSaveMessage('');
+    try {
+      const layerId = await openDocsFile(host, id);
+      if (layerId && latestOpen.current === request) useAppStore.getState().setActivePointcloudId(layerId);
+    } catch (reason) {
+      setDocsError(reason instanceof Error ? reason.message : String(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    const connect = () => {
+      const host = getDocsHost();
+      setDocsHost(host);
+      const id = host?.initialFileId;
+      if (!host || !id) return;
+      if (initialFile.current?.host === host && initialFile.current.id === id) return;
+      initialFile.current = { host, id };
+      void openFromDocs(host, id);
+    };
+    window.addEventListener('openaec-host-ready', connect);
+    connect();
+    return () => window.removeEventListener('openaec-host-ready', connect);
+  }, [openFromDocs]);
 
   const handleBuildingsLoaded = useCallback((geometry: any, buildingCount: number) => {
     addBAG3DMeshToScene(geometry);
@@ -52,14 +121,21 @@ function App() {
   // Ctrl+O opens the AppMenu / file open
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      if (docsHost?.save && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void save(e.shiftKey);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
-        setAppMenuOpen(true);
+        if (docsHost) showDocsPicker();
+        else setAppMenuOpen(true);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [setAppMenuOpen]);
+  }, [docsHost, save, showDocsPicker, setAppMenuOpen]);
 
   // Block browser shortcuts in production
   useEffect(() => {
@@ -88,7 +164,7 @@ function App() {
       <MenuBar onSettingsClick={() => setShowSettings(true)} />
 
       {/* Ribbon */}
-      <Ribbon />
+      <Ribbon saveActions={saveActions} openDocs={docsHost ? showDocsPicker : undefined} />
 
       {/* Main Content Area */}
       <div className="flex flex-1 overflow-hidden">
@@ -149,7 +225,29 @@ function App() {
       <StatusBar />
 
       {/* App Menu (File backstage overlay) */}
-      <AppMenu isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
+      <AppMenu saveActions={saveActions} openDocs={docsHost ? showDocsPicker : undefined} isOpen={appMenuOpen} onClose={() => setAppMenuOpen(false)} />
+
+      {copyTarget && copyTarget.id === activeDocsLayer?.id && (
+        <DocsCopyDialog suggestedName={copyTarget.name} extension={copyTarget.extension}
+          onClose={() => setCopyTarget(null)} onSave={name => { setCopyTarget(null); void save(true, name); }} />
+      )}
+      {docsHost && docsPickerOpen && (
+        <DocsOpenDialog host={docsHost} onClose={() => setDocsPickerOpen(false)}
+          onChoose={id => { setDocsPickerOpen(false); void openFromDocs(docsHost, id); }} />
+      )}
+      {docsError && (
+        <div role="alert" className="absolute bottom-8 left-4 z-50 rounded border border-cad-border bg-cad-surface p-3">
+          Docs: {docsError}
+          <button type="button" className="ml-3 underline" onClick={() => setDocsError('')}>Dismiss</button>
+        </div>
+      )}
+
+      {saveMessage && !docsError && (
+        <div role="status" className="absolute bottom-8 left-4 z-50 rounded border border-cad-border bg-cad-surface p-3">
+          {saveMessage}
+          <button type="button" className="ml-3 underline" onClick={() => setSaveMessage('')}>Dismiss</button>
+        </div>
+      )}
 
       {/* Settings Dialog */}
       {showSettings && (

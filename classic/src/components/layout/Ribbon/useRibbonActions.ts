@@ -1,6 +1,7 @@
+import { importBrowserPointcloud } from '../../../engine/pointcloud/importBrowserPointcloud';
 import { useState, useRef, useCallback } from 'react';
 import { useAppStore } from '../../../state/appStore';
-import { parsePointcloudFile, FILE_INPUT_ACCEPT, SUPPORTED_EXTENSIONS } from '../../../engine/pointcloud/PointcloudParser';
+import { FILE_INPUT_ACCEPT, SUPPORTED_EXTENSIONS } from '../../../engine/pointcloud/PointcloudParser';
 import { setBrowserPointcloud, getBrowserPointcloud } from '../../../engine/pointcloud/BrowserPointcloudStore';
 import { reconstructSurface, type ReconstructionProgress } from '../../../engine/pointcloud/SurfaceReconstruction';
 import { exportToOBJ, downloadOBJ } from '../../../engine/pointcloud/MeshExporter';
@@ -8,7 +9,7 @@ import { exportToPLY, exportToXYZ, exportToPTS, exportToCSV, downloadFile } from
 import { translatePointcloud, scalePointcloud, thinPointcloud } from '../../../engine/pointcloud/PointcloudTransforms';
 import { formatPoints } from '../../../utils/format';
 
-export function useRibbonActions() {
+export function useRibbonActions(openDocs?: () => void) {
   const activePointcloudId = useAppStore((s) => s.activePointcloudId);
   const incrementTransformVersion = useAppStore((s) => s.incrementTransformVersion);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -184,7 +185,6 @@ export function useRibbonActions() {
         const files = Array.isArray(result) ? result : [result];
 
         for (const filePath of files) {
-          const id = crypto.randomUUID();
           const fileName = filePath.split(/[/\\]/).pop() || 'unknown';
           const ext = fileName.substring(fileName.lastIndexOf('.')).toLowerCase();
           const isNativeLAS = ext === '.las' || ext === '.laz';
@@ -255,47 +255,9 @@ export function useRibbonActions() {
               const bytes = await readFile(filePath);
               const file = new File([bytes], fileName);
 
-              useAppStore.getState().addPointcloud({
-                id,
-                fileName,
-                filePath,
-                format: ext.replace('.', '').toUpperCase(),
-                totalPoints: 0,
-                bounds: { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
-                hasColor: false,
-                hasIntensity: false,
-                hasClassification: false,
-                visible: true,
-                indexingProgress: 0,
-                indexingPhase: 'Reading file...',
-                transformVersion: 0,
-              });
-
-              const parsed = await parsePointcloudFile(file, (phase, percent) => {
-                useAppStore.getState().updatePointcloudProgress(id, percent / 100, phase);
-              });
-              const h = parsed.header;
-
-              setBrowserPointcloud(id, parsed);
-
-              useAppStore.setState((s) => {
-                const pc = s.pointclouds.find((p) => p.id === id);
-                if (pc) {
-                  pc.totalPoints = parsed.positions.length / 3;
-                  pc.bounds = {
-                    minX: h.minX, minY: h.minY, minZ: h.minZ,
-                    maxX: h.maxX, maxY: h.maxY, maxZ: h.maxZ,
-                  };
-                  pc.hasColor = parsed.hasColor;
-                  pc.hasIntensity = parsed.hasIntensity;
-                  pc.hasClassification = parsed.hasClassification;
-                  pc.indexingProgress = 1.0;
-                  pc.indexingPhase = 'Ready';
-                }
-              });
+              await importBrowserPointcloud(file, { filePath });
             } catch (err) {
               console.error('Failed to parse pointcloud file:', err);
-              useAppStore.getState().removePointcloud(id);
             }
           }
         }
@@ -303,76 +265,22 @@ export function useRibbonActions() {
         console.error('Import failed:', err);
       }
     } else {
-      fileInputRef.current?.click();
+      if (openDocs) openDocs();
+      else fileInputRef.current?.click();
     }
-  }, [isTauri]);
+  }, [isTauri, openDocs]);
 
   const handleFileInputChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files) return;
-
-    for (const file of Array.from(files)) {
-      const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
-      const format = ext.replace('.', '').toUpperCase();
-
-      const id = crypto.randomUUID();
-      useAppStore.getState().addPointcloud({
-        id,
-        fileName: file.name,
-        filePath: file.name,
-        format,
-        totalPoints: 0,
-        bounds: { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 },
-        hasColor: false,
-        hasIntensity: false,
-        hasClassification: false,
-        visible: true,
-        indexingProgress: 0,
-        indexingPhase: 'Reading file...',
-        transformVersion: 0,
-      });
-
+    const input = e.currentTarget;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    for (const file of files) {
       try {
-        console.time(`[pointcloud] total import ${file.name}`);
-        console.time(`[pointcloud] worker parse ${file.name}`);
-        const parsed = await parsePointcloudFile(file, (phase, percent) => {
-          console.log(`[pointcloud] progress: ${phase} ${percent}%`);
-          useAppStore.getState().updatePointcloudProgress(id, percent / 100, phase);
-        });
-        console.timeEnd(`[pointcloud] worker parse ${file.name}`);
-        const h = parsed.header;
-        console.log(`[pointcloud] parsed ${parsed.positions.length / 3} points, hasColor=${parsed.hasColor}`);
-
-        console.time(`[pointcloud] setBrowserPointcloud ${file.name}`);
-        setBrowserPointcloud(id, parsed);
-        console.timeEnd(`[pointcloud] setBrowserPointcloud ${file.name}`);
-
-        console.time(`[pointcloud] store update ${file.name}`);
-        useAppStore.setState((s) => {
-          const pc = s.pointclouds.find((p) => p.id === id);
-          if (pc) {
-            pc.totalPoints = parsed.positions.length / 3;
-            pc.bounds = {
-              minX: h.minX, minY: h.minY, minZ: h.minZ,
-              maxX: h.maxX, maxY: h.maxY, maxZ: h.maxZ,
-            };
-            pc.hasColor = parsed.hasColor;
-            pc.hasIntensity = parsed.hasIntensity;
-            pc.hasClassification = parsed.hasClassification;
-            pc.indexingProgress = 1.0;
-            pc.indexingPhase = 'Ready';
-          }
-        });
-        console.timeEnd(`[pointcloud] store update ${file.name}`);
-        console.timeEnd(`[pointcloud] total import ${file.name}`);
-      } catch (err) {
-        console.error('Failed to parse pointcloud file:', err);
-        useAppStore.getState().removePointcloud(id);
-        alert(`Failed to parse ${file.name}:\n${err instanceof Error ? err.message : String(err)}`);
+        await importBrowserPointcloud(file);
+      } catch (error) {
+        alert(`Failed to parse ${file.name}:\n${error instanceof Error ? error.message : String(error)}`);
       }
     }
-
-    e.target.value = '';
   }, []);
 
   return {
