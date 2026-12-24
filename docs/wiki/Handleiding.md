@@ -35,6 +35,24 @@ Klik links in de projectbrowser op een scan om die actief te maken; de eigenscha
 
 Bij LAS en LAZ toont **Eigenschappen → LAS-coördinatenraster** de schaal en offset voor X, Y en Z uit het bronbestand. De broncoördinaat is de opgeslagen gehele waarde maal de schaal, plus de offset. Onder **Actieve transformatie** zie je per as de actuele schaalfactor en hoeveel het midden van de begrenzing is verschoven, ook bij verplaatsingen kleiner dan 1 mm. Als je de laag verplaatst of schaalt en als LAS of LAZ exporteert, worden de bewerkte coördinaten afgerond op het bronraster. Op een raster van 1 mm verdwijnt zo een verschuiving van 0,4 mm langs één as. Binair PLY bewaart de bewerkte XYZ-coördinaten met dubbele precisie. Bewaar het LAS- of LAZ-bronbestand als je ook de meetvelden en het coördinatenstelsel nodig hebt.
 
+### Een project opslaan en openen
+
+1. Kies **Bestand → Project opslaan** of druk op **Ctrl+S**. Zet het bestand (`.ifcx`) in de map van je scans, of in een map daarboven.
+2. In het project staan de open scans met hun plaats en zichtbaarheid, de verborgen classificatiecodes, de opgeslagen views met notities, de tekeningen, de bladen, de snedebox en de meting. De punten blijven in de scanbestanden. Verplaats of deel daarom altijd de hele map.
+3. Open het project net als een scan: met **Puntenwolk importeren**, door het op het venster te slepen of via de opdrachtregel. Met de Windows-installer, de macOS-app of het Linux-desktoppakket kun je ook op het project rechtsklikken en **Openen met → Open Pointcloud Studio** kiezen. Studio vergelijkt eerst elke scan met het controlegetal in het project. Ontbreekt een scan of is hij gewijzigd, dan gaat het project niet open en noemt de melding de scan.
+
+Studio gebruikt één klassefilter voor alle scans in het project. Hebben scans in een ander programma verschillende klassefilters gekregen, dan meldt Studio bij welke scan het filter afwijkt en stopt het openen.
+
+Je kunt ook halverwege een afstands- of oppervlaktemeting opslaan. Open het project opnieuw en klik op het volgende punt om verder te meten.
+
+De scans van het project komen in de plaats van de scans die open staan. Heb je nog niet-opgeslagen wijzigingen, dan zegt Studio dat eerst.
+
+Verwijderde punten passen niet in een project. Exporteer de scan dan zonder die punten of maak het verwijderen ongedaan. Heeft een scan fotokleuren, gevonden vlakken of een zelfgemaakte mesh, dan noemt Studio die bewerkingen en blokkeert het opslaan en het openen van een ander project. Exporteer eerst wat je wilt bewaren voordat je de bewerkingen uit de werkruimte verwijdert.
+
+Heeft een collega het bestand intussen gewijzigd, dan blijven beide wijzigingen bewaard. Open het project opnieuw om die van je collega te zien. Hebben jullie hetzelfde gewijzigd, dan schrijft Studio niets en noemt het die plek. Wat andere software in het bestand bewaart, blijft staan.
+
+Bij **Bestand → Werkruimte** zie je welk project open is en welke versie van het OpenAEC-schema het gebruikt.
+
 ### Een uitsnede van een online COPC-scan openen
 
 Kies **Bestand → Online COPC openen…**, plak de HTTP(S)-URL en voer `xmin,ymin,xmax,ymax` in het coördinatenstelsel van de bron in. Kies **Uitsnede opslaan en openen…** en geef een nieuwe `.laz`-bestandsnaam op. Studio haalt met PDAL op het zoekpad de uitsnede op en opent het opgeslagen bestand als laag.
@@ -143,6 +161,7 @@ Het menu **Bestand** heeft vijf directe exports van de actieve scan: **Volledige
 | Backspace | Verwijder het laatste meetpunt |
 | Escape | Sluit een open paneel, dialoog of kaart; verlaat anders het gereedschap en hef de selectie op |
 | Ctrl+Z / Ctrl+Y | Ongedaan maken / opnieuw |
+| Ctrl+S / Ctrl+Shift+S | Project opslaan / opslaan als nieuw bestand |
 | Ctrl+Tab | Volgend tabblad |
 
 Op macOS gebruik je **Command** in plaats van **Ctrl**, behalve voor het wisselen van tabbladen.

@@ -1,0 +1,888 @@
+//! A project as an IFCX file: which scans are open and where they stand,
+//! with their saved views, drawings and sheets. The points stay in the scan
+//! files, which the project names with a path from its own folder and a
+//! checksum. What other software keeps in the same file stays as it is.
+
+mod document;
+mod file;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+
+use iced::Task;
+use serde_json::{json, Value};
+
+pub use document::SCHEMA_VERSION;
+use document::{Document, Scan};
+use file::{Checksums, Loaded, Saved};
+
+use crate::camera_views::{self, SavedView, SectionBox};
+use crate::i18n::{key, tr, tr_args};
+use crate::layouts::Layout;
+use crate::saved_drawings::{self, SavedDrawing};
+use crate::{display_name, Message, Studio};
+
+/// The extension of a project.
+pub const EXTENSION: &str = "ifcx";
+/// How many names a message gives before it counts the rest.
+const NAMED: usize = 3;
+
+#[derive(Debug, Clone)]
+pub enum ProjectAction {
+    Save,
+    SaveAs,
+    /// The file chosen to save in, or none.
+    Chosen(Option<PathBuf>),
+    /// A project was read, for the job of the local API that asked for it.
+    Opened(Result<Box<Loaded>, String>, Option<String>),
+    Saved(Result<Box<Saved>, String>, Vec<String>, Option<String>),
+}
+
+/// The project that is open.
+#[derive(Debug, Clone)]
+pub struct Open {
+    pub path: PathBuf,
+    /// The release of the shared schema its file names.
+    pub schema: Option<String>,
+    /// The identifier of the file.
+    id: String,
+    /// The text of the file as it was opened, with what was saved since.
+    text: String,
+    /// What this application writes for that.
+    base: Value,
+    document: Document,
+    /// The section box as the window took it over: it is kept there as parts
+    /// of the model, so that it reads back a little different.
+    section: Option<SectionBox>,
+}
+
+#[derive(Debug, Default)]
+pub struct ProjectTool {
+    pub open: Option<Open>,
+    /// Scans of the project that are not loaded yet.
+    waiting: Vec<Scan>,
+    /// Whether a project is being read or written.
+    pending: bool,
+    checksums: Checksums,
+}
+
+impl ProjectTool {
+    pub fn busy(&self) -> bool {
+        self.pending
+    }
+
+    /// What `status.result.project` reports.
+    pub fn value(&self) -> Value {
+        self.open.as_ref().map_or(Value::Null, |open| {
+            json!({
+                "path": open.path,
+                "schema": open.schema,
+                "scans": open.document.scans.len(),
+                "views": open.document.views.len(),
+                "drawings": open.document.drawings.len(),
+                "sheets": open.document.sheets.len(),
+                "waiting": self.waiting.iter().map(|scan| &scan.relative).collect::<Vec<_>>(),
+            })
+        })
+    }
+}
+
+pub fn is_project(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// The first names of a list and how many more there are.
+fn named<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.into_iter().collect();
+    let mut text = names[..names.len().min(NAMED)].join(", ");
+    if names.len() > NAMED {
+        text.push_str(&format!(" and {} more", names.len() - NAMED));
+    }
+    text
+}
+
+fn known_where() -> Option<PathBuf> {
+    camera_views::directory().map(|directory| directory.join("project-items.json"))
+}
+
+/// What each project held of views, drawings and sheets when this computer
+/// last read or wrote it, by the identifiers of the file and the item.
+type Known = BTreeMap<String, BTreeMap<String, String>>;
+
+fn read_known() -> Known {
+    known_where()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remember(id: &str, document: &Document) {
+    let mut known = read_known();
+    known.insert(id.to_owned(), document.prints());
+    if let Some(path) = known_where() {
+        // Without it, an item that changed here and in the file is kept twice.
+        let _ = camera_views::write_json(&path, &known);
+    }
+}
+
+/// The items of this computer with those of a file. An item of the file goes
+/// before the one here; one that was changed here since the project was last
+/// read or written is kept as a copy. One the project held, and that the file
+/// no longer has, was deleted by someone else.
+fn merged<T: Clone + PartialEq>(
+    local: &[T],
+    file: &[T],
+    known: &BTreeMap<String, String>,
+    guid: impl Fn(&T) -> &str,
+    print: impl Fn(&T) -> String,
+    copy: impl Fn(&T, &[T]) -> T,
+) -> Vec<T> {
+    let mut all: Vec<T> = Vec::new();
+    let mut changed = Vec::new();
+    for item in local {
+        let same = known.get(guid(item)).is_some_and(|was| *was == print(item));
+        match file.iter().find(|other| guid(other) == guid(item)) {
+            Some(other) => {
+                all.push(other.clone());
+                if !same && print(other) != print(item) {
+                    changed.push(item);
+                }
+            }
+            None if same => {}
+            None => all.push(item.clone()),
+        }
+    }
+    for item in file {
+        if !all.iter().any(|other| guid(other) == guid(item)) {
+            all.push(item.clone());
+        }
+    }
+    for item in changed {
+        let item = copy(item, &all);
+        all.push(item);
+    }
+    all
+}
+
+/// Changes that cannot be reconstructed from the referenced scan file.
+fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
+    let name = || display_name(&entry.cloud.path);
+    if entry.deleted_count() > 0 {
+        return Some(format!(
+            "points were deleted in {}, and a project refers to the scan file; export the scan without them, or undo the deletion",
+            name()
+        ));
+    }
+    let mut layers = Vec::new();
+    if entry
+        .colours
+        .as_ref()
+        .is_some_and(|colours| !colours.is_empty())
+    {
+        layers.push("photo colours");
+    }
+    if entry.mesh.is_some() && !entry.cloud.points.is_empty() && !entry.mesh_from_file {
+        layers.push("generated mesh");
+    }
+    if entry.faces.is_some() {
+        layers.push("detected faces");
+    }
+    (!layers.is_empty()).then(|| format!(
+        "the IFCX project cannot store the following edits to {}: {}. Export the edits you want to keep before removing them from the workspace",
+        name(), layers.join(", ")
+    ))
+}
+
+impl Studio {
+    pub(crate) fn update_project(&mut self, action: ProjectAction) -> Task<Message> {
+        match action {
+            ProjectAction::Save => match self.project.open.as_ref().map(|open| open.path.clone()) {
+                Some(path) => self.save_project(path, None),
+                None => self.update_project(ProjectAction::SaveAs),
+            },
+            ProjectAction::SaveAs => {
+                // Say what stands in the way before asking for a file.
+                if let Err(error) = self.project_document() {
+                    self.status = error;
+                    return Task::none();
+                }
+                let folder = match &self.project.open {
+                    Some(open) => open.path.parent(),
+                    None => self.clouds[0].cloud.path.parent(),
+                }
+                .map(Path::to_path_buf);
+                let title = tr("Save project as");
+                Task::perform(
+                    async move {
+                        let mut dialog = crate::managed::file_dialog()
+                            .set_title(title)
+                            .add_filter("IFCX", &[EXTENSION])
+                            .set_file_name("project.ifcx");
+                        if let Some(folder) = folder {
+                            dialog = dialog.set_directory(folder);
+                        }
+                        dialog
+                            .save_file()
+                            .await
+                            .map(|file| file.path().to_path_buf())
+                    },
+                    |path| Message::Project(ProjectAction::Chosen(path)),
+                )
+            }
+            ProjectAction::Chosen(None) => Task::none(),
+            ProjectAction::Chosen(Some(mut path)) => {
+                if !is_project(&path) {
+                    let mut name = path.into_os_string();
+                    name.push(".ifcx");
+                    path = name.into();
+                }
+                self.save_project(path, None)
+            }
+            ProjectAction::Opened(result, job) => {
+                self.project.pending = false;
+                let result = result.and_then(|loaded| self.adopt_project(*loaded));
+                let (answer, task) = match result {
+                    Ok(task) => (
+                        json!({"state": "complete", "operation": "open_project", "project": self.project.value()}),
+                        task,
+                    ),
+                    Err(error) => {
+                        self.status = tr_args("Project not opened: {error}", &[("error", &error)]);
+                        (
+                            json!({"state": "failed", "operation": "open_project", "error": error}),
+                            Task::none(),
+                        )
+                    }
+                };
+                self.finish_project_job(job, answer);
+                task
+            }
+            ProjectAction::Saved(result, mut notes, job) => {
+                self.project.pending = false;
+                let answer = match result {
+                    Ok(saved) => {
+                        let Saved {
+                            open,
+                            checksums,
+                            notes: more,
+                            written,
+                        } = *saved;
+                        notes.extend(more);
+                        self.status = tr_args(
+                            if written {
+                                key("Project saved: {name}")
+                            } else {
+                                key("Project {name} has no changes to save")
+                            },
+                            &[("name", &display_name(&open.path))],
+                        );
+                        for note in &notes {
+                            self.status.push_str(" · ");
+                            self.status.push_str(note);
+                        }
+                        remember(&open.id, &open.document);
+                        self.project.checksums = checksums;
+                        // A new workspace may have been started meanwhile.
+                        if !self.clouds.is_empty() {
+                            self.project.open = Some(open);
+                        }
+                        json!({"state": "complete", "operation": "save_project", "written": written,
+                               "notes": notes, "project": self.project.value()})
+                    }
+                    Err(error) => self.project_save_error(error),
+                };
+                self.finish_project_job(job, answer);
+                Task::none()
+            }
+        }
+    }
+
+    fn project_save_error(&mut self, error: String) -> Value {
+        self.status = tr_args("Project not saved: {error}", &[("error", &error)]);
+        json!({"state": "failed", "operation": "save_project", "error": error})
+    }
+
+    fn finish_project_job(&mut self, job: Option<String>, answer: Value) {
+        if let Some(entry) = job.and_then(|job| self.api_jobs.get_mut(&job)) {
+            *entry = answer;
+        }
+    }
+
+    /// Read a project on a worker thread: every scan is compared with its
+    /// checksum first.
+    pub(crate) fn open_project(&mut self, path: PathBuf, job: Option<String>) -> Task<Message> {
+        if self.project.pending {
+            let busy = "another project is being opened or saved".to_owned();
+            return self.update_project_result(Err(busy), job);
+        }
+        self.project.pending = true;
+        self.status = tr_args(
+            "Checking the scans of {name}…",
+            &[("name", &display_name(&path))],
+        );
+        let checksums = self.project.checksums.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || file::open(&path, checksums).map(Box::new))
+                    .await
+                    .map_err(|error| error.to_string())?
+            },
+            move |result| Message::Project(ProjectAction::Opened(result, job.clone())),
+        )
+    }
+
+    /// Answer a request to open that was refused, while another one runs.
+    fn update_project_result(
+        &mut self,
+        result: Result<(), String>,
+        job: Option<String>,
+    ) -> Task<Message> {
+        if let Err(error) = result {
+            self.status = error.clone();
+            self.finish_project_job(job, json!({"state": "failed", "error": error}));
+        }
+        Task::none()
+    }
+
+    /// Open the project among the chosen paths. Several, or one with other
+    /// files, are not one project.
+    pub(crate) fn open_project_among(&mut self, paths: &[PathBuf]) -> Option<Task<Message>> {
+        let project = paths.iter().find(|path| is_project(path))?.clone();
+        if paths.len() > 1 {
+            self.status = tr("Open one project at a time, without other files").into();
+            return Some(Task::none());
+        }
+        Some(self.open_project(project, None))
+    }
+
+    pub(crate) fn api_open_project(
+        &mut self,
+        path: PathBuf,
+        reply: Sender<Value>,
+    ) -> Task<Message> {
+        if self.project.pending {
+            let _ = reply
+                .send(json!({"ok": false, "error": "another project is being opened or saved"}));
+            return Task::none();
+        }
+        let job = self.record_api_job(json!({"state": "running", "operation": "open_project"}));
+        let _ = reply.send(json!({"ok": true, "accepted": true, "path": path, "job_id": job}));
+        self.open_project(path, Some(job))
+    }
+
+    pub(crate) fn api_save_project(&mut self, path: Option<PathBuf>) -> (Value, Task<Message>) {
+        let refuse = |error: &str| (json!({"ok": false, "error": error}), Task::none());
+        let path = match path.or_else(|| self.project.open.as_ref().map(|open| open.path.clone())) {
+            Some(path) if path.is_absolute() && is_project(&path) => path,
+            Some(_) => return refuse("save_project requires an absolute .ifcx destination"),
+            None => return refuse("no project is open; give the path of a new one"),
+        };
+        if let Err(error) = self.project_document() {
+            return refuse(&error);
+        }
+        let job = self.record_api_job(json!({"state": "running", "operation": "save_project"}));
+        let task = self.save_project(path.clone(), Some(job.clone()));
+        (
+            json!({"ok": true, "accepted": true, "path": path, "job_id": job}),
+            task,
+        )
+    }
+
+    fn save_project(&mut self, path: PathBuf, job: Option<String>) -> Task<Message> {
+        let (document, notes) = match self.project_document() {
+            Ok(found) => found,
+            Err(error) => {
+                let answer = self.project_save_error(error);
+                self.finish_project_job(job, answer);
+                return Task::none();
+            }
+        };
+        self.project.pending = true;
+        self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
+        let section = self.project_section();
+        let open = self.project.open.clone();
+        let checksums = self.project.checksums.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    file::save(&path, document, section, open, checksums).map(Box::new)
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            },
+            move |result| {
+                Message::Project(ProjectAction::Saved(result, notes.clone(), job.clone()))
+            },
+        )
+    }
+
+    /// The project keeps the box the user can turn back on. A fresh workspace
+    /// with the whole model in view has no section to write.
+    fn project_section(&self) -> Option<SectionBox> {
+        if !self.section_enabled
+            && self.section_rotation == 0.0
+            && self.section_min_percent == [0.0; 3]
+            && self.section_max_percent == [100.0; 3]
+            && self
+                .section_reference_bounds
+                .is_none_or(|bounds| Some(bounds) == crate::combined_bounds(&self.clouds))
+        {
+            return None;
+        }
+        let shape = self.section_shape()?;
+        Some(SectionBox {
+            enabled: self.section_enabled,
+            rotation: self.section_rotation,
+            min: shape.bounds.min,
+            max: shape.bounds.max,
+        })
+    }
+
+    /// The project as the window has it now, without the checksums, and what
+    /// it leaves out. An error says why saving would lose something.
+    fn project_document(&self) -> Result<(Document, Vec<String>), String> {
+        if self.project.pending {
+            return Err("another project is being opened or saved".into());
+        }
+        if self.clouds.is_empty() {
+            return Err("open a scan first".into());
+        }
+        if !self.imports.is_empty() {
+            return Err("wait until the scans are loaded".into());
+        }
+        if !self.project.waiting.is_empty() {
+            return Err(format!(
+                "{} of the project did not open",
+                named(
+                    self.project
+                        .waiting
+                        .iter()
+                        .map(|scan| scan.relative.as_str())
+                )
+            ));
+        }
+        let empty = Document::default();
+        let was = self
+            .project
+            .open
+            .as_ref()
+            .map_or(&empty, |open| &open.document);
+        let mut notes = Vec::new();
+        let mut slot = was
+            .scans
+            .iter()
+            .map(|scan| scan.slot + 1)
+            .max()
+            .unwrap_or(0);
+        let mut document = Document::default();
+        let mut sources = HashSet::new();
+        for entry in &self.clouds {
+            let path = &entry.cloud.path;
+            let name = display_name(path);
+            if let Some(reason) = unrepresented_scan_work(entry) {
+                return Err(reason);
+            }
+            let source = camera_views::source_key(path);
+            if !sources.insert(source.clone()) {
+                return Err(format!("{name} is open twice"));
+            }
+            let known = was
+                .scans
+                .iter()
+                .find(|scan| camera_views::source_key(&scan.path) == source);
+            document.scans.push(match known {
+                Some(scan) => Scan {
+                    transform: entry.transform,
+                    visible: entry.visible,
+                    ..scan.clone()
+                },
+                None => {
+                    slot += 1;
+                    Scan {
+                        id: camera_views::new_guid(),
+                        slot: slot - 1,
+                        path: path.clone(),
+                        relative: String::new(),
+                        sha256: String::new(),
+                        transform: entry.transform,
+                        visible: entry.visible,
+                    }
+                }
+            });
+        }
+        // The file lists them by their slots.
+        document.scans.sort_by_key(|scan| scan.slot);
+        let gone = was.scans.len()
+            - document
+                .scans
+                .iter()
+                .filter(|scan| was.scans.iter().any(|known| known.id == scan.id))
+                .count();
+        if gone > 0 {
+            notes.push(format!(
+                "closed scans were taken out of the project with their views: {gone}"
+            ));
+        }
+        document.views = self
+            .views
+            .list
+            .iter()
+            .filter(|view| sources.contains(&view.source))
+            .cloned()
+            .collect();
+        for drawing in &self.drawing_view.saved {
+            let inside = drawing
+                .sources
+                .iter()
+                .filter(|source| sources.contains(*source))
+                .count();
+            if inside == drawing.sources.len() {
+                document.drawings.push(drawing.clone());
+            } else if was.drawings.iter().any(|known| known.guid == drawing.guid) {
+                return Err(format!(
+                    "drawing {} of the project was made from a scan that is not open; open the scan or delete the drawing",
+                    drawing.name
+                ));
+            } else if inside > 0 {
+                notes.push(format!(
+                    "drawing {} was left out: it was also made from a scan that is not open",
+                    drawing.name
+                ));
+            }
+        }
+        for sheet in &self.layouts.list {
+            let inside = |guid: &str| {
+                document.views.iter().any(|view| view.guid == guid)
+                    || document.drawings.iter().any(|drawing| drawing.guid == guid)
+            };
+            let exists = |guid: &str| {
+                self.views.list.iter().any(|view| view.guid == guid)
+                    || self
+                        .drawing_view
+                        .saved
+                        .iter()
+                        .any(|drawing| drawing.guid == guid)
+            };
+            let foreign = sheet
+                .viewports
+                .iter()
+                .any(|viewport| !inside(&viewport.guid) && exists(&viewport.guid));
+            let linked = sheet
+                .viewports
+                .iter()
+                .any(|viewport| inside(&viewport.guid));
+            let known = was.sheets.iter().any(|known| known.guid == sheet.guid);
+            if known && foreign {
+                return Err(format!(
+                    "sheet {} of the project shows a view or drawing of a scan that is not open",
+                    sheet.caption()
+                ));
+            } else if known || (linked && !foreign) {
+                document.sheets.push(sheet.clone());
+            } else if linked {
+                notes.push(format!(
+                    "sheet {} was left out: it also shows a scan that is not open",
+                    sheet.caption()
+                ));
+            } else if sheet.viewports.is_empty() {
+                notes.push(format!(
+                    "sheet {} was left out: it shows nothing of the project yet",
+                    sheet.caption()
+                ));
+            }
+        }
+        let section = self.project_section();
+        document.section = match &self.project.open {
+            Some(open) if open.section == section => open.document.section,
+            _ => section,
+        };
+        document.classes = self.class_visibility;
+        document.measurement = self.measure.current.clone();
+        Ok((document, notes))
+    }
+
+    /// What opening another project would throw away.
+    fn unsaved_project_work(&self) -> Option<String> {
+        if let Some(reason) = self.clouds.iter().find_map(unrepresented_scan_work) {
+            return Some(reason);
+        }
+        let Some(open) = &self.project.open else {
+            if !self.clouds.is_empty() && self.class_visibility != Default::default() {
+                return Some("some classification codes are hidden; save the workspace or show all classes first".into());
+            }
+            if !self.clouds.is_empty() && self.project_section().is_some() {
+                return Some(
+                    "the workspace has a section box; save the workspace or start a new one first"
+                        .into(),
+                );
+            }
+            if self.measure.current.is_some() {
+                return Some(
+                    "the workspace has a measurement; save it or clear the measurement first"
+                        .into(),
+                );
+            }
+            return self
+                .clouds
+                .iter()
+                .find(|entry| !entry.transform.is_identity())
+                .map(|entry| {
+                    format!(
+                        "{} was moved or scaled; save a project or start a new workspace first",
+                        display_name(&entry.cloud.path)
+                    )
+                });
+        };
+        let same = self
+            .project_document()
+            .is_ok_and(|(document, _)| document == open.document);
+        (!same).then(|| {
+            format!(
+                "{} has changes; save it or start a new workspace first",
+                display_name(&open.path)
+            )
+        })
+    }
+
+    /// Take over a project that was read: its views, drawings and sheets, and
+    /// its scans in place of those that are open.
+    fn adopt_project(&mut self, loaded: Loaded) -> Result<Task<Message>, String> {
+        if let Some(work) = self.unsaved_project_work() {
+            return Err(work);
+        }
+        let Loaded { open, checksums } = loaded;
+        let document = &open.document;
+        let known = read_known().remove(&open.id).unwrap_or_default();
+        let mut views = merged(
+            &self.views.list,
+            &document.views,
+            &known,
+            |view| &view.guid,
+            document::view_print,
+            |view, all| SavedView {
+                guid: camera_views::new_guid(),
+                name: camera_views::free_view_name(all, &view.source, &view.name),
+                snapshot_due: true,
+                ..view.clone()
+            },
+        );
+        let mut drawings = merged(
+            &self.drawing_view.saved,
+            &document.drawings,
+            &known,
+            |drawing| &drawing.guid,
+            document::drawing_print,
+            |drawing, all| SavedDrawing {
+                guid: camera_views::new_guid(),
+                name: saved_drawings::free_name(all, &drawing.sources, &drawing.name),
+                ..drawing.clone()
+            },
+        );
+        let sheets = merged(
+            &self.layouts.list,
+            &document.sheets,
+            &known,
+            |sheet| &sheet.guid,
+            document::sheet_print,
+            |sheet, _| Layout {
+                guid: camera_views::new_guid(),
+                ..sheet.clone()
+            },
+        );
+        // Names tell the views of a scan apart, so one made here gives way.
+        for index in 0..views.len() {
+            let view = &views[index];
+            if !document.views.iter().any(|other| other.guid == view.guid)
+                && document.views.iter().any(|other| {
+                    other.source == view.source && other.name.eq_ignore_ascii_case(&view.name)
+                })
+            {
+                views[index].name = camera_views::free_view_name(&views, &view.source, &view.name);
+            }
+        }
+        for index in 0..drawings.len() {
+            let drawing = &drawings[index];
+            if !document
+                .drawings
+                .iter()
+                .any(|other| other.guid == drawing.guid)
+                && document.drawings.iter().any(|other| {
+                    other.name.eq_ignore_ascii_case(&drawing.name)
+                        && other.sources.iter().any(|source| drawing.uses(source))
+                })
+            {
+                drawings[index].name =
+                    saved_drawings::free_name(&drawings, &drawing.sources, &drawing.name);
+            }
+        }
+        for scan in &document.scans {
+            let source = camera_views::source_key(&scan.path);
+            if views.iter().filter(|view| view.source == source).count()
+                > camera_views::MAX_VIEWS_PER_SOURCE
+            {
+                return Err(format!("there are too many views of {}", scan.relative));
+            }
+        }
+        if sheets.len() > crate::layouts::model::MAX_SHEETS {
+            return Err("there are too many sheets on this computer".into());
+        }
+
+        // Written before anything in the window changes.
+        let store = |error: std::io::Error| format!("the views could not be stored: {error}");
+        camera_views::save(&views).map_err(store)?;
+        saved_drawings::save(&drawings).map_err(store)?;
+        crate::layouts::model::save(&sheets).map_err(store)?;
+        remember(&open.id, document);
+        self.views.list = views;
+        self.drawing_view.replace_saved(drawings);
+        self.layouts.list = sheets;
+        self.layouts.annotations_changed();
+
+        let sources: Vec<PathBuf> = document
+            .scans
+            .iter()
+            .map(|scan| camera_views::source_key(&scan.path))
+            .collect();
+        let others = (0..self.clouds.len())
+            .filter(|index| {
+                !sources.contains(&camera_views::source_key(&self.clouds[*index].cloud.path))
+            })
+            .collect();
+        let mut tasks = vec![self.remove_clouds(others)];
+        let here: Vec<PathBuf> = self
+            .open_scan_paths()
+            .iter()
+            .map(|path| camera_views::source_key(path))
+            .collect();
+        self.status = tr_args(
+            "Opening project {name}…",
+            &[("name", &display_name(&open.path))],
+        );
+        self.project.waiting = document.scans.clone();
+        self.project.checksums = checksums;
+        let missing: Vec<PathBuf> = document
+            .scans
+            .iter()
+            .zip(&sources)
+            .filter(|(_, source)| !here.contains(source))
+            .map(|(scan, _)| scan.path.clone())
+            .collect();
+        self.project.open = Some(open);
+        for path in missing {
+            tasks.push(self.load(path));
+        }
+        Ok(Task::batch(tasks))
+    }
+
+    /// Give the scans of the project their place once they are loaded, and
+    /// then the section box and the measurement.
+    pub(crate) fn settle_project(&mut self) -> Task<Message> {
+        if self.project.waiting.is_empty() {
+            return Task::none();
+        }
+        let waiting = std::mem::take(&mut self.project.waiting);
+        for scan in waiting {
+            let loading = self.imports.values().any(|job| job.path == scan.path);
+            let entry = self.clouds.iter_mut().find(|entry| {
+                !loading
+                    && !entry.las_preview_pending
+                    && camera_views::source_key(&entry.cloud.path)
+                        == camera_views::source_key(&scan.path)
+            });
+            match entry {
+                Some(entry) => {
+                    entry.transform = scan.transform;
+                    entry.visible = scan.visible;
+                    self.revision += 1;
+                }
+                None => self.project.waiting.push(scan),
+            }
+        }
+        if !self.project.waiting.is_empty() {
+            return Task::none();
+        }
+        let Some((section, measurement, classes, name)) = self.project.open.as_ref().map(|open| {
+            (
+                open.document.section,
+                open.document.measurement.clone(),
+                open.document.classes,
+                display_name(&open.path).to_string(),
+            )
+        }) else {
+            return Task::none();
+        };
+        self.restore_project_section(section);
+        if let Some(draft) = measurement.as_ref().filter(|value| !value.finished) {
+            self.activate_measure(draft.mode);
+        } else {
+            self.measure.mode = None;
+        }
+        self.class_visibility = classes;
+        self.measure.current = measurement;
+        let shown = self.project_section();
+        if let Some(open) = &mut self.project.open {
+            open.section = shown;
+        }
+        self.frame_new_scene();
+        self.revision += 1;
+        self.status = tr_args("Project opened: {name}", &[("name", &name)]);
+        self.schedule_detail()
+    }
+
+    fn restore_project_section(&mut self, section: Option<SectionBox>) {
+        self.section_enabled = false;
+        self.set_section_rotation_value(0.0);
+        self.section_min_percent = [0.0; 3];
+        self.section_max_percent = [100.0; 3];
+        self.section_reference_bounds = None;
+        self.section_exact_bounds = None;
+        if let Some(section) = section {
+            // The scans currently visible can be smaller than the saved box.
+            if self.place_section(section.oriented()) {
+                self.section_enabled = section.enabled;
+            } else {
+                self.apply_section(section);
+            }
+        }
+        self.sync_section_coordinate_inputs();
+    }
+
+    /// Leave the project; its file stays as it was saved.
+    pub(crate) fn close_project(&mut self) {
+        self.restore_project_section(None);
+        self.class_visibility = Default::default();
+        self.project.open = None;
+        self.project.waiting.clear();
+    }
+
+    /// Whether there is a project to save.
+    pub(crate) fn can_save_project(&self) -> bool {
+        !self.clouds.is_empty() && !self.project.pending
+    }
+
+    /// The lines on the project on the Workspace page.
+    pub(crate) fn project_lines(&self) -> Vec<String> {
+        let mut lines = match &self.project.open {
+            Some(open) => vec![
+                display_name(&open.path).to_string(),
+                match &open.schema {
+                    Some(schema) => tr_args(
+                        "OpenAEC schema of this file: {version}",
+                        &[("version", schema)],
+                    ),
+                    None => tr("This file names no OpenAEC schema").to_owned(),
+                },
+            ],
+            None => vec![tr("No project; the scans are open on their own").to_owned()],
+        };
+        lines.push(tr_args(
+            "OpenAEC schema this version writes: {version}",
+            &[("version", &SCHEMA_VERSION)],
+        ));
+        lines
+    }
+}

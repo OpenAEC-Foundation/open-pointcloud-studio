@@ -408,6 +408,11 @@ impl Layout {
         [(min[0] + max[0]) / 2.0, (block[1][1] + max[1]) / 2.0]
     }
 
+    /// Whether every part of the sheet can be used as it is.
+    pub(crate) fn intact(&self) -> bool {
+        self.valid() && self.clone().repaired() == *self
+    }
+
     fn valid(&self) -> bool {
         camera_views::is_guid(&self.guid)
             && !self.name.trim().is_empty()

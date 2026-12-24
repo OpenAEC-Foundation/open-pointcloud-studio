@@ -83,7 +83,7 @@ fn is_zero(value: &f64) -> bool {
 }
 
 impl SectionBox {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         finite(self.min)
             && finite(self.max)
             && self.rotation.is_finite()
@@ -219,6 +219,11 @@ impl SavedView {
             && self.zoom.is_finite()
             && (0.000_001..=10_000.0).contains(&self.zoom)
             && self.pan.iter().all(|value| value.is_finite())
+    }
+
+    /// Whether every part of the view can be used as it is.
+    pub(crate) fn intact(&self) -> bool {
+        self.valid() && self.clone().repaired() == *self
     }
 
     /// Drop the parts of a stored view that cannot be used, and give a view

@@ -1,0 +1,880 @@
+use std::fs;
+use std::sync::Arc;
+
+use pointcloud_core::{Bounds, OrientedBox, StraightLineOptions};
+
+use super::document::with_schema;
+use super::*;
+use crate::camera_views::{Annotation, ViewFrame, WalkCamera};
+use crate::cloud_transform::CloudTransform;
+use crate::drawing_notes::DrawingNote;
+use crate::layouts::{Paper, PaperNote, PlacedKind, Viewport};
+use crate::measure::{MeasureMode, Measurement};
+use crate::native_api::{ApiCommand, ApiRequest};
+use crate::sheet_dialog::SheetKind;
+use crate::ColorMode;
+use pointcloud_core::{DrawingRequest, DrawingView};
+
+/// A folder with a project in the making and a folder for what the computer
+/// of each user keeps.
+struct Desk {
+    folder: tempfile::TempDir,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let desk = Self {
+            folder: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(desk.at("scans")).unwrap();
+        fs::write(desk.at("scans/hall.xyz"), "0 0 0\n12 0 0\n12 8 0\n0 8 3\n").unwrap();
+        fs::write(desk.at("roof.xyz"), "0 0 3\n12 0 3\n12 8 6\n").unwrap();
+        desk
+    }
+
+    fn at(&self, name: &str) -> PathBuf {
+        name.split('/')
+            .fold(self.folder.path().to_path_buf(), |path, part| {
+                path.join(part)
+            })
+    }
+
+    fn project(&self) -> PathBuf {
+        self.at("survey.ifcx")
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(self.project()).unwrap()
+    }
+
+    /// The window of a user, who has a computer of their own.
+    fn user(&self, name: &str) -> Studio {
+        camera_views::use_test_directory(&self.at(name));
+        Studio::default()
+    }
+}
+
+fn load(studio: &mut Studio, path: &Path) {
+    let cloud = Arc::new(pointcloud_core::open(path, 10).unwrap());
+    let _ = studio.update(Message::Loaded(Ok(cloud)));
+}
+
+/// What the worker thread of a save does, and its answer.
+fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
+    let (document, notes) = studio.project_document()?;
+    let result = file::save(
+        path,
+        document,
+        studio.project_section(),
+        studio.project.open.clone(),
+        studio.project.checksums.clone(),
+    );
+    let answer = result
+        .as_ref()
+        .map(|saved| saved.written)
+        .map_err(Clone::clone);
+    let _ = studio.update(Message::Project(ProjectAction::Saved(
+        result.map(Box::new),
+        notes,
+        None,
+    )));
+    answer
+}
+
+/// Open a project as the window does, with its scans loaded.
+fn open(studio: &mut Studio, path: &Path) -> Result<(), String> {
+    let loaded = file::open(path, Checksums::new())?;
+    let _ = studio.update(Message::Project(ProjectAction::Opened(
+        Ok(Box::new(loaded)),
+        None,
+    )));
+    if !studio
+        .project
+        .open
+        .as_ref()
+        .is_some_and(|open| open.path == path)
+    {
+        return Err(studio.status.clone());
+    }
+    // The tasks of the window do not run in a test.
+    studio.imports.clear();
+    for scan in studio.project.waiting.clone() {
+        load(studio, &scan.path);
+    }
+    assert!(studio.project.waiting.is_empty(), "{}", studio.status);
+    Ok(())
+}
+
+fn guid(last: u32) -> String {
+    format!("5f0c1a9e-2b7d-4c3e-8f10-{last:012x}")
+}
+
+/// Everything a project can hold, with values that do not end neatly.
+fn fill(studio: &mut Studio, desk: &Desk) {
+    load(studio, &desk.at("scans/hall.xyz"));
+    load(studio, &desk.at("roof.xyz"));
+    studio.clouds[1].transform = CloudTransform {
+        scale: [1.1, 1.1, 1.1],
+        offset: [0.1 + 0.2, -7.0, 1.0 / 3.0],
+    };
+    studio.clouds[1].visible = false;
+    let hall = camera_views::source_key(&studio.clouds[0].cloud.path);
+    let roof = camera_views::source_key(&studio.clouds[1].cloud.path);
+    let turned = SectionBox {
+        enabled: true,
+        min: [1.0, 1.0 / 3.0, 0.0],
+        max: [7.7, 5.0, 2.9],
+        rotation: 22.5,
+    };
+    let mut view = SavedView::camera(hall.clone(), "Entrance", -0.8, 0.6, 3.1, [12.3, -4.0]);
+    view.guid = guid(1);
+    view.created = 1_798_000_000;
+    view.walk = Some(WalkCamera {
+        eye: [1.2, 3.4, 1.7],
+        yaw: 0.3,
+        pitch: -0.1,
+        field_of_view: 1.2,
+    });
+    view.frame = Some(ViewFrame {
+        scene_min: [0.0; 3],
+        scene_max: [12.0, 8.0, 3.3],
+        viewport: [1600.0, 900.5],
+    });
+    view.section = Some(turned);
+    view.color_mode = Some(ColorMode::Elevation);
+    view.annotations = vec![
+        Annotation::Note {
+            point: [1.0, 2.0, 0.7],
+            text: "Scheur in de latei – \"nazien\"".into(),
+            guid: guid(2),
+            created: 1_798_000_100,
+        },
+        Annotation::Line {
+            from: [0.0; 3],
+            to: [1.0, 0.1, 0.2],
+        },
+    ];
+    view.locked = true;
+    let mut plain = SavedView::camera(roof.clone(), "Roof", 0.0, 1.5, 1.0, [0.0, 0.0]);
+    plain.guid = guid(3);
+    studio.views.list = vec![view, plain];
+
+    let mut request = DrawingRequest::for_view(DrawingView::Plan);
+    request.straight_lines = Some(StraightLineOptions {
+        tolerance: 0.013,
+        min_length: 0.4,
+    });
+    let mut drawing = SavedDrawing::new(
+        "Ground floor",
+        SheetKind::Plan,
+        OrientedBox::new(
+            Bounds {
+                min: [0.1, 0.0, 0.0],
+                max: [12.0, 8.0, 3.0],
+            },
+            -33.3,
+        ),
+        &request,
+        vec![hall, roof],
+    );
+    drawing.guid = guid(4);
+    drawing.scale = Some(50.0);
+    drawing.annotations = vec![
+        DrawingNote::Text {
+            id: guid(5),
+            at: [1.0, 1.0, 0.0],
+            height: 2.5,
+            value: "Hal".into(),
+        },
+        DrawingNote::Dimension {
+            id: guid(6),
+            from: [0.0; 3],
+            to: [4.0, 0.0, 0.0],
+            offset: 0.5,
+            height: 2.5,
+            text: None,
+        },
+        DrawingNote::Leader {
+            id: guid(7),
+            from: [0.0; 3],
+            to: [1.0, 1.0, 0.0],
+            height: 3.5,
+            value: "kolom".into(),
+        },
+        DrawingNote::Line {
+            id: guid(8),
+            from: [0.0; 3],
+            to: [2.0, 2.0, 0.0],
+        },
+    ];
+    studio.drawing_view.saved = vec![drawing];
+
+    let mut sheet = Layout::new("A-01", "Overview", Paper::A3, true);
+    sheet.guid = guid(9);
+    sheet.project = "Hall".into();
+    sheet.drawn_by = "MV".into();
+    sheet.viewports = [(PlacedKind::View, guid(1)), (PlacedKind::Drawing, guid(4))]
+        .into_iter()
+        .zip(10..)
+        .map(|((kind, target), id)| Viewport {
+            id: guid(id),
+            kind,
+            guid: target,
+            centre: [100.5, 90.0],
+            size: [120.0, 80.25],
+            scale: 50.0,
+            title: (id == 10).then(|| "Entrance hall".into()),
+            name: "Entrance".into(),
+            locked: id == 11,
+        })
+        .collect();
+    sheet.notes = vec![
+        PaperNote::Text {
+            id: guid(20),
+            at: [30.0, 40.0],
+            height: 3.5,
+            value: "Concept".into(),
+        },
+        PaperNote::Line {
+            id: guid(21),
+            from: [10.0, 10.0],
+            to: [50.0, 10.5],
+        },
+    ];
+    studio.layouts.list = vec![sheet];
+    studio.apply_section(SectionBox {
+        rotation: 0.0,
+        min: [1.0, 1.0 / 3.0, 0.5],
+        max: [7.7, 5.0, 2.9],
+        enabled: true,
+    });
+    studio.measure.current = Some(Measurement {
+        mode: MeasureMode::Area,
+        points: vec![[0.0; 3], [4.0, 0.0, 0.1], [4.0, 3.3, 0.0]],
+        finished: true,
+    });
+}
+
+#[test]
+fn everything_comes_back_on_another_computer() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    assert_eq!(
+        save(&mut first, &desk.project()),
+        Ok(true),
+        "{}",
+        first.status
+    );
+    let text = desk.text();
+    assert!(text.contains("scans/hall.xyz") && !text.contains("first"));
+    keep_for_check("everything.ifcx", &text);
+
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    let (was, is) = (
+        &first.project.open.as_ref().unwrap().document,
+        &second.project.open.as_ref().unwrap().document,
+    );
+    assert_eq!(was.scans, is.scans);
+    assert_eq!(was.drawings, is.drawings);
+    assert_eq!(was.sheets, is.sheets);
+    assert_eq!(was.section, is.section);
+    assert_eq!(was.measurement, is.measurement);
+    assert_eq!(second.clouds[1].transform, first.clouds[1].transform);
+    assert!(!second.clouds[1].visible && second.clouds[0].visible);
+    let mut views = second.views.list.clone();
+    for (view, was) in views.iter_mut().zip(&first.views.list) {
+        view.snapshot_due = was.snapshot_due;
+    }
+    assert_eq!(views, first.views.list);
+    assert_eq!(second.drawing_view.saved, first.drawing_view.saved);
+    assert_eq!(second.layouts.list, first.layouts.list);
+    assert_eq!(second.measure.current, first.measure.current);
+    assert_eq!(second.measure.mode, None);
+
+    // Opening and saving changes no byte, nor does saving again.
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+    camera_views::use_test_directory(&desk.at("first"));
+    assert_eq!(save(&mut first, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+}
+
+#[test]
+fn a_file_names_the_schema_and_carries_only_the_definitions_it_uses() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    load(&mut studio, &desk.at("roof.xyz"));
+    save(&mut studio, &desk.project()).unwrap();
+    let file: Value = serde_json::from_str(&desk.text()).unwrap();
+    let schemas: Vec<&String> = file["schemas"].as_object().unwrap().keys().collect();
+    assert_eq!(schemas, ["openaec::pointcloud::scan"]);
+    assert_eq!(
+        document::schema_version(&file["imports"]).as_deref(),
+        Some(SCHEMA_VERSION)
+    );
+    assert!(file["header"].get("openaecSchema").is_none());
+    assert_eq!(studio.project.value()["schema"], SCHEMA_VERSION);
+    // Another version of the schema stays the one the file names.
+    let other = json!([{"uri": "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/v2026.40.0/openaec.ifcx"}]);
+    assert_eq!(with_schema(&other), other);
+    let mut names: Vec<&str> = file["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|node| node["path"].as_str())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), 2);
+}
+
+/// Keep a file for the checks outside this application, of the shared rules
+/// on saving and of the shared schema, when a folder for it is given.
+fn keep_for_check(name: &str, text: &str) {
+    if let Some(folder) = std::env::var_os("IFCX_CHECK_FOLDER") {
+        fs::write(PathBuf::from(folder).join(name), text).unwrap();
+    }
+}
+
+/// A project of one scan in the file of several tools.
+fn shared(desk: &Desk) -> String {
+    let mut studio = desk.user("maker");
+    load(&mut studio, &desk.at("roof.xyz"));
+    save(&mut studio, &desk.project()).unwrap();
+    let ours: Value = serde_json::from_str(&desk.text()).unwrap();
+    let nodes: Vec<String> = ours["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    let text = include_str!("shared.ifcx").replacen(
+        "\"data\": [",
+        &format!("\"data\": [\n    {},", nodes.join(",\n    ")),
+        1,
+    );
+    fs::write(desk.project(), &text).unwrap();
+    text
+}
+
+#[test]
+fn data_of_other_tools_stays_to_the_last_digit() {
+    let desk = Desk::new();
+    let text = shared(&desk);
+    let mut studio = desk.user("first");
+    open(&mut studio, &desk.project()).unwrap();
+    assert_eq!(save(&mut studio, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+
+    studio.clouds[0].visible = false;
+    let source = camera_views::source_key(&studio.clouds[0].cloud.path);
+    studio.views.list.push(SavedView::camera(
+        source,
+        "Ridge",
+        0.1,
+        0.2,
+        1.0,
+        [0.0, 0.0],
+    ));
+    assert_eq!(save(&mut studio, &desk.project()), Ok(true));
+    let saved = desk.text();
+    for kept in [
+        "9007199254740993123",
+        "0.1234567890123456789012345",
+        "a field of the file that we do not know",
+        "\"openaecSchema\"",
+        "https://example.org/a.ifcx",
+        "of a newer version",
+        "the same path twice",
+        "acmeField",
+        "Ridge",
+        "invisible",
+    ] {
+        assert!(saved.contains(kept), "{kept} is gone");
+    }
+    keep_for_check("before.ifcx", &text);
+    keep_for_check("after.ifcx", &saved);
+}
+
+#[test]
+fn a_byte_order_mark_and_line_endings_stay() {
+    let desk = Desk::new();
+    let text = format!(
+        "\u{feff}{}",
+        shared(&desk).replace("\r\n", "\n").replace('\n', "\r\n")
+    );
+    fs::write(desk.project(), &text).unwrap();
+    let mut studio = desk.user("first");
+    open(&mut studio, &desk.project()).unwrap();
+    assert_eq!(save(&mut studio, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+    studio.clouds[0].visible = false;
+    assert_eq!(save(&mut studio, &desk.project()), Ok(true));
+    assert!(desk.text().starts_with('\u{feff}'));
+}
+
+#[test]
+fn changes_of_two_people_are_both_kept_and_a_clash_is_refused() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    save(&mut first, &desk.project()).unwrap();
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+
+    camera_views::use_test_directory(&desk.at("first"));
+    first.views.list[0].zoom = 9.0;
+    save(&mut first, &desk.project()).unwrap();
+    camera_views::use_test_directory(&desk.at("second"));
+    second.layouts.list[0].name = "Survey".into();
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(second.status.contains("someone else"), "{}", second.status);
+    let both = file::open(&desk.project(), Checksums::new())
+        .unwrap()
+        .open
+        .document;
+    assert_eq!(
+        both.views.iter().find(|v| v.guid == guid(1)).unwrap().zoom,
+        9.0
+    );
+    assert_eq!(both.sheets[0].name, "Survey");
+
+    // The second did not see the new zoom, and changes the same view.
+    second.views.list[0].zoom = 2.0;
+    let before = desk.text();
+    let error = save(&mut second, &desk.project()).unwrap_err();
+    assert!(error.contains("Someone else changed"), "{error}");
+    assert_eq!(desk.text(), before);
+}
+
+#[test]
+fn a_newer_project_updates_this_computer_and_keeps_what_was_changed_here() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    save(&mut first, &desk.project()).unwrap();
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    drop(second);
+
+    // The first deletes a view, changes another and the sheet.
+    camera_views::use_test_directory(&desk.at("first"));
+    first.views.list.remove(1);
+    first.views.list[0].zoom = 9.0;
+    first.layouts.list[0].number = "A-02".into();
+    save(&mut first, &desk.project()).unwrap();
+
+    // The second had changed the sheet, without saving the project.
+    let mut second = desk.user("second");
+    second.layouts.list[0].number = "B-01".into();
+    crate::layouts::model::save(&second.layouts.list).unwrap();
+    open(&mut second, &desk.project()).unwrap();
+    assert_eq!(second.views.list.len(), 1);
+    assert_eq!(second.views.list[0].zoom, 9.0);
+    let numbers: Vec<_> = second
+        .layouts
+        .list
+        .iter()
+        .map(|sheet| (sheet.number.as_str(), sheet.guid == guid(9)))
+        .collect();
+    assert_eq!(numbers, [("A-02", true), ("B-01", false)]);
+}
+
+#[test]
+fn what_a_project_cannot_hold_is_refused_or_named() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    assert!(studio
+        .project_document()
+        .unwrap_err()
+        .contains("open a scan"));
+    fill(&mut studio, &desk);
+
+    // Outside the folder of the project.
+    let deeper = desk.at("scans/survey.ifcx");
+    let error = save(&mut studio, &deeper).unwrap_err();
+    assert!(error.contains("roof.xyz lies outside"), "{error}");
+    assert!(!deeper.exists());
+
+    // Another file is never replaced.
+    fs::write(desk.project(), "someone's").unwrap();
+    assert!(save(&mut studio, &desk.project())
+        .unwrap_err()
+        .contains("exists already"));
+    assert_eq!(desk.text(), "someone's");
+    fs::remove_file(desk.project()).unwrap();
+    save(&mut studio, &desk.project()).unwrap();
+
+    // The drawing of the project needs both scans.
+    let _ = studio.remove_clouds(vec![1]);
+    let error = studio.project_document().unwrap_err();
+    assert!(error.contains("Ground floor"), "{error}");
+    studio.drawing_view.saved.clear();
+    let (document, notes) = studio.project_document().unwrap();
+    assert_eq!((document.scans.len(), document.views.len()), (1, 1));
+    assert!(notes.iter().any(|note| note.contains("closed scans")));
+
+    // A mask that an undo left empty is no deletion.
+    let mut mask = crate::selection::DeletionMask::new(4).unwrap();
+    studio.clouds[0].deleted = Some(Arc::new(mask.clone()));
+    assert!(studio.project_document().is_ok());
+    mask.count = 1;
+    studio.clouds[0].deleted = Some(Arc::new(mask));
+    let error = studio.project_document().unwrap_err();
+    assert!(error.contains("points were deleted in hall.xyz"), "{error}");
+    let mut other = desk.user("second");
+    open(&mut other, &desk.project()).unwrap();
+    other.clouds[0].deleted = studio.clouds[0].deleted.clone();
+    let _ = open(&mut other, &desk.project());
+    assert_eq!(other.clouds[0].deleted_count(), 1);
+    assert!(
+        other.status.contains("points were deleted"),
+        "{}",
+        other.status
+    );
+}
+
+#[test]
+fn a_disabled_section_keeps_its_shape_and_can_be_switched_on_again() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    load(&mut first, &desk.at("scans/hall.xyz"));
+    let plain = desk.at("plain.ifcx");
+    save(&mut first, &plain).unwrap();
+    let _ = first.update(Message::SetSectionEnabled(true));
+    let _ = first.update(Message::SectionMin(0, 25.0));
+    let _ = first.update(Message::SectionMax(1, 75.0));
+    let _ = first.update(Message::SectionRotationInput("22.5".into()));
+    let _ = first.update(Message::ApplySectionRotation);
+    let shape = first.section_state().unwrap();
+    assert_eq!(shape.rotation, 22.5);
+    let _ = first.update(Message::SetSectionEnabled(false));
+    save(&mut first, &desk.project()).unwrap();
+    let bytes = desk.text();
+
+    let mut untitled = desk.user("untitled");
+    load(&mut untitled, &desk.at("scans/hall.xyz"));
+    let _ = untitled.update(Message::SetSectionEnabled(true));
+    let _ = untitled.update(Message::SectionMax(1, 50.0));
+    let _ = untitled.update(Message::SetSectionEnabled(false));
+    assert!(open(&mut untitled, &plain)
+        .unwrap_err()
+        .contains("section box"));
+    assert_eq!(untitled.section_max_percent[1], 50.0);
+    let _ = untitled.file_action(crate::file_view::FileAction::NewWorkspace);
+    load(&mut untitled, &desk.at("scans/hall.xyz"));
+    assert!(untitled.project_section().is_none());
+
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    assert!(!second.section_enabled);
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), bytes);
+    let _ = second.update(Message::SetSectionEnabled(true));
+    let restored = second.section_state().unwrap();
+    assert_eq!(restored.rotation, shape.rotation);
+    for axis in 0..3 {
+        assert!((restored.min[axis] - shape.min[axis]).abs() < 1e-8);
+        assert!((restored.max[axis] - shape.max[axis]).abs() < 1e-8);
+    }
+
+    // A project with no section must not inherit the previous project's box.
+    let _ = second.update(Message::SetSectionEnabled(false));
+    open(&mut second, &plain).unwrap();
+    assert!(!second.section_enabled);
+    let _ = second.update(Message::SetSectionEnabled(true));
+    let full = second.section_state().unwrap();
+    assert_eq!(
+        (full.rotation, full.min, full.max),
+        (0.0, [0.0; 3], [12.0, 8.0, 3.0])
+    );
+}
+
+#[test]
+fn classification_filters_round_trip_and_old_projects_show_all_classes() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    load(&mut first, &desk.at("scans/hall.xyz"));
+    load(&mut first, &desk.at("roof.xyz"));
+    let plain = desk.at("plain.ifcx");
+    save(&mut first, &plain).unwrap();
+    let codes = [0, 2, 63, 64, 127, 128, 191, 192, 255];
+    for code in codes {
+        let _ = first.update(Message::FilterClass(code, false));
+    }
+    save(&mut first, &desk.project()).unwrap();
+    let original = desk.text();
+    let key = "openaec::pointcloud::scan";
+    let file: Value = serde_json::from_str(&original).unwrap();
+    for node in &file["data"].as_array().unwrap()[1..] {
+        assert_eq!(node["attributes"][key]["hiddenClasses"], json!(codes));
+    }
+
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    assert_eq!(
+        second.class_visibility.hidden_codes().collect::<Vec<_>>(),
+        codes
+    );
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), original);
+    let _ = second.update(Message::FilterClass(255, true));
+    assert!(open(&mut second, &plain).unwrap_err().contains("changes"));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    open(&mut second, &plain).unwrap();
+    assert_eq!(second.class_visibility, Default::default());
+    assert_eq!(save(&mut second, &plain), Ok(false));
+
+    let mut fresh = desk.user("third");
+    load(&mut fresh, &desk.at("scans/hall.xyz"));
+    let _ = fresh.update(Message::FilterClass(2, false));
+    assert!(open(&mut fresh, &plain)
+        .unwrap_err()
+        .contains("classification"));
+    assert!(!fresh.class_visibility.allows(Some(2)));
+    let _ = fresh.file_action(crate::file_view::FileAction::NewWorkspace);
+    assert_eq!(fresh.class_visibility, Default::default());
+
+    let mut mixed = file.clone();
+    mixed["data"][1]["attributes"][key]["hiddenClasses"] = json!([6]);
+    let bytes = serde_json::to_vec(&mixed).unwrap();
+    fs::write(desk.project(), &bytes).unwrap();
+    assert!(open(&mut fresh, &desk.project())
+        .unwrap_err()
+        .contains("different classification filter"));
+    assert_eq!(fs::read(desk.project()).unwrap(), bytes);
+
+    let mut invalid = file;
+    invalid["data"][1]["attributes"][key]["hiddenClasses"] = json!([256]);
+    let bytes = serde_json::to_vec(&invalid).unwrap();
+    fs::write(desk.project(), &bytes).unwrap();
+    assert!(open(&mut fresh, &desk.project()).unwrap_err().contains(key));
+    assert_eq!(fs::read(desk.project()).unwrap(), bytes);
+}
+
+#[test]
+fn picked_measurement_points_survive_saving_and_can_be_continued() {
+    for mode in [MeasureMode::Distance, MeasureMode::Area] {
+        let desk = Desk::new();
+        let mut first = desk.user("first");
+        load(&mut first, &desk.at("scans/hall.xyz"));
+        first.measure.mode = Some(mode);
+        first.measure.push([1.0, 0.0, 0.0]).unwrap();
+        if mode == MeasureMode::Area {
+            first.measure.push([0.0, 1.0, 0.0]).unwrap();
+        }
+        let picked = first.measure.current.clone();
+        save(&mut first, &desk.project()).unwrap();
+        let bytes = desk.text();
+
+        let mut second = desk.user("second");
+        open(&mut second, &desk.project()).unwrap();
+        assert_eq!(second.measure.current, picked);
+        assert_eq!(second.measure.mode, Some(mode));
+        assert_eq!(save(&mut second, &desk.project()), Ok(false));
+        assert_eq!(desk.text(), bytes);
+        second.measure.push([0.0, 0.0, 1.0]).unwrap();
+        assert!(second.measure.current.as_ref().unwrap().complete());
+
+        let mut fresh = desk.user("third");
+        load(&mut fresh, &desk.at("roof.xyz"));
+        fresh.measure.mode = Some(mode);
+        fresh.measure.push([7.0; 3]).unwrap();
+        assert!(open(&mut fresh, &desk.project())
+            .unwrap_err()
+            .contains("measurement"));
+        assert_eq!(fresh.measure.current.unwrap().points, vec![[7.0; 3]]);
+    }
+}
+
+#[test]
+fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    fill(&mut studio, &desk);
+    save(&mut studio, &desk.project()).unwrap();
+    let original = fs::read(desk.project()).unwrap();
+    let copy = desk.at("copy.ifcx");
+
+    let mut fresh = desk.user("second");
+    load(&mut fresh, &studio.clouds[0].cloud.path);
+    let mut colours = pointcloud_core::photo_colour::PointColours::new(4);
+    colours.set(0, [10, 20, 30]);
+    fresh.clouds[0].colours = Some(Arc::new(colours));
+    assert!(open(&mut fresh, &desk.project())
+        .unwrap_err()
+        .contains("photo colours"));
+    assert!(fresh.clouds[0].colours.is_some());
+
+    studio.clouds[0].faces = Some(crate::faces::FaceLayer::showing(Arc::default(), true));
+    studio.clouds[0].mesh = Some(Arc::default());
+    studio.clouds[0].colours = fresh.clouds[0].colours.take();
+    for path in [desk.project(), copy.clone()] {
+        let reason = save(&mut studio, &path).unwrap_err();
+        for detail in [
+            "hall.xyz",
+            "photo colours",
+            "generated mesh",
+            "detected faces",
+        ] {
+            assert!(reason.contains(detail), "{reason}");
+        }
+    }
+    assert_eq!(fs::read(desk.project()).unwrap(), original);
+    assert!(!copy.exists());
+
+    studio.clouds[0].colours = None;
+    studio.clouds[0].faces = None;
+    studio.clouds[0].mesh_from_file = true;
+    assert!(studio.project_document().is_ok());
+}
+
+#[test]
+fn a_project_with_a_missing_or_changed_scan_does_not_open() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    fill(&mut studio, &desk);
+    save(&mut studio, &desk.project()).unwrap();
+    fs::write(desk.at("roof.xyz"), "0 0 3\n12 0 3\n12 8 7\n").unwrap();
+    fs::remove_file(desk.at("scans/hall.xyz")).unwrap();
+    let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+    assert!(
+        error.contains("scans/hall.xyz is missing") && error.contains("roof.xyz is not the file"),
+        "{error}"
+    );
+    assert!(file::open(&desk.at("roof.xyz"), Checksums::new()).is_err());
+}
+
+#[test]
+fn a_copy_takes_the_data_of_others_along() {
+    let desk = Desk::new();
+    shared(&desk);
+    let mut studio = desk.user("first");
+    open(&mut studio, &desk.project()).unwrap();
+    let copy = desk.at("copy.ifcx");
+    save(&mut studio, &copy).unwrap();
+    assert!(fs::read_to_string(&copy)
+        .unwrap()
+        .contains("9007199254740993123"));
+    assert_eq!(studio.project.open.as_ref().unwrap().path, copy);
+    let mut second = desk.user("second");
+    open(&mut second, &copy).unwrap();
+}
+
+#[test]
+fn a_list_of_scans_from_the_command_line_grows_into_a_project() {
+    let desk = Desk::new();
+    let scans = [desk.at("scans/hall.xyz"), desk.at("roof.xyz")];
+    crate::ifcx_scans::create(&desk.project(), &scans, "2026-12-22T00:00:00Z").unwrap();
+    let text = desk.text();
+    let mut studio = desk.user("first");
+    open(&mut studio, &desk.project()).unwrap();
+    assert_eq!(save(&mut studio, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+    studio.clouds[1].visible = false;
+    assert_eq!(save(&mut studio, &desk.project()), Ok(true));
+    let listed = crate::project_open::list(&[desk.project()]);
+    assert_eq!(listed.files.len(), 2, "{:?}", listed.errors);
+}
+
+#[test]
+fn a_new_workspace_leaves_the_project() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    fill(&mut studio, &desk);
+    save(&mut studio, &desk.project()).unwrap();
+    let text = desk.text();
+    let bounds = crate::combined_bounds(&studio.clouds).unwrap();
+    studio.set_axis_aligned_section(bounds, bounds);
+    let _ = studio.file_action(crate::file_view::FileAction::NewWorkspace);
+    assert!(studio.project.open.is_none() && studio.clouds.is_empty());
+    assert!(studio.section_exact_bounds.is_none());
+    assert_eq!(desk.text(), text);
+}
+
+#[test]
+fn refused_window_saves_keep_the_active_project_job_pending() {
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    load(&mut studio, &desk.at("roof.xyz"));
+    save(&mut studio, &desk.project()).unwrap();
+    let other = desk.at("other.ifcx");
+
+    for open in [false, true] {
+        let (reply, task) = if open {
+            let (send, receive) = std::sync::mpsc::channel();
+            let task = studio.api_open_project(desk.project(), send);
+            (receive.recv().unwrap(), task)
+        } else {
+            studio.api_save_project(None)
+        };
+        let job = reply["job_id"].as_str().unwrap();
+        for action in [
+            ProjectAction::Save,
+            ProjectAction::Chosen(Some(other.clone())),
+        ] {
+            let _ = studio.update(Message::Project(action));
+            assert!(
+                studio.project.busy(),
+                "a refused save released the active project job"
+            );
+            assert_eq!(studio.api_jobs[job]["state"], "running");
+            assert_eq!(studio.api_save_project(Some(other.clone())).0["ok"], false);
+        }
+        let messages =
+            crate::import_api_tests::task_messages(task, |m| matches!(m, Message::Project(_)));
+        assert_eq!(messages.len(), 1);
+        for message in messages {
+            let _ = studio.update(message);
+        }
+        assert!(!studio.project.busy());
+        assert_eq!(studio.api_jobs[job]["state"], "complete");
+        assert!(!other.exists());
+    }
+}
+
+#[test]
+fn the_local_api_saves_and_opens_a_project_as_a_job() {
+    let send = |studio: &mut Studio, body: Value| {
+        let command: ApiCommand = serde_json::from_value(body).unwrap();
+        let (reply, receive) = std::sync::mpsc::channel();
+        let _ = studio.handle_api(ApiRequest { command, reply });
+        receive.recv().unwrap()
+    };
+    let desk = Desk::new();
+    let mut studio = desk.user("first");
+    let refused = send(&mut studio, json!({"command": "save_project"}));
+    assert_eq!(refused["ok"], false);
+    load(&mut studio, &desk.at("roof.xyz"));
+    let refused = send(
+        &mut studio,
+        json!({"command": "save_project", "path": "survey.ifcx"}),
+    );
+    assert_eq!(refused["ok"], false);
+    let answer = send(
+        &mut studio,
+        json!({"command": "save_project", "path": desk.project()}),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    let status = send(&mut studio, json!({"command": "status"}));
+    assert_eq!(status["result"]["project_pending"], true);
+    studio.project.pending = false;
+    save(&mut studio, &desk.project()).unwrap();
+    let status = send(&mut studio, json!({"command": "status"}));
+    assert_eq!(status["result"]["project"]["scans"], 1);
+    assert_eq!(status["result"]["project_pending"], false);
+    let answer = send(
+        &mut studio,
+        json!({"command": "open", "path": desk.project()}),
+    );
+    assert_eq!(answer["accepted"], true, "{answer}");
+    let job = answer["job_id"].clone();
+    let _ = studio.update(Message::Project(ProjectAction::Opened(
+        Err("gone".into()),
+        job.as_str().map(str::to_owned),
+    )));
+    let answer = send(&mut studio, json!({"command": "job", "id": job}));
+    assert_eq!(answer["job"]["state"], "failed");
+}

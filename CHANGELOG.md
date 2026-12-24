@@ -17,6 +17,10 @@ section its version and date.
 
 ## Unreleased
 
+- Save your work as one IFCX project, with File > Save project or Ctrl+S: the open scans with their place and visibility, saved views and notes, drawings, sheets, the section box and the measurement. The points stay in the scan files, which the project finds from its own folder and checks before it opens. Open a project like a scan: with Import point cloud, by dropping it on the window or on the command line.
+- What other software keeps in the same IFCX file stays as it was. When a colleague changed the file in the meantime, both changes are kept; when both changed the same place, nothing is written and the message names that place.
+- The Workspace page of the File view shows the release of the OpenAEC schema that the open project uses. The commands `save_project` and `open` do the same through the API and MCP.
+
 ## 2026.52.0 - 2026-12-21
 
 - Compare an exported mesh to its source scan with `--mesh-deviation` to see the mean, 95th percentile and maximum distance to its surface.

@@ -59,6 +59,7 @@
     <mediatype>application/x-ptx</mediatype>
     <mediatype>application/x-pts</mediatype>
     <mediatype>application/x-rcp</mediatype>
+    <mediatype>application/x-ifcx</mediatype>
   </provides>
   <supports>
     <control>pointing</control>

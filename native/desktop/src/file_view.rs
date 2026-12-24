@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use crate::extensions::manifest::EntryPage;
 use crate::fonts;
 use crate::i18n::{key, tr};
+use crate::ifcx_project::ProjectAction;
 use crate::ui_style;
 use crate::{
     display_name, extensions, format_count, settings_dialog, ui_theme, views, CloudEntry, Message,
@@ -92,6 +93,9 @@ impl FilePage {
 pub enum FileAction {
     /// Close every open scan; the files themselves are not touched.
     NewWorkspace,
+    /// Save the scans, views, drawings and sheets as one IFCX file.
+    SaveProject,
+    SaveProjectAs,
     Import,
     ImportFolder,
     /// Show the panel that downloads buildings of the 3D BAG.
@@ -123,7 +127,10 @@ impl Studio {
     pub(crate) fn file_action(&mut self, action: FileAction) -> Task<Message> {
         self.file_open = false;
         let message = match action {
+            FileAction::SaveProject => Message::Project(ProjectAction::Save),
+            FileAction::SaveProjectAs => Message::Project(ProjectAction::SaveAs),
             FileAction::NewWorkspace => {
+                self.close_project();
                 let task = self.remove_clouds((0..self.clouds.len()).collect());
                 self.status = tr("New workspace: the open scans were closed").into();
                 return task;
@@ -262,6 +269,16 @@ impl Studio {
             action(key("Import point cloud"), FileAction::Import, true),
             page(FilePage::Open, key("Open online COPC…")),
             action(key("Open scan folder"), FileAction::ImportFolder, true),
+            action(
+                key("Save project"),
+                FileAction::SaveProject,
+                self.can_save_project(),
+            ),
+            action(
+                key("Save project as…"),
+                FileAction::SaveProjectAs,
+                self.can_save_project(),
+            ),
             action(key("Drawing (DXF/DWG)…"), FileAction::OpenDrawing, true),
             action(
                 key("3D BAG buildings…"),
@@ -655,6 +672,13 @@ impl Studio {
             ))
             .size(13)
             .color(colors.text_secondary),
+            self.group_caption(key("PROJECT")),
+            column(
+                self.project_lines()
+                    .into_iter()
+                    .map(|line| text(line).size(13).into()),
+            )
+            .spacing(3),
             self.group_caption(key("CURRENT SCAN")),
             text(active_name).size(16),
             self.group_caption(key("OPEN SCANS")),
