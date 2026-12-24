@@ -1,14 +1,5 @@
 import type { WorkerRequest, WorkerResponse } from './workerProtocol';
-import { parseLAS } from './LASParser';
-import { parsePTS } from './PTSParser';
-import { parsePLY } from './PLYParser';
-import { parseXYZ } from './XYZParser';
-import { parseOBJ } from './OBJParser';
-import { parsePCD } from './PCDParser';
-import { parsePTX } from './PTXParser';
-import { parseOFF } from './OFFParser';
-import { parseSTL } from './STLParser';
-import { parseDXF } from './DXFParser';
+import { parsePointcloudBuffer } from './parsePointcloudBuffer';
 
 declare function postMessage(message: unknown, options?: StructuredSerializeOptions): void;
 
@@ -30,51 +21,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
   console.time(`[worker] parse ${extension}`);
 
   try {
-    let parsed;
-
-    switch (extension) {
-      case '.las':
-        parsed = parseLAS(buffer);
-        break;
-      case '.laz': {
-        const { parseLAZ } = await import('./LAZParser');
-        parsed = await parseLAZ(buffer);
-        break;
-      }
-      case '.pts':
-        parsed = parsePTS(buffer);
-        break;
-      case '.ply':
-        parsed = parsePLY(buffer);
-        break;
-      case '.xyz':
-      case '.asc':
-      case '.txt':
-      case '.csv':
-        parsed = parseXYZ(buffer);
-        break;
-      case '.obj':
-        parsed = parseOBJ(buffer);
-        break;
-      case '.pcd':
-        parsed = parsePCD(buffer);
-        break;
-      case '.ptx':
-        parsed = parsePTX(buffer);
-        break;
-      case '.off':
-        parsed = parseOFF(buffer);
-        break;
-      case '.stl':
-        parsed = parseSTL(buffer);
-        break;
-      case '.dxf':
-        parsed = parseDXF(buffer);
-        break;
-      default:
-        post({ type: 'error', id, message: `Unsupported format in worker: ${extension}` });
-        return;
-    }
+    const parsed = await parsePointcloudBuffer(extension, buffer);
 
     console.timeEnd(`[worker] parse ${extension}`);
     console.log(`[worker] parsed ${parsed.positions.length / 3} points`);

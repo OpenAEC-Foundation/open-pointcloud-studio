@@ -1,6 +1,6 @@
 /**
  * Unified pointcloud file parser — dispatches to format-specific parsers
- * via a Web Worker (main thread stays responsive).
+ * via a Web Worker when the embedding context supports it.
  *
  * Supported formats:
  *   .las  — ASPRS LAS (uncompressed)
@@ -44,7 +44,7 @@ const UNSUPPORTED_PROPRIETARY: Record<string, string> = {
 
 /**
  * Parse a pointcloud file from a browser File object.
- * Parsing runs in a Web Worker so the UI stays responsive.
+ * E57 and imports in opaque-origin frames run on the main thread.
  */
 export async function parsePointcloudFile(
   file: File,

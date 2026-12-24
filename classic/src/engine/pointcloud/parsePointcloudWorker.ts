@@ -64,6 +64,14 @@ export async function parsePointcloud(
   onProgress?: ProgressCallback,
 ): Promise<ParsedPointcloud> {
   if (WORKER_EXTENSIONS.has(extension)) {
+    // A sandboxed frame with an opaque origin cannot start a URL-based worker directly.
+    if (window.parent !== window && window.origin === 'null') {
+      onProgress?.('Parsing...', 10);
+      const { parsePointcloudBuffer } = await import('./parsePointcloudBuffer');
+      const parsed = await parsePointcloudBuffer(extension, buffer);
+      onProgress?.('Complete', 100);
+      return parsed;
+    }
     return parseInWorker(extension, buffer, onProgress);
   }
 
