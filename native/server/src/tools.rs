@@ -451,10 +451,15 @@ struct SurfaceMeshArguments<'a> {
 /// The typed arguments of a call, borrowing `data` from the request.
 fn parse<'a, T: Deserialize<'a>>(arguments: &'a RawValue) -> Result<T, ApiError> {
     serde_json::from_str(arguments.get()).map_err(|error| {
-        ApiError::argument(format!(
-            "The arguments do not fit the tool: {}",
-            short(&error)
-        ))
+        let detail = short(&error);
+        let mut response =
+            ApiError::argument(format!("The arguments do not fit the tool: {detail}"));
+        // serde_json groups missing fields and wrong types under Data. Serde's
+        // missing_field diagnostic identifies an omission without parsing the upload again.
+        if error.is_data() && detail.starts_with("missing field `") {
+            response.status = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+        }
+        response
     })
 }
 

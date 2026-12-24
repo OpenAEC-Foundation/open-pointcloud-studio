@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 /// Every HTTP status with the `error_code` it carries, as
 /// `docs/cloud-api.md` lists them.
-pub const CODES: [(u16, &str); 14] = [
+pub const CODES: [(u16, &str); 15] = [
     (400, "ARGUMENT_ONGELDIG"),
     (400, "LICHAAM_ONLEESBAAR"),
     (401, "TOEGANG_GEWEIGERD"),
@@ -22,6 +22,7 @@ pub const CODES: [(u16, &str); 14] = [
     (404, "ROUTE_ONBEKEND"),
     (405, "METHODE_NIET_TOEGESTAAN"),
     (413, "LICHAAM_TE_GROOT"),
+    (422, "ARGUMENT_ONGELDIG"),
     (422, "TOOL_MISLUKT"),
     (422, "UITKOMST_TE_GROOT"),
     (500, "INTERNE_FOUT"),
