@@ -911,24 +911,15 @@ impl Studio {
                 self.place_section(turned);
             }
         } else if let Some(overall) = combined_bounds(&self.clouds) {
-            let mut low = [0.0; 3];
-            let mut high = [100.0; 3];
-            let mut inside = true;
+            let mut clipped = overall;
             for axis in 0..3 {
-                let span = overall.max[axis] - overall.min[axis];
-                if span > 0.0 {
-                    low[axis] =
-                        ((section.min[axis] - overall.min[axis]) / span * 100.0).clamp(0.0, 100.0);
-                    high[axis] =
-                        ((section.max[axis] - overall.min[axis]) / span * 100.0).clamp(0.0, 100.0);
-                    inside &= low[axis] < high[axis];
-                }
+                clipped.min[axis] = section.min[axis].clamp(overall.min[axis], overall.max[axis]);
+                clipped.max[axis] = section.max[axis].clamp(overall.min[axis], overall.max[axis]);
             }
-            if inside {
-                self.set_section_rotation_value(0.0);
-                self.section_reference_bounds = Some(overall);
-                self.section_min_percent = low;
-                self.section_max_percent = high;
+            if (0..3).all(|axis| {
+                overall.min[axis] == overall.max[axis] || clipped.min[axis] < clipped.max[axis]
+            }) {
+                self.set_axis_aligned_section(clipped, overall);
             }
         }
         self.section_enabled = section.enabled;

@@ -297,6 +297,9 @@ impl Persistence {
             studio.section_reference_bounds = section
                 .reference
                 .map(|(min, max)| pointcloud_core::Bounds { min, max });
+            studio.section_exact_bounds = section
+                .exact
+                .map(|(min, max)| pointcloud_core::Bounds { min, max });
             studio.section_min_percent = section.min;
             studio.section_max_percent = section.max;
             studio.section_rotation = section.rotation;
@@ -479,6 +482,9 @@ fn state_for(studio: &Studio) -> Option<store::State> {
             reference: studio
                 .section_reference_bounds
                 .map(|bounds| (bounds.min, bounds.max)),
+            exact: studio
+                .section_exact_bounds
+                .map(|bounds| (bounds.min, bounds.max)),
             min: studio.section_min_percent,
             max: studio.section_max_percent,
             rotation: studio.section_rotation,
@@ -579,6 +585,15 @@ mod tests {
             section_min_percent: [10., 20., 30.],
             ..Studio::default()
         };
+        let reference = pointcloud_core::Bounds {
+            min: [1., 0., 0.],
+            max: [20., 2., 3.],
+        };
+        let exact = pointcloud_core::Bounds {
+            min: [2.9, 0.4, 0.9],
+            max: [10., 2., 3.],
+        };
+        studio.set_axis_aligned_section(exact, reference);
         studio.documents = Some(Runtime::new(&studio));
         let mut persistence = Persistence::at(path.clone());
         persistence.flush(&studio);
@@ -591,7 +606,8 @@ mod tests {
         assert!(!persistence.restoring(), "{:?}", persistence.error);
         assert_eq!(reopened.yaw, 0.4);
         assert_eq!(reopened.pan, [18., -6.]);
-        assert_eq!(reopened.section_min_percent, [10., 20., 30.]);
+        assert_eq!(reopened.section_box().unwrap().bounds, exact);
+        assert_eq!(reopened.section_min_percent, studio.section_min_percent);
         assert!(reopened.section_enabled);
         assert_eq!(
             reopened.documents.as_ref().unwrap().workspace,

@@ -1699,7 +1699,7 @@ impl PointViewport<'_> {
                         let (ax, ay, _) = projection.project_unclipped(ahead)?;
                         let length = (ax - x).hypot(ay - y);
                         (length > 0.5)
-                            .then(|| (x + (ax - x) / length * 13.0, y + (ay - y) / length * 13.0))
+                            .then_some((x + (ax - x) / length * 13.0, y + (ay - y) / length * 13.0))
                     })
                     .flatten();
                 marks.push(PhotoMark {
