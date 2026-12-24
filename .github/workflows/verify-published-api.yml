@@ -1,0 +1,50 @@
+name: Recheck published desktop and API outputs
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published version tag (empty for the latest release)'
+        required: false
+        type: string
+  pull_request:
+    paths:
+      - '.github/workflows/verify-published-api.yml'
+      - 'deploy/cloud-api/check-desktop-parity.py'
+      - 'deploy/cloud-api/check-published-parity.sh'
+      - 'deploy/cloud-api/make-test-files.py'
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the published Linux archive and API image
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          IMAGE: ghcr.io/openaec-foundation/open-pointcloud-studio-api
+        run: |
+          set -euo pipefail
+          tag=${TAG:-$(gh release view --json tagName --jq .tagName)}
+          [[ "$tag" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]]
+          number=${tag#v}
+          archive="open-pointcloud-studio_${number}_linux-amd64.tar.gz"
+          report="open-pointcloud-studio_${number}_verification.md"
+          gh release download "$tag" --dir "$RUNNER_TEMP" --pattern "$archive" --pattern "$report"
+          digest=$(sed -n 's/^- Image digest: //p' "$RUNNER_TEMP/$report" | sort -u)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          signer="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          gh attestation verify "$RUNNER_TEMP/$archive" --repo "$GITHUB_REPOSITORY" --signer-workflow "$signer" --source-ref "refs/tags/$tag"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          gh attestation verify "oci://$IMAGE@$digest" --repo "$GITHUB_REPOSITORY" --signer-workflow "$signer" --source-ref "refs/tags/$tag"
+          bash deploy/cloud-api/check-published-parity.sh "$RUNNER_TEMP/$archive" "$IMAGE@$digest" "$number" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -662,6 +662,17 @@ jobs:
             exit 1
           fi
 
+      - name: Compare the published desktop and API calculations
+        if: matrix.name == 'linux'
+        run: |
+          record="$RUNNER_TEMP/verification/$PART.md"
+          echo "### Desktop and API calculations" >> "$record"
+          if ! bash deploy/cloud-api/check-published-parity.sh \
+              "release/open-pointcloud-studio_${NUMBER}_linux-amd64.tar.gz" "$IMAGE@$DIGEST" "$NUMBER" >> "$record"; then
+            echo "Desktop and API parity check failed." >> "$record"
+            exit 1
+          fi
+
       - name: Show the part of the record
         if: always()
         run: cat "$RUNNER_TEMP/verification/$PART.md" >> "$GITHUB_STEP_SUMMARY"
