@@ -106,9 +106,10 @@ older version, which answered one request at a time, is not taken for a
 closed one while it carries out a slow command.
 
 The first tool call that needs a window uses the most recently started live
-one. When none runs, the server starts the application itself with
-`--api-port` on a free port, as a detached process without console, and waits
-up to a minute for its discovery file. That window stays open when the client
+one. When none runs, the server starts the application with `--api-port 0`
+as a detached process without a console. The window binds a system-assigned
+loopback port, and the server waits up to a minute for the discovery file
+that reports this port. That window stays open when the client
 or the server ends. A server that runs from a mounted AppImage starts the
 window through that AppImage file, because the executable inside it is only
 there while the server runs. A server started with `--appimage-extract-and-run`
