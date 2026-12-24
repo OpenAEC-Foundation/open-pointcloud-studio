@@ -4,6 +4,7 @@
   "version": "2026.52.0",
   "type": "module",
   "scripts": {
+    "build:platform": "tsc && vite build --mode platform --base ./ --outDir dist-platform",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",

@@ -4,13 +4,14 @@
  * Decompresses LAZ files and extracts point data the same way as LASParser.
  */
 
+import lazWasmUrl from '/laz-perf.wasm?url';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 import { FORMATS_WITH_RGB, getRGBOffset, getClassificationOffset } from './LASParser';
 
 export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
   // Dynamically import laz-perf
   const { create } = await import('laz-perf');
-  const lp = await create();
+  const lp = await create({ locateFile: () => lazWasmUrl });
 
   const view = new DataView(buffer);
 
@@ -99,7 +100,7 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
 
   // Allocate buffer for one decompressed point
   const pointPtr = lp._malloc(lazPointLength);
-  const pointBuf = new DataView(lp.HEAPU8.buffer, pointPtr, lazPointLength);
+  let pointBuf = new DataView(lp.HEAPU8.buffer, pointPtr, lazPointLength);
 
   let outIdx = 0;
 
@@ -107,6 +108,11 @@ export async function parseLAZ(buffer: ArrayBuffer): Promise<ParsedPointcloud> {
     laszip.getPoint(pointPtr);
 
     if (i % stride !== 0) continue;
+
+    // Decompressing a chunk can grow WASM memory and detach the old view.
+    if (pointBuf.buffer !== lp.HEAPU8.buffer) {
+      pointBuf = new DataView(lp.HEAPU8.buffer, pointPtr, lazPointLength);
+    }
 
     const rawX = pointBuf.getInt32(0, true);
     const rawY = pointBuf.getInt32(4, true);
