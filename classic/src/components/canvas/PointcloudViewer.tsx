@@ -11,6 +11,7 @@
 import { useRef, useEffect, useState, useCallback, memo } from 'react';
 import * as THREE from 'three';
 import { useAppStore } from '../../state/appStore';
+import { insideClip } from '../../engine/pointcloud/coordinates';
 import { LODController } from '../../engine/pointcloud/LODController';
 import { getBrowserPointcloud, removeBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
 import { createPointcloudMaterial, updatePointcloudMaterial } from '../../engine/pointcloud/PointcloudMaterial';
@@ -240,6 +241,8 @@ const PointcloudViewerInner = () => {
     vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
 
     const projected = new THREE.Vector4();
+    const scenePoint = new THREE.Vector3();
+    const section = useAppStore.getState().clipBox;
 
     // Select points for each pointcloud
     for (const [pcId, pts] of browserPointsRef.current.entries()) {
@@ -260,6 +263,11 @@ const PointcloudViewerInner = () => {
         const px = positions[i * 3];
         const py = positions[i * 3 + 1];
         const pz = positions[i * 3 + 2];
+
+        if (section) {
+          scenePoint.set(px, py, pz).applyMatrix4(pts.matrixWorld);
+          if (!insideClip(section, Math.fround(scenePoint.x), Math.fround(scenePoint.y), Math.fround(scenePoint.z))) continue;
+        }
 
         projected.set(px, py, pz, 1.0);
         projected.applyMatrix4(mvpMatrix);

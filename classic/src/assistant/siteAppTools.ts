@@ -9,7 +9,7 @@
  * Coordinates for the assistant are those of the file of the active cloud (X east, Y north, Z up). The scene holds
  * every cloud relative to its own centre with Y up: scene = (X - cx, Z - cz, -(Y - cy)).
  */
-import { worldCoordinates } from '../engine/pointcloud/coordinates.ts';
+import { insideClip, worldCoordinates } from '../engine/pointcloud/coordinates.ts';
 import toolCatalogue from './mcp-tools.json' with { type: 'json' };
 import type { PointcloudClipBox, PointcloudColorMode, PointcloudEntry } from '../state/slices/pointcloudSlice.ts';
 
@@ -104,15 +104,6 @@ const toScene = ({ x, y, z }: World, [cx, cy, cz]: Vec3): Vec3 => [x - cx, z - c
 const FAR = 1e7;
 /** A data URL bigger than this costs the model too much; the capture gets smaller until it fits. */
 const MAX_CAPTURE_CHARS = 1_000_000;
-
-/** The point shader compares each layer's scene positions to the same inclusive clip box. */
-function insideClip(box: PointcloudClipBox, positions: Float32Array, i: number): boolean {
-  const x = positions[i], y = positions[i + 1], z = positions[i + 2];
-  // WebGL uploads each bound as a float, while the tool arguments are doubles.
-  return x >= Math.fround(box.min[0]) && x <= Math.fround(box.max[0])
-    && y >= Math.fround(box.min[1]) && y <= Math.fround(box.max[1])
-    && z >= Math.fround(box.min[2]) && z <= Math.fround(box.max[2]);
-}
 
 /** Bounds of the points of one cloud in world coordinates, cached per positions array. */
 const boundsCache = new WeakMap<Float32Array, { version: number; min: World; max: World }>();
@@ -255,7 +246,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       let bestIndex = -1, bestSquare = Infinity;
       for (let i = 0; i < p.length; i += 3) {
         if (entry.hasClassification && !classes.has(data.classifications[i / 3])) continue;
-        if (box && !insideClip(box, p, i)) continue;
+        if (box && !insideClip(box, p[i], p[i + 1], p[i + 2])) continue;
         const dx = p[i] - px, dy = p[i + 1] - py, dz = p[i + 2] - pz, square = dx * dx + dy * dy + dz * dz;
         if (square < bestSquare) { bestSquare = square; bestIndex = i; }
       }
@@ -298,7 +289,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       for (let i = 0, j = 0; i < p.length; i += 3, j++) {
         const dx = p[i] - sx, dz = p[i + 2] - sz;
         if (dx * dx + dz * dz > square) continue;
-        if (box && !insideClip(box, p, i)) continue;
+        if (box && !insideClip(box, p[i], p[i + 1], p[i + 2])) continue;
         if (entry.hasClassification && !classes.has(cls[j])) continue;
         if (args.classificatie !== undefined && cls[j] !== args.classificatie) continue;
         const z = p[i + 1] + cz;
@@ -377,7 +368,7 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
       const p = data.positions;
       for (let i = 0; i < p.length; i += 3) {
         if (entry.hasClassification && !classes.has(data.classifications[i / 3])) continue;
-        if (insideClip(box, p, i)) inside++;
+        if (insideClip(box, p[i], p[i + 1], p[i + 2])) inside++;
       }
     }
     return { doorsnede: clipInWorld(box, center), puntenBinnen: inside };
