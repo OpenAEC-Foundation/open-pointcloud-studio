@@ -448,11 +448,22 @@ const PointcloudViewerInner = () => {
         const raycaster = new THREE.Raycaster();
         raycaster.params.Points = { threshold: 1 };
         raycaster.setFromCamera(mouse, camera);
-        const intersects = raycaster.intersectObjects(scene.children, true);
-        if (intersects.length > 0) {
-          const point = intersects[0].point;
+        const visible: THREE.Object3D[] = [];
+        scene.traverseVisible(object => visible.push(object));
+        const section = useAppStore.getState().clipBox;
+        const point = new THREE.Vector3();
+        for (const hit of raycaster.intersectObjects(visible, false)) {
+          if (hit.object instanceof THREE.Points && hit.index !== undefined) {
+            // Three.js reports the closest place on the ray. Orbit about the actual scan point.
+            point.fromBufferAttribute(hit.object.geometry.getAttribute('position'), hit.index);
+            hit.object.localToWorld(point);
+            if (section && !insideClip(section, Math.fround(point.x), Math.fround(point.y), Math.fround(point.z))) continue;
+          } else {
+            point.copy(hit.point);
+          }
           controls.target.copy(point);
           controls.update();
+          break;
         }
       });
     });
