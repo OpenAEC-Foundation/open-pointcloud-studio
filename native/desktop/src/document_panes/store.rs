@@ -142,6 +142,8 @@ pub struct Source {
 pub struct Section {
     pub enabled: bool,
     pub reference: Option<([f64; 3], [f64; 3])>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<([f64; 3], [f64; 3])>,
     pub min: [f64; 3],
     pub max: [f64; 3],
     pub rotation: f64,
@@ -154,6 +156,9 @@ impl Section {
         }
         bounds(self.min, self.max)
             && self.rotation.is_finite()
+            && self
+                .exact
+                .is_none_or(|(min, max)| self.rotation == 0.0 && bounds(min, max))
             && self.reference.is_none_or(|(min, max)| bounds(min, max))
     }
 }

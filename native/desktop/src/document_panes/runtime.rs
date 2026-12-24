@@ -579,6 +579,7 @@ impl Runtime {
         let section = (
             studio.section_enabled,
             studio.section_reference_bounds,
+            studio.section_exact_bounds,
             studio.section_min_percent,
             studio.section_max_percent,
             studio.section_rotation,
@@ -587,6 +588,7 @@ impl Runtime {
         (
             studio.section_enabled,
             studio.section_reference_bounds,
+            studio.section_exact_bounds,
             studio.section_min_percent,
             studio.section_max_percent,
             studio.section_rotation,

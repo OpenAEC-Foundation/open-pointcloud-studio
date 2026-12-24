@@ -331,6 +331,7 @@ pub(crate) struct ModelLook {
     label: &'static str,
     section_enabled: bool,
     section_reference: Option<Bounds>,
+    section_exact: Option<Bounds>,
     section_min: [f64; 3],
     section_max: [f64; 3],
     section_rotation: f64,
@@ -1055,6 +1056,7 @@ impl Studio {
             label: self.view_label,
             section_enabled: self.section_enabled,
             section_reference: self.section_reference_bounds,
+            section_exact: self.section_exact_bounds,
             section_min: self.section_min_percent,
             section_max: self.section_max_percent,
             section_rotation: self.section_rotation,
@@ -1151,6 +1153,7 @@ impl Studio {
         }
         self.section_enabled = look.section_enabled;
         self.section_reference_bounds = look.section_reference;
+        self.section_exact_bounds = look.section_exact;
         self.section_min_percent = look.section_min;
         self.section_max_percent = look.section_max;
         self.set_section_rotation_value(look.section_rotation);
