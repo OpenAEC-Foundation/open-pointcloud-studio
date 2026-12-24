@@ -33,185 +33,6 @@ pub(crate) struct RegistrationTool {
     preview: Option<Arc<tempfile::TempDir>>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::native_api::{ApiCommand, ApiRequest};
-    fn send(studio: &mut Studio, value: serde_json::Value) -> serde_json::Value {
-        let (reply, receive) = std::sync::mpsc::channel();
-        let command: ApiCommand = serde_json::from_value(value).unwrap();
-        let _ = studio.handle_api(ApiRequest { command, reply });
-        receive.recv().unwrap()
-    }
-    #[test]
-    fn point_pair_gui_and_api_share_the_fit_and_matrix_contract() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut studio = Studio::default();
-        for name in ["reference.xyz", "moving.xyz"] {
-            let path = dir.path().join(name);
-            std::fs::write(&path, "0 0 0\n1 0 0\n0 1 0\n0 0 1\n").unwrap();
-            let _ = studio.update(Message::Loaded(Ok(Arc::new(
-                pointcloud_core::open(path, 100).unwrap(),
-            ))));
-        }
-        assert_eq!(
-            send(
-                &mut studio,
-                serde_json::json!({"command":"registration_setup","fixed":0,"moving":1})
-            )["ok"],
-            true
-        );
-        for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
-            let fixed = [10. - point[1], 20. + point[0], 30. + point[2]];
-            assert_eq!(
-                send(
-                    &mut studio,
-                    serde_json::json!({"command":"registration_pair","fixed":fixed,"moving":point})
-                )["ok"],
-                true
-            );
-        }
-        let fit = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_fit"}),
-        );
-        assert_eq!(fit["ok"], true, "{fit}");
-        assert!(fit["registration"]["report"]["rms_error"].as_f64().unwrap() < 1e-9);
-        let p = studio.registration.transform.xyz([1., 2., 3.]);
-        assert!((p[0] - 8.).abs() < 1e-9 && (p[1] - 21.).abs() < 1e-9);
-        let picture = crate::test_render::render(
-            studio.registration_properties(),
-            &studio.ui_theme.iced(),
-            iced::Size::new(350., 1000.),
-        );
-        if let Some(directory) = std::env::var_os("OPS_UI_REVIEW_DIR") {
-            let path = std::path::Path::new(&directory);
-            std::fs::create_dir_all(path).unwrap();
-            picture.save_png(&path.join("registration.png"));
-        }
-        let saved = dir.path().join("matrix.json");
-        let _ = studio.registration_action(Action::MatrixPath(Some(saved.clone())));
-        assert!(std::fs::read_to_string(saved)
-            .unwrap()
-            .contains("transform"));
-        let invalid = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[0,0,0],[0,0,0],[0,0,0]],"translation":[0,0,0],"scale":1}}),
-        );
-        assert_eq!(invalid["ok"], false);
-    }
-
-    #[test]
-    fn cancellation_keeps_the_original_job_and_running_inputs_cannot_change() {
-        let mut studio = Studio::default();
-        let id = studio.record_api_job(serde_json::json!({"state":"running"}));
-        studio.registration.busy = true;
-        studio.registration.api_job = Some(id.clone());
-        for command in [
-            serde_json::json!({"command":"registration_pair","fixed":[1,2,3],"moving":[4,5,6]}),
-            serde_json::json!({"command":"registration_setup","fixed":0,"moving":1}),
-            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[1,0,0],[0,1,0],[0,0,1]],"translation":[10,20,30],"scale":1}}),
-        ] {
-            let result = send(&mut studio, command);
-            assert_eq!(result["ok"], false, "{result}");
-            assert_eq!(result["error"], "registration is running");
-        }
-        assert!(studio.registration.fixed_points.is_empty());
-        assert_eq!(studio.registration.transform.translation, [0.; 3]);
-        let status = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_matrix"}),
-        );
-        assert_eq!(status["ok"], true);
-        let cancelled = send(
-            &mut studio,
-            serde_json::json!({"command":"cancel_registration"}),
-        );
-        assert_eq!(cancelled["ok"], true);
-        assert!(cancelled["job_id"].is_null());
-        assert_eq!(studio.registration.api_job.as_deref(), Some(id.as_str()));
-        assert_eq!(studio.api_jobs.len(), 1);
-        assert!(studio.registration.cancel.load(Ordering::Relaxed));
-        let _ = studio.registration_action(Action::Refined(Err("Operation cancelled".into())));
-        assert_eq!(studio.api_jobs[&id]["state"], "cancelled");
-        assert!(!studio.registration.busy);
-    }
-
-    #[test]
-    fn registration_roles_follow_their_sources_when_layers_close() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut studio = Studio::default();
-        for name in ["other.xyz", "fixed.xyz", "moving.xyz"] {
-            let path = dir.path().join(name);
-            std::fs::write(&path, "0 0 0\n1 0 0\n0 1 0\n0 0 1\n").unwrap();
-            let _ = studio.update(Message::Loaded(Ok(Arc::new(
-                pointcloud_core::open(path, 100).unwrap(),
-            ))));
-        }
-        let _ = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_setup","fixed":1,"moving":2}),
-        );
-        let _ = studio.remove_clouds(vec![0]);
-        assert_eq!(studio.registration.fixed, Some(0));
-        assert_eq!(studio.registration.moving, Some(1));
-        assert_eq!(studio.registration_value()["moving"], 1);
-        let fixed = Arc::clone(&studio.clouds[0].cloud);
-        studio.remove_header_layer(&fixed);
-        assert_eq!(studio.registration.fixed, None);
-        assert_eq!(studio.registration.moving, Some(0));
-        assert!(studio.registration_value()["fixed"].is_null());
-        let _ = studio.remove_clouds(vec![0]);
-        assert_eq!(studio.registration.moving, None);
-    }
-
-    #[test]
-    fn the_section_clips_moving_samples_after_the_initial_alignment() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut studio = Studio::default();
-        for (name, points) in [
-            (
-                "fixed.xyz",
-                "100 200 300\n101 200 300\n100 201 300\n100 200 301\n102 202 302\n110 210 310\n",
-            ),
-            (
-                "moving.xyz",
-                "0 0 0\n1 0 0\n0 1 0\n0 0 1\n2 2 2\n10 10 10\n",
-            ),
-        ] {
-            let path = dir.path().join(name);
-            std::fs::write(&path, points).unwrap();
-            let _ = studio.update(Message::Loaded(Ok(Arc::new(
-                pointcloud_core::open(path, 100).unwrap(),
-            ))));
-        }
-        let _ = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_setup","fixed":0,"moving":1}),
-        );
-        let _ = send(
-            &mut studio,
-            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[1,0,0],[0,1,0],[0,0,1]],"translation":[100,200,300],"scale":1}}),
-        );
-        assert_eq!(
-            send(
-                &mut studio,
-                serde_json::json!({"command":"set_section","min":[99.9,199.9,299.9],"max":[101.1,201.1,301.1]})
-            )["ok"],
-            true
-        );
-        let fixed = studio.registration_samples(0).unwrap();
-        let moving = studio.registration_samples(1).unwrap();
-        assert_eq!(fixed.len(), 4);
-        assert_eq!(
-            moving,
-            [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-        );
-        for (fixed, moving) in fixed.into_iter().zip(moving) {
-            assert_eq!(studio.registration.transform.xyz(moving), fixed);
-        }
-    }
-}
 #[derive(Debug, Clone)]
 pub enum Action {
     Open,
@@ -1041,5 +862,185 @@ impl Studio {
             .padding([4, 8])
             .width(Fill)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_api::{ApiCommand, ApiRequest};
+    fn send(studio: &mut Studio, value: serde_json::Value) -> serde_json::Value {
+        let (reply, receive) = std::sync::mpsc::channel();
+        let command: ApiCommand = serde_json::from_value(value).unwrap();
+        let _ = studio.handle_api(ApiRequest { command, reply });
+        receive.recv().unwrap()
+    }
+    #[test]
+    fn point_pair_gui_and_api_share_the_fit_and_matrix_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut studio = Studio::default();
+        for name in ["reference.xyz", "moving.xyz"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "0 0 0\n1 0 0\n0 1 0\n0 0 1\n").unwrap();
+            let _ = studio.update(Message::Loaded(Ok(Arc::new(
+                pointcloud_core::open(path, 100).unwrap(),
+            ))));
+        }
+        assert_eq!(
+            send(
+                &mut studio,
+                serde_json::json!({"command":"registration_setup","fixed":0,"moving":1})
+            )["ok"],
+            true
+        );
+        for point in [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]] {
+            let fixed = [10. - point[1], 20. + point[0], 30. + point[2]];
+            assert_eq!(
+                send(
+                    &mut studio,
+                    serde_json::json!({"command":"registration_pair","fixed":fixed,"moving":point})
+                )["ok"],
+                true
+            );
+        }
+        let fit = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_fit"}),
+        );
+        assert_eq!(fit["ok"], true, "{fit}");
+        assert!(fit["registration"]["report"]["rms_error"].as_f64().unwrap() < 1e-9);
+        let p = studio.registration.transform.xyz([1., 2., 3.]);
+        assert!((p[0] - 8.).abs() < 1e-9 && (p[1] - 21.).abs() < 1e-9);
+        let picture = crate::test_render::render(
+            studio.registration_properties(),
+            &studio.ui_theme.iced(),
+            iced::Size::new(350., 1000.),
+        );
+        if let Some(directory) = std::env::var_os("OPS_UI_REVIEW_DIR") {
+            let path = std::path::Path::new(&directory);
+            std::fs::create_dir_all(path).unwrap();
+            picture.save_png(&path.join("registration.png"));
+        }
+        let saved = dir.path().join("matrix.json");
+        let _ = studio.registration_action(Action::MatrixPath(Some(saved.clone())));
+        assert!(std::fs::read_to_string(saved)
+            .unwrap()
+            .contains("transform"));
+        let invalid = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[0,0,0],[0,0,0],[0,0,0]],"translation":[0,0,0],"scale":1}}),
+        );
+        assert_eq!(invalid["ok"], false);
+    }
+
+    #[test]
+    fn cancellation_keeps_the_original_job_and_running_inputs_cannot_change() {
+        let mut studio = Studio::default();
+        let id = studio.record_api_job(serde_json::json!({"state":"running"}));
+        studio.registration.busy = true;
+        studio.registration.api_job = Some(id.clone());
+        for command in [
+            serde_json::json!({"command":"registration_pair","fixed":[1,2,3],"moving":[4,5,6]}),
+            serde_json::json!({"command":"registration_setup","fixed":0,"moving":1}),
+            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[1,0,0],[0,1,0],[0,0,1]],"translation":[10,20,30],"scale":1}}),
+        ] {
+            let result = send(&mut studio, command);
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(result["error"], "registration is running");
+        }
+        assert!(studio.registration.fixed_points.is_empty());
+        assert_eq!(studio.registration.transform.translation, [0.; 3]);
+        let status = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_matrix"}),
+        );
+        assert_eq!(status["ok"], true);
+        let cancelled = send(
+            &mut studio,
+            serde_json::json!({"command":"cancel_registration"}),
+        );
+        assert_eq!(cancelled["ok"], true);
+        assert!(cancelled["job_id"].is_null());
+        assert_eq!(studio.registration.api_job.as_deref(), Some(id.as_str()));
+        assert_eq!(studio.api_jobs.len(), 1);
+        assert!(studio.registration.cancel.load(Ordering::Relaxed));
+        let _ = studio.registration_action(Action::Refined(Err("Operation cancelled".into())));
+        assert_eq!(studio.api_jobs[&id]["state"], "cancelled");
+        assert!(!studio.registration.busy);
+    }
+
+    #[test]
+    fn registration_roles_follow_their_sources_when_layers_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut studio = Studio::default();
+        for name in ["other.xyz", "fixed.xyz", "moving.xyz"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "0 0 0\n1 0 0\n0 1 0\n0 0 1\n").unwrap();
+            let _ = studio.update(Message::Loaded(Ok(Arc::new(
+                pointcloud_core::open(path, 100).unwrap(),
+            ))));
+        }
+        let _ = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_setup","fixed":1,"moving":2}),
+        );
+        let _ = studio.remove_clouds(vec![0]);
+        assert_eq!(studio.registration.fixed, Some(0));
+        assert_eq!(studio.registration.moving, Some(1));
+        assert_eq!(studio.registration_value()["moving"], 1);
+        let fixed = Arc::clone(&studio.clouds[0].cloud);
+        studio.remove_header_layer(&fixed);
+        assert_eq!(studio.registration.fixed, None);
+        assert_eq!(studio.registration.moving, Some(0));
+        assert!(studio.registration_value()["fixed"].is_null());
+        let _ = studio.remove_clouds(vec![0]);
+        assert_eq!(studio.registration.moving, None);
+    }
+
+    #[test]
+    fn the_section_clips_moving_samples_after_the_initial_alignment() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut studio = Studio::default();
+        for (name, points) in [
+            (
+                "fixed.xyz",
+                "100 200 300\n101 200 300\n100 201 300\n100 200 301\n102 202 302\n110 210 310\n",
+            ),
+            (
+                "moving.xyz",
+                "0 0 0\n1 0 0\n0 1 0\n0 0 1\n2 2 2\n10 10 10\n",
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, points).unwrap();
+            let _ = studio.update(Message::Loaded(Ok(Arc::new(
+                pointcloud_core::open(path, 100).unwrap(),
+            ))));
+        }
+        let _ = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_setup","fixed":0,"moving":1}),
+        );
+        let _ = send(
+            &mut studio,
+            serde_json::json!({"command":"registration_set_matrix","transform":{"rotation":[[1,0,0],[0,1,0],[0,0,1]],"translation":[100,200,300],"scale":1}}),
+        );
+        assert_eq!(
+            send(
+                &mut studio,
+                serde_json::json!({"command":"set_section","min":[99.9,199.9,299.9],"max":[101.1,201.1,301.1]})
+            )["ok"],
+            true
+        );
+        let fixed = studio.registration_samples(0).unwrap();
+        let moving = studio.registration_samples(1).unwrap();
+        assert_eq!(fixed.len(), 4);
+        assert_eq!(
+            moving,
+            [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        );
+        for (fixed, moving) in fixed.into_iter().zip(moving) {
+            assert_eq!(studio.registration.transform.xyz(moving), fixed);
+        }
     }
 }

@@ -14,155 +14,6 @@ pub(crate) struct PhotoEditor {
     error: Option<String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::native_api::{ApiCommand, ApiRequest};
-    fn send(studio: &mut Studio, value: serde_json::Value) -> serde_json::Value {
-        let (reply, receive) = std::sync::mpsc::channel();
-        let command: ApiCommand = serde_json::from_value(value).unwrap();
-        let _ = studio.handle_api(ApiRequest { command, reply });
-        receive.recv().unwrap()
-    }
-    #[test]
-    fn api_and_gui_photo_edits_persist_export_and_undo() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("room.xyz");
-        std::fs::write(&source, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
-        let original = std::fs::read(&source).unwrap();
-        let panorama = dir.path().join("camera.png");
-        image::RgbImage::from_pixel(8, 4, image::Rgb([30, 80, 120]))
-            .save(&panorama)
-            .unwrap();
-        let mut studio = Studio::default();
-        let _ = studio.update(Message::Loaded(Ok(Arc::new(
-            pointcloud_core::open(&source, 100).unwrap(),
-        ))));
-        let added = send(
-            &mut studio,
-            serde_json::json!({"command":"add_panorama","path":panorama,"position":[1,1,1.6],"name":"Entry","heading":90}),
-        );
-        assert_eq!(added["ok"], true, "{added}");
-        let photos = pointcloud_core::file_photos(&source).unwrap();
-        assert_eq!(photos.photos.len(), 1);
-        assert!((photos.photos[0].axes[0][0] - 1.).abs() < 1e-9);
-        assert_eq!(std::fs::read(&source).unwrap(), original);
-        let _ = studio.update(Message::UndoDelete);
-        assert!(pointcloud_core::file_photos(&source)
-            .unwrap()
-            .photos
-            .is_empty());
-        let _ = studio.update(Message::RedoDelete);
-        assert_eq!(
-            pointcloud_core::file_photos(&source).unwrap().photos.len(),
-            1
-        );
-        let changed = send(
-            &mut studio,
-            serde_json::json!({"command":"edit_photo","index":0,"position":[2,3,4],"name":"Moved","heading":45,"pitch":10}),
-        );
-        assert_eq!(changed["ok"], true, "{changed}");
-        let photo = pointcloud_core::file_photos(&source)
-            .unwrap()
-            .photos
-            .remove(0);
-        assert_eq!(photo.position, [2., 3., 4.]);
-        assert_eq!(photo.name.as_deref(), Some("Moved"));
-        assert_eq!(
-            send(
-                &mut studio,
-                serde_json::json!({"command":"delete_photo","index":0})
-            )["ok"],
-            true
-        );
-        assert!(pointcloud_core::file_photos(&source)
-            .unwrap()
-            .photos
-            .is_empty());
-        let _ = studio.update(Message::UndoDelete);
-        assert_eq!(
-            pointcloud_core::file_photos(&source).unwrap().photos.len(),
-            1
-        );
-        let invalid = send(
-            &mut studio,
-            serde_json::json!({"command":"delete_photo","index":99}),
-        );
-        assert_eq!(invalid["ok"], false);
-        let _ = studio.photo_editor_action(Action::Open);
-        let _ = studio.photo_editor_action(Action::Edit(0));
-        let picture = crate::test_render::render(
-            studio.photo_editor_properties(),
-            &studio.ui_theme.iced(),
-            iced::Size::new(350., 650.),
-        );
-        if let Some(directory) = std::env::var_os("OPS_UI_REVIEW_DIR") {
-            let path = std::path::Path::new(&directory);
-            std::fs::create_dir_all(path).unwrap();
-            picture.save_png(&path.join("photo-editor.png"));
-        }
-        let output = dir.path().join("edited.e57");
-        crate::export_edited_where(
-            &studio.clouds[0].cloud,
-            &output,
-            pointcloud_core::ExportFormat::E57,
-            crate::CloudTransform::default(),
-            None,
-            3,
-            |_, _| true,
-        )
-        .unwrap();
-        let embedded = pointcloud_core::file_photos(&output).unwrap();
-        assert_eq!(embedded.photos[0].name.as_deref(), Some("Moved"));
-        assert_eq!(
-            pointcloud_core::read_file_photo(&output, &embedded.photos[0]).unwrap(),
-            std::fs::read(panorama).unwrap()
-        );
-    }
-
-    #[test]
-    fn closing_the_edited_scan_clears_its_photo_editor() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut studio = Studio::default();
-        let source = dir.path().join("edited.xyz");
-        for path in [&source, &dir.path().join("other.xyz")] {
-            std::fs::write(path, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
-            let _ = studio.update(Message::Loaded(Ok(Arc::new(
-                pointcloud_core::open(path, 100).unwrap(),
-            ))));
-        }
-        studio.active = Some(0);
-        let _ = studio.photo_editor_action(Action::Open);
-        let _ = studio.photo_editor_action(Action::Field(0, "Unsaved camera".into()));
-        let _ = studio.remove_clouds(vec![1]);
-        assert_eq!(studio.photo_editor.source.as_ref(), Some(&source));
-        assert_eq!(studio.photo_editor.fields[0], "Unsaved camera");
-
-        let _ = studio.remove_clouds(vec![0]);
-        assert!(studio.photo_editor.source.is_none());
-        assert!(studio.photo_editor.external.is_none());
-        assert!(studio.photo_editor.offset.is_none());
-        assert!(studio.photo_editor.fields.iter().all(String::is_empty));
-        let _ = studio.photo_editor_action(Action::Apply);
-        assert!(pointcloud_core::file_photos(&source)
-            .unwrap()
-            .photos
-            .is_empty());
-    }
-
-    #[test]
-    fn a_removed_import_header_also_closes_its_photo_editor() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("import.xyz");
-        std::fs::write(&source, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
-        let cloud = Arc::new(pointcloud_core::open(&source, 100).unwrap());
-        let mut studio = Studio::default();
-        let _ = studio.update(Message::Loaded(Ok(Arc::clone(&cloud))));
-        let _ = studio.photo_editor_action(Action::Open);
-        studio.remove_header_layer(&cloud);
-        assert!(studio.photo_editor.source.is_none());
-    }
-}
 #[derive(Debug, Clone)]
 pub enum Action {
     Open,
@@ -607,5 +458,155 @@ impl Studio {
             .padding([4, 8])
             .width(Fill)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native_api::{ApiCommand, ApiRequest};
+    fn send(studio: &mut Studio, value: serde_json::Value) -> serde_json::Value {
+        let (reply, receive) = std::sync::mpsc::channel();
+        let command: ApiCommand = serde_json::from_value(value).unwrap();
+        let _ = studio.handle_api(ApiRequest { command, reply });
+        receive.recv().unwrap()
+    }
+    #[test]
+    fn api_and_gui_photo_edits_persist_export_and_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("room.xyz");
+        std::fs::write(&source, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let panorama = dir.path().join("camera.png");
+        image::RgbImage::from_pixel(8, 4, image::Rgb([30, 80, 120]))
+            .save(&panorama)
+            .unwrap();
+        let mut studio = Studio::default();
+        let _ = studio.update(Message::Loaded(Ok(Arc::new(
+            pointcloud_core::open(&source, 100).unwrap(),
+        ))));
+        let added = send(
+            &mut studio,
+            serde_json::json!({"command":"add_panorama","path":panorama,"position":[1,1,1.6],"name":"Entry","heading":90}),
+        );
+        assert_eq!(added["ok"], true, "{added}");
+        let photos = pointcloud_core::file_photos(&source).unwrap();
+        assert_eq!(photos.photos.len(), 1);
+        assert!((photos.photos[0].axes[0][0] - 1.).abs() < 1e-9);
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        let _ = studio.update(Message::UndoDelete);
+        assert!(pointcloud_core::file_photos(&source)
+            .unwrap()
+            .photos
+            .is_empty());
+        let _ = studio.update(Message::RedoDelete);
+        assert_eq!(
+            pointcloud_core::file_photos(&source).unwrap().photos.len(),
+            1
+        );
+        let changed = send(
+            &mut studio,
+            serde_json::json!({"command":"edit_photo","index":0,"position":[2,3,4],"name":"Moved","heading":45,"pitch":10}),
+        );
+        assert_eq!(changed["ok"], true, "{changed}");
+        let photo = pointcloud_core::file_photos(&source)
+            .unwrap()
+            .photos
+            .remove(0);
+        assert_eq!(photo.position, [2., 3., 4.]);
+        assert_eq!(photo.name.as_deref(), Some("Moved"));
+        assert_eq!(
+            send(
+                &mut studio,
+                serde_json::json!({"command":"delete_photo","index":0})
+            )["ok"],
+            true
+        );
+        assert!(pointcloud_core::file_photos(&source)
+            .unwrap()
+            .photos
+            .is_empty());
+        let _ = studio.update(Message::UndoDelete);
+        assert_eq!(
+            pointcloud_core::file_photos(&source).unwrap().photos.len(),
+            1
+        );
+        let invalid = send(
+            &mut studio,
+            serde_json::json!({"command":"delete_photo","index":99}),
+        );
+        assert_eq!(invalid["ok"], false);
+        let _ = studio.photo_editor_action(Action::Open);
+        let _ = studio.photo_editor_action(Action::Edit(0));
+        let picture = crate::test_render::render(
+            studio.photo_editor_properties(),
+            &studio.ui_theme.iced(),
+            iced::Size::new(350., 650.),
+        );
+        if let Some(directory) = std::env::var_os("OPS_UI_REVIEW_DIR") {
+            let path = std::path::Path::new(&directory);
+            std::fs::create_dir_all(path).unwrap();
+            picture.save_png(&path.join("photo-editor.png"));
+        }
+        let output = dir.path().join("edited.e57");
+        crate::export_edited_where(
+            &studio.clouds[0].cloud,
+            &output,
+            pointcloud_core::ExportFormat::E57,
+            crate::CloudTransform::default(),
+            None,
+            3,
+            |_, _| true,
+        )
+        .unwrap();
+        let embedded = pointcloud_core::file_photos(&output).unwrap();
+        assert_eq!(embedded.photos[0].name.as_deref(), Some("Moved"));
+        assert_eq!(
+            pointcloud_core::read_file_photo(&output, &embedded.photos[0]).unwrap(),
+            std::fs::read(panorama).unwrap()
+        );
+    }
+
+    #[test]
+    fn closing_the_edited_scan_clears_its_photo_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut studio = Studio::default();
+        let source = dir.path().join("edited.xyz");
+        for path in [&source, &dir.path().join("other.xyz")] {
+            std::fs::write(path, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
+            let _ = studio.update(Message::Loaded(Ok(Arc::new(
+                pointcloud_core::open(path, 100).unwrap(),
+            ))));
+        }
+        studio.active = Some(0);
+        let _ = studio.photo_editor_action(Action::Open);
+        let _ = studio.photo_editor_action(Action::Field(0, "Unsaved camera".into()));
+        let _ = studio.remove_clouds(vec![1]);
+        assert_eq!(studio.photo_editor.source.as_ref(), Some(&source));
+        assert_eq!(studio.photo_editor.fields[0], "Unsaved camera");
+
+        let _ = studio.remove_clouds(vec![0]);
+        assert!(studio.photo_editor.source.is_none());
+        assert!(studio.photo_editor.external.is_none());
+        assert!(studio.photo_editor.offset.is_none());
+        assert!(studio.photo_editor.fields.iter().all(String::is_empty));
+        let _ = studio.photo_editor_action(Action::Apply);
+        assert!(pointcloud_core::file_photos(&source)
+            .unwrap()
+            .photos
+            .is_empty());
+    }
+
+    #[test]
+    fn a_removed_import_header_also_closes_its_photo_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("import.xyz");
+        std::fs::write(&source, "0 0 0\n2 0 0\n0 2 0\n").unwrap();
+        let cloud = Arc::new(pointcloud_core::open(&source, 100).unwrap());
+        let mut studio = Studio::default();
+        let _ = studio.update(Message::Loaded(Ok(Arc::clone(&cloud))));
+        let _ = studio.photo_editor_action(Action::Open);
+        studio.remove_header_layer(&cloud);
+        assert!(studio.photo_editor.source.is_none());
     }
 }
