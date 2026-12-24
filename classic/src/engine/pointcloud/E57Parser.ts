@@ -15,6 +15,7 @@
  *   - CRC checksums are not validated (for speed)
  */
 
+import { compactE57Points } from './e57Points.ts';
 import { decodeField, numericField, type NumericField } from './e57Numeric.ts';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 
@@ -306,17 +307,6 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     throw new Error('No point cloud data found in E57 file.');
   }
 
-  // Count total points and determine stride for sampling
-  const totalPoints = scans.reduce((sum, s) => sum + s.pointCount, 0);
-  const maxPoints = 1_000_000;
-  const stride = totalPoints > maxPoints ? Math.ceil(totalPoints / maxPoints) : 1;
-  const estimatedCount = Math.ceil(totalPoints / stride);
-
-  const positions = new Float32Array(estimatedCount * 3);
-  const colors = new Float32Array(estimatedCount * 3);
-  const intensities = new Float32Array(estimatedCount);
-  const classifications = new Float32Array(estimatedCount);
-
   // Track bounds for centering
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -325,62 +315,19 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
   let outIdx = 0;
 
   // First pass: decode all scans and find bounds
-  interface DecodedScan {
-    xs: Float64Array;
-    ys: Float64Array;
-    zs: Float64Array;
-    rs?: Float64Array;
-    gs?: Float64Array;
-    bs?: Float64Array;
-    ints?: Float64Array;
-    count: number;
-  }
-  const decodedScans: DecodedScan[] = [];
-
+  const decodedScans = [];
   for (const scan of scans) {
     const fields = decodeBinarySection(buffer, scan, header.pageSize);
-
-    // Determine coordinate system
-    const hasCartesian = fields.has('cartesianX') && fields.has('cartesianY') && fields.has('cartesianZ');
-    const hasSpherical = fields.has('sphericalRange') && fields.has('sphericalAzimuth') && fields.has('sphericalElevation');
-
-    if (!hasCartesian && !hasSpherical) {
-      continue; // Skip scan without coordinates
-    }
-
-    let xs: Float64Array;
-    let ys: Float64Array;
-    let zs: Float64Array;
-
-    if (hasCartesian) {
-      xs = fields.get('cartesianX')!;
-      ys = fields.get('cartesianY')!;
-      zs = fields.get('cartesianZ')!;
-    } else {
-      // Convert spherical to cartesian
-      const range = fields.get('sphericalRange')!;
-      const azimuth = fields.get('sphericalAzimuth')!;
-      const elevation = fields.get('sphericalElevation')!;
-      xs = new Float64Array(scan.pointCount);
-      ys = new Float64Array(scan.pointCount);
-      zs = new Float64Array(scan.pointCount);
-      for (let i = 0; i < scan.pointCount; i++) {
-        const r = range[i];
-        const az = azimuth[i];
-        const el = elevation[i];
-        const cosEl = Math.cos(el);
-        xs[i] = r * cosEl * Math.cos(az);
-        ys[i] = r * cosEl * Math.sin(az);
-        zs[i] = r * Math.sin(el);
-      }
-    }
+    const decoded = compactE57Points(fields, scan.pointCount);
+    if (!decoded || !decoded.count) continue;
+    const { xs, ys, zs, count } = decoded;
 
     // Apply pose transform
     if (scan.rotation || scan.translation) {
       const [w, qx, qy, qz] = scan.rotation || [1, 0, 0, 0];
       const [tx, ty, tz] = scan.translation || [0, 0, 0];
 
-      for (let i = 0; i < scan.pointCount; i++) {
+      for (let i = 0; i < count; i++) {
         const [rx, ry, rz] = rotateByQuaternion(xs[i], ys[i], zs[i], w, qx, qy, qz);
         xs[i] = rx + tx;
         ys[i] = ry + ty;
@@ -389,7 +336,7 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     }
 
     // Update bounds
-    for (let i = 0; i < scan.pointCount; i++) {
+    for (let i = 0; i < count; i++) {
       if (xs[i] < minX) minX = xs[i];
       if (xs[i] > maxX) maxX = xs[i];
       if (ys[i] < minY) minY = ys[i];
@@ -398,27 +345,25 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
       if (zs[i] > maxZ) maxZ = zs[i];
     }
 
-    const rs = fields.get('colorRed');
-    const gs = fields.get('colorGreen');
-    const bs = fields.get('colorBlue');
-    const ints = fields.get('intensity');
-
-    if (rs && gs && bs) hasColor = true;
-    if (ints) hasIntensity = true;
-
-    decodedScans.push({
-      xs, ys, zs,
-      rs: rs || undefined,
-      gs: gs || undefined,
-      bs: bs || undefined,
-      ints: ints || undefined,
-      count: scan.pointCount,
-    });
+    if (decoded.rs && decoded.gs && decoded.bs) hasColor = true;
+    if (decoded.ints) hasIntensity = true;
+    decodedScans.push(decoded);
   }
 
   if (decodedScans.length === 0) {
     throw new Error('No valid point data found in E57 file.');
   }
+
+  // Count total points and determine stride for sampling
+  const totalPoints = decodedScans.reduce((sum, scan) => sum + scan.count, 0);
+  const maxPoints = 1_000_000;
+  const stride = totalPoints > maxPoints ? Math.ceil(totalPoints / maxPoints) : 1;
+  const estimatedCount = Math.ceil(totalPoints / stride);
+
+  const positions = new Float32Array(estimatedCount * 3);
+  const colors = new Float32Array(estimatedCount * 3);
+  const intensities = new Float32Array(estimatedCount);
+  const classifications = new Float32Array(estimatedCount);
 
   // Center of bounds
   const cx = (minX + maxX) / 2;
@@ -429,7 +374,7 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
   let globalIdx = 0;
   for (const ds of decodedScans) {
     for (let i = 0; i < ds.count; i++) {
-      if (globalIdx % stride === 0 && outIdx < estimatedCount) {
+      if (globalIdx % stride === 0) {
         const x = ds.xs[i] - cx;
         const y = ds.ys[i] - cy;
         const z = ds.zs[i] - cz;
@@ -477,12 +422,6 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
     }
   }
 
-  // Trim arrays
-  const finalPositions = outIdx < estimatedCount ? positions.slice(0, outIdx * 3) : positions;
-  const finalColors = outIdx < estimatedCount ? colors.slice(0, outIdx * 3) : colors;
-  const finalIntensities = outIdx < estimatedCount ? intensities.slice(0, outIdx) : intensities;
-  const finalClassifications = outIdx < estimatedCount ? classifications.slice(0, outIdx) : classifications;
-
   // Create a synthetic LAS-compatible header
   const lasHeader: LASHeader = {
     signature: 'E57',
@@ -501,10 +440,10 @@ export function parseE57(buffer: ArrayBuffer): ParsedPointcloud {
 
   return {
     header: lasHeader,
-    positions: finalPositions,
-    colors: finalColors,
-    intensities: finalIntensities,
-    classifications: finalClassifications,
+    positions,
+    colors,
+    intensities,
+    classifications,
     center: [cx, cy, cz],
     hasColor,
     hasIntensity,
