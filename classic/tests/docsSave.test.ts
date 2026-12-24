@@ -117,3 +117,10 @@ test('Docs changes only the named coordinate when Classic CSV fields are reorder
   const bytes = await editedTextCloudBytes(file, scan);
   assert.equal(new TextDecoder().decode(bytes), header + '226;20;1;+155001.123456789;5;0.25;9;13\r\n');
 });
+
+test('incomplete or nonnumeric Classic CSV rows are rejected', () => {
+  const header = 'x,y,z,r,g,b,intensity,classification\n';
+  for (const row of ['1,2,3,4,,6,0.5,2', '1,2,3,4,5,blue,0.5,2']) {
+    assert.throws(() => parseXYZ(new TextEncoder().encode(header + row).buffer), /numeric column header/);
+  }
+});

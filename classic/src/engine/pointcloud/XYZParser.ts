@@ -29,14 +29,21 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const intensities = new Float32Array(estimatedCount);
   const classifications = new Float32Array(estimatedCount);
 
+  function readRow(line: string): string[] {
+    const fields = line.trim().split(delimiter);
+    if (classicCsv && (fields.length !== numCols || fields.some(field => !Number.isFinite(Number(field))))) {
+      throw new Error('Classic CSV row does not match the numeric column header.');
+    }
+    return fields;
+  }
+
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
   // First pass: bounds (sample)
   const sampleStep = Math.max(1, Math.floor(totalLines / 10000));
   for (let i = 0; i < lines.length; i += sampleStep) {
-    const parts = lines[i].trim().split(delimiter);
-    if (classicCsv && parts.length !== numCols) throw new Error('Classic CSV row does not match the column header.');
+    const parts = readRow(lines[i]);
     if (parts.length < 3) continue;
     const x = parseFloat(parts[axes[0]]);
     const y = parseFloat(parts[axes[1]]);
@@ -54,8 +61,7 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   let outIdx = 0;
 
   for (let i = 0; i < lines.length; i += stride) {
-    const parts = lines[i].trim().split(delimiter);
-    if (classicCsv && parts.length !== numCols) throw new Error('Classic CSV row does not match the column header.');
+    const parts = readRow(lines[i]);
     if (parts.length < 3) continue;
 
     const x = parseFloat(parts[axes[0]]);
