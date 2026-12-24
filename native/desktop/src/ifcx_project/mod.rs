@@ -839,6 +839,7 @@ impl Studio {
         self.section_min_percent = [0.0; 3];
         self.section_max_percent = [100.0; 3];
         self.section_reference_bounds = None;
+        self.section_exact_bounds = None;
         if let Some(section) = section {
             // The scans currently visible can be smaller than the saved box.
             if self.place_section(section.oriented()) {

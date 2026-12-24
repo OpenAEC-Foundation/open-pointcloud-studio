@@ -786,8 +786,11 @@ fn a_new_workspace_leaves_the_project() {
     fill(&mut studio, &desk);
     save(&mut studio, &desk.project()).unwrap();
     let text = desk.text();
+    let bounds = crate::combined_bounds(&studio.clouds).unwrap();
+    studio.set_axis_aligned_section(bounds, bounds);
     let _ = studio.file_action(crate::file_view::FileAction::NewWorkspace);
     assert!(studio.project.open.is_none() && studio.clouds.is_empty());
+    assert!(studio.section_exact_bounds.is_none());
     assert_eq!(desk.text(), text);
 }
 
