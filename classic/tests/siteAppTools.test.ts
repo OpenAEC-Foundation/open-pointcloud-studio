@@ -327,3 +327,24 @@ test('filtering class zero keeps layers without classification and accepts the f
   for (const code of [-1, 256, 2.5]) await assert.rejects(app.run('pointcloud_set_class_visible', { code, visible: false }));
   assert.equal((await app.run('pointcloud_hoogte', {x: 155005, y: 463005, straal: 0.1}) as {aantal: number}).aantal, 2);
 });
+
+test('desktop camera presets preserve the chosen orbit point and distance', async () => {
+  const { app } = setup();
+  const doel = { x: 155002, y: 463003, z: -1 }, positie = { x: 155005, y: 462999, z: 11 };
+  await app.run('pointcloud_camera', { doel, positie });
+  const scene = async () => (await app.run('pointcloud_stand') as {camera: {positie: typeof positie; doel: typeof doel}}).camera;
+  for (const [preset, axis] of Object.entries({
+    top: [0, 0, 1], bottom: [0, 0, -1], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0],
+    isometric: [Math.cos(-0.8) * Math.cos(0.6), Math.sin(-0.8) * Math.cos(0.6), Math.sin(0.6)],
+  })) {
+    assert.deepEqual(await app.run('pointcloud_camera', {preset}), {ok: true, view: preset.toUpperCase()});
+    const result = await scene();
+    assert.deepEqual(result.doel, doel);
+    for (const [i, k] of (['x','y','z'] as const).entries()) assert.ok(Math.abs(result.positie[k] - doel[k] - axis[i] * 13) <= 0.001);
+  }
+  const last = await scene();
+  for (const args of [{ preset: 'sideways' }, { preset: 'top', aanzicht: 'boven' }, { preset: 'top', positie, doel }]) {
+    await assert.rejects(app.run('pointcloud_camera', args), /ongeldige_argumenten/);
+    assert.deepEqual(await scene(), last);
+  }
+});

@@ -10,6 +10,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "preset": {
+          "type": "string",
+          "enum": ["top", "bottom", "front", "back", "left", "right", "isometric"],
+          "description": "Desktopaanzicht. Behoudt draaipunt en zoom. Gebruik preset als enige argument."
+        },
         "aanzicht": {
           "type": "string",
           "enum": ["passend", "boven", "onder", "voor", "achter", "links", "rechts", "iso"]

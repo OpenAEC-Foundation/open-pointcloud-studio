@@ -81,6 +81,12 @@ function check(value: unknown, schema: Schema, path: string): void {
   } else if (typeof value !== 'boolean') fail('moet true of false zijn');
 }
 
+// World-space yaw and elevation used by the desktop CameraPreset actions.
+const presetAngles: Record<string, [number, number]> = {
+  top: [-Math.PI / 2, Math.PI / 2], bottom: [-Math.PI / 2, -Math.PI / 2],
+  front: [-Math.PI / 2, 0], back: [Math.PI / 2, 0], left: [Math.PI, 0], right: [0, 0],
+  isometric: [-0.8, 0.6],
+};
 const modes: Record<string, PointcloudColorMode> = { rgb: 'rgb', intensiteit: 'intensity', hoogte: 'elevation', classificatie: 'classification' };
 const modeNames: Record<PointcloudColorMode, string> = { rgb: 'rgb', intensity: 'intensiteit', elevation: 'hoogte', classification: 'classificatie' };
 const definitions = toolCatalogue as SiteAppToolDefinition[];
@@ -203,8 +209,21 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
     return { min: { x: clamp(a.x), y: clamp(b.y), z: clamp(a.z) }, max: { x: clamp(b.x), y: clamp(a.y), z: clamp(b.z) } };
   };
 
-  const camera = (args: { aanzicht?: string; positie?: World; doel?: World }) => {
-    if (!host.camera()) throw new Error('geen_beeld: de 3D-weergave is er niet');
+  const camera = (args: { preset?: string; aanzicht?: string; positie?: World; doel?: World }) => {
+    const current = host.camera();
+    if (!current) throw new Error('geen_beeld: de 3D-weergave is er niet');
+    if (args.preset) {
+      if (args.aanzicht || args.positie || args.doel) throw new Error('ongeldige_argumenten: gebruik preset als enige argument');
+      const [x, y, z] = current.target;
+      const distance = Math.hypot(current.position[0] - x, current.position[1] - y, current.position[2] - z);
+      if (!distance) throw new Error('ongeldige_camera: camerapositie en draaipunt vallen samen');
+      const [yaw, elevation] = presetAngles[args.preset];
+      // OrbitControls needs a horizontal direction even at a pole to keep the roll stable.
+      const pitch = Math.max(-Math.PI / 2 + 1e-6, Math.min(Math.PI / 2 - 1e-6, elevation));
+      const horizontal = distance * Math.cos(pitch);
+      host.setCamera([x + horizontal * Math.cos(yaw), y + distance * Math.sin(pitch), z - horizontal * Math.sin(yaw)], current.target);
+      return { ok: true, view: args.preset.toUpperCase() };
+    }
     const center = reference();
     if (args.positie || args.doel) {
       if (!args.positie || !args.doel) throw new Error('ongeldige_argumenten: positie en doel horen samen');
