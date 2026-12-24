@@ -11,13 +11,13 @@ interface PLYProperty {
   type: string;
 }
 
-function typeSize(t: string): number {
+export function plyScalarSize(t: string): number {
   switch (t) {
     case 'char': case 'int8': case 'uchar': case 'uint8': return 1;
     case 'short': case 'int16': case 'ushort': case 'uint16': return 2;
     case 'int': case 'int32': case 'uint': case 'uint32': case 'float': case 'float32': return 4;
     case 'double': case 'float64': return 8;
-    default: return 4;
+    default: return 0;
   }
 }
 
@@ -177,12 +177,12 @@ export function parsePLY(buffer: ArrayBuffer): ParsedPointcloud {
     throw new Error(`Unsupported PLY format: ${format}. Only ascii and binary_little_endian are supported.`);
   }
 
-  const recordSize = properties.reduce((sum, p) => sum + typeSize(p.type), 0);
+  const recordSize = properties.reduce((sum, p) => sum + (plyScalarSize(p.type) || 4), 0);
   const propOffsets: number[] = [];
   let off = 0;
   for (const p of properties) {
     propOffsets.push(off);
-    off += typeSize(p.type);
+    off += (plyScalarSize(p.type) || 4);
   }
 
   const dataView = new DataView(buffer, headerEnd);
@@ -270,3 +270,5 @@ function buildResult(
     hasClassification: false,
   };
 }
+
+export { readTyped as readPlyScalar };

@@ -30,3 +30,33 @@ test('Docs refuses PLY copies that would discard geometric edits, topology or un
   incomplete.header.numberOfPoints = 2;
   await assert.rejects(editedTextCloudBytes(file, incomplete));
 });
+
+test('binary PLY Docs edits copy complete source records, including unrendered floating point bit patterns', async () => {
+  const binaryHeader = header.map(line => line.replace('format ascii', 'format binary_little_endian'));
+  const encodeHeader = (lines: string[]) => new TextEncoder().encode(lines.join('\r\n') + '\r\n');
+  const records = Array.from({ length: 4 }, (_, i) => {
+    const bytes = new Uint8Array(29);
+    const view = new DataView(bytes.buffer);
+    view.setUint8(0, i);
+    view.setFloat64(1, i + 2, true);
+    view.setFloat64(9, 155000.123456789 + i, true);
+    view.setFloat64(17, 463000.987654321 + i, true);
+    view.setUint32(25, 0x7fc00000 + i, true);
+    return bytes;
+  });
+  const file = new File([encodeHeader(binaryHeader), ...records], 'survey.ply');
+  const subset = pointSubset(parsePLY(await file.arrayBuffer()), Uint32Array.of(3, 1));
+  const result = await editedTextCloudBytes(file, subset);
+  const expectedHeader = encodeHeader(binaryHeader.map(line => line.replace('vertex 4', 'vertex 2')));
+  assert.deepEqual(result, new Uint8Array(await new Blob([expectedHeader, records[3], records[1]]).arrayBuffer()));
+  assert.equal(parsePLY(Uint8Array.from(result).buffer).header.numberOfPoints, 2);
+
+  const truncated = new File([file.slice(0, -1)], file.name);
+  await assert.rejects(editedTextCloudBytes(truncated, subset));
+  const extra = new File([file, 'x'], file.name);
+  await assert.rejects(editedTextCloudBytes(extra, subset));
+  const unknown = new File([encodeHeader(binaryHeader.map(line => line.replace('float confidence', 'custom confidence'))), ...records], file.name);
+  await assert.rejects(editedTextCloudBytes(unknown, subset));
+  subset.positions[0] += 1;
+  await assert.rejects(editedTextCloudBytes(file, subset));
+});
