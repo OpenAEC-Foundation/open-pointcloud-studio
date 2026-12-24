@@ -36,6 +36,7 @@ export interface PointcloudHost {
   setVisibleClassifications(codes: number[]): void;
   setVisible(id: string, visible: boolean): void;
   setActive(id: string): void;
+  clearSelection(): void;
   setClipBox(box: PointcloudClipBox | null): void;
   /** Camera in scene coordinates; null without a viewer. */
   camera(): { position: Vec3; target: Vec3; fov: number } | null;
@@ -402,6 +403,14 @@ export function createSiteAppTools(host: PointcloudHost): SiteAppTools {
   };
 
   const handlers: Record<string, (args: never) => unknown> = {
+    pointcloud_clear_selection: () => {
+      host.clearSelection();
+      return { ok: true, selected_points: 0 };
+    },
+    pointcloud_clear_section: () => {
+      host.setClipBox(null);
+      return { ok: true };
+    },
     pointcloud_set_class_visible: setClassVisible,
     pointcloud_set_active: setActive, pointcloud_set_visible: setVisible,
     pointcloud_set_color: setColor, pointcloud_set_point_size: setPointSize,

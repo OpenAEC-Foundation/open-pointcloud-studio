@@ -16,6 +16,7 @@ export function createPointcloudHost(): PointcloudHost {
     setPointSize: size => store().setPointcloudPointSize(size),
     setVisible: (id, visible) => store().setPointcloudVisible(id, visible),
     setActive: id => store().setActivePointcloudId(id),
+    clearSelection: () => store().clearSelection(),
     setClipBox: box => store().setClipBox(box),
     camera() {
       const viewer = getViewer();

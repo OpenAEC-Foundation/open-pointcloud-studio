@@ -25,6 +25,7 @@ function setup(withViewer = true, sample?: CloudData) {
     pointclouds: [entry('a', 'terrein.xyz', { totalPoints: data.get('a')!.positions.length / 3 }), entry('b', 'laden.las', { indexingProgress: 0.4, indexingPhase: 'Parsing' })],
     activePointcloudId: 'a' as string | null, pointcloudColorMode: 'rgb' as PointcloudColorMode, pointcloudPointSize: 2, edlEnabled: true,
     visibleClassifications: Array.from({length: 256}, (_, i) => i),
+    selectedPointIndices: {} as Record<string, number[]>,
     clipBox: null as PointcloudClipBox | null,
   };
   let cam = withViewer ? { position: [0, 50, 100] as Vec3, target: [0, 0, 0] as Vec3, fov: 60 } : null;
@@ -36,6 +37,7 @@ function setup(withViewer = true, sample?: CloudData) {
     setVisible: (id, visible) => { state.pointclouds.find(pc => pc.id === id)!.visible = visible; },
     setActive: id => { state.activePointcloudId = id; },
     setVisibleClassifications: codes => { state.visibleClassifications = codes; },
+    clearSelection: () => { state.selectedPointIndices = {}; },
     setClipBox: box => { state.clipBox = box; },
     camera: () => cam,
     setCamera: (position, target) => { if (!cam) return false; cam = { ...cam, position, target }; return true; },
@@ -359,5 +361,27 @@ test('desktop camera presets preserve the chosen orbit point and distance', asyn
   for (const args of [{ preset: 'sideways' }, { preset: 'top', aanzicht: 'boven' }, { preset: 'top', positie, doel }]) {
     await assert.rejects(app.run('pointcloud_camera', args), /ongeldige_argumenten/);
     assert.deepEqual(await scene(), last);
+  }
+});
+
+test('desktop clear commands reset only the requested state and work when it is already empty', async () => {
+  const { app, state } = setup(false);
+  await app.run('pointcloud_doorsnede', { soort: 'box', min: { x: 1, y: 1, z: 1 }, max: { x: 2, y: 2, z: 2 } });
+  const box = state.clipBox;
+  state.selectedPointIndices = { a: [0, 3], b: [1] };
+  await assert.rejects(app.run('pointcloud_clear_selection', { index: 0 }), /ongeldige_argumenten/);
+  assert.deepEqual(state.selectedPointIndices, { a: [0, 3], b: [1] });
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await app.run('pointcloud_clear_selection'), { ok: true, selected_points: 0 });
+    assert.deepEqual(state.selectedPointIndices, {});
+    assert.deepEqual(state.clipBox, box);
+  }
+  state.selectedPointIndices = { a: [0] };
+  await assert.rejects(app.run('pointcloud_clear_section', { enabled: false }), /ongeldige_argumenten/);
+  assert.deepEqual(state.clipBox, box);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await app.run('pointcloud_clear_section'), { ok: true });
+    assert.equal(state.clipBox, null);
+    assert.deepEqual(state.selectedPointIndices, { a: [0] });
   }
 });
