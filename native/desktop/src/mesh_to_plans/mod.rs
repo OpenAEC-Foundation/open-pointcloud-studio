@@ -22,6 +22,7 @@ use crate::i18n::{key, tr, tr_args};
 use crate::ui_style;
 use crate::{drawing_view, ui_theme, Message, Studio};
 
+mod ifcx;
 mod pipeline;
 mod prepare;
 mod project;
@@ -320,6 +321,8 @@ pub enum WizardAction {
     Prepare(PrepareAction),
     /// Write the project, if nothing changed since this revision was asked.
     Save(u64),
+    /// The checksums of the scans of that save are worked out.
+    SaveDigested(u64),
     /// Open the project of this file and go on with it.
     Resume(PathBuf),
 }
@@ -626,6 +629,12 @@ impl Studio {
             WizardAction::Save(revision) => {
                 let wizard = &self.mesh_to_plans;
                 if revision == wizard.save_revision && wizard.save_waiting {
+                    return self.save_project_once_digested();
+                }
+            }
+            WizardAction::SaveDigested(revision) => {
+                let wizard = &self.mesh_to_plans;
+                if revision == wizard.save_revision && wizard.save_waiting {
                     return self.save_project_now();
                 }
             }
@@ -838,6 +847,31 @@ impl Studio {
             );
         }
         Some(project)
+    }
+
+    /// Write the project now, unless large scans still need their checksum:
+    /// those are read on a worker thread first, so that the window stays
+    /// free.
+    fn save_project_once_digested(&mut self) -> Task<Message> {
+        let pending = self
+            .project_folder()
+            .zip(self.project_snapshot())
+            .map(|(folder, project)| {
+                project::undigested(&project::project_file(&folder), &project.sources)
+            })
+            .unwrap_or_default();
+        let bytes: u64 = pending.iter().map(|source| source.file_len).sum();
+        if bytes <= project::DIGEST_AT_ONCE {
+            return self.save_project_now();
+        }
+        let revision = self.mesh_to_plans.save_revision;
+        Task::perform(
+            async move {
+                let _ = tokio::task::spawn_blocking(move || ifcx::digest_all(&pending)).await;
+                revision
+            },
+            |revision| Message::MeshToPlans(WizardAction::SaveDigested(revision)),
+        )
     }
 
     /// Write the project now, to its file or, the first time, to the

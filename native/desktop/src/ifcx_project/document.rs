@@ -33,10 +33,10 @@ const SCHEMA_RELEASES: &str =
 /// file carries those it uses.
 const DEFINITIONS: &str = include_str!("../../../assets/ifcx/open-pointcloud-studio.ifcx");
 
-const LABEL: &str = "openaec::label";
-const TRANSFORM: &str = "usd::xformop";
+pub(crate) const LABEL: &str = "openaec::label";
+pub(crate) const TRANSFORM: &str = "usd::xformop";
 const VISIBILITY: &str = "usd::usdgeom::visibility";
-const SCAN: &str = "openaec::pointcloud::scan";
+pub(crate) const SCAN: &str = "openaec::pointcloud::scan";
 const VIEW: &str = "openaec::pointcloud::view";
 const DRAWING: &str = "openaec::pointcloud::drawing";
 const SHEET: &str = "openaec::pointcloud::sheet";
@@ -76,11 +76,11 @@ fn none<T>(value: &Option<T>) -> bool {
 
 /// Degrees as radians. The tenth decimal of a degree is far below what a
 /// scan can show, and rounding there lets the same turn come back.
-fn radians(degrees: f64) -> f64 {
+pub(crate) fn radians(degrees: f64) -> f64 {
     round(degrees).to_radians()
 }
 
-fn degrees(radians: f64) -> f64 {
+pub(crate) fn degrees(radians: f64) -> f64 {
     round(radians.to_degrees())
 }
 
@@ -92,13 +92,13 @@ fn flag(value: bool) -> Option<bool> {
     value.then_some(true)
 }
 
-fn time(seconds: u64) -> Option<String> {
+pub(crate) fn time(seconds: u64) -> Option<String> {
     (seconds > 0).then(|| crate::bcf::timestamp(seconds))
 }
 
 /// The seconds since 1970 of a moment in UTC as this application writes it;
 /// zero, as for a view of before times were kept, for another notation.
-fn seconds(value: Option<&String>) -> u64 {
+pub(crate) fn seconds(value: Option<&String>) -> u64 {
     let Some(value) = value else { return 0 };
     let part = |from: usize, to: usize| value.get(from..to).and_then(|part| part.parse().ok());
     let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
@@ -780,7 +780,7 @@ impl SheetData {
 }
 
 /// A value of the application as the file has it. All of them can be written.
-fn value(data: impl Serialize) -> Value {
+pub(crate) fn value(data: impl Serialize) -> Value {
     serde_json::to_value(data).unwrap_or_default()
 }
 
@@ -924,20 +924,7 @@ impl Document {
             }
             nodes.insert(0, root);
         }
-        let definitions: Value =
-            serde_json::from_str(DEFINITIONS).map_err(|error| error.to_string())?;
-        let used: Map<String, Value> = definitions["schemas"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(name, _)| {
-                nodes
-                    .iter()
-                    .any(|node| node["attributes"].get(name.as_str()).is_some())
-            })
-            .map(|(name, definition)| (name.clone(), definition.clone()))
-            .collect();
-        Ok(json!({"header": header, "imports": imports, "schemas": used, "data": nodes}))
+        file(header, imports, nodes)
     }
 
     /// The project in the text of a file in `folder`. What another tool
@@ -1041,6 +1028,25 @@ impl Document {
     }
 }
 
+/// A file of these nodes, with the definitions of this application that
+/// they use.
+pub(crate) fn file(header: &Value, imports: &Value, nodes: Vec<Value>) -> Result<Value, String> {
+    let definitions: Value =
+        serde_json::from_str(DEFINITIONS).map_err(|error| error.to_string())?;
+    let used: Map<String, Value> = definitions["schemas"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| {
+            nodes
+                .iter()
+                .any(|node| node["attributes"].get(name.as_str()).is_some())
+        })
+        .map(|(name, definition)| (name.clone(), definition.clone()))
+        .collect();
+    Ok(json!({"header": header, "imports": imports, "schemas": used, "data": nodes}))
+}
+
 /// A new file: its header and the shared schema it follows.
 pub fn new_header(timestamp: &str) -> Value {
     json!({
@@ -1071,14 +1077,14 @@ pub fn schema_version(imports: &Value) -> Option<String> {
 
 /// A node as IFCX puts it together from every place that names its path: the
 /// last value of a name counts, and null takes it away.
-struct Node {
-    path: String,
-    attributes: Map<String, Value>,
-    children: BTreeMap<String, String>,
+pub(crate) struct Node {
+    pub(crate) path: String,
+    pub(crate) attributes: Map<String, Value>,
+    pub(crate) children: BTreeMap<String, String>,
 }
 
 impl Node {
-    fn get<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
         self.attributes
             .get(name)
             .map(|value| {
@@ -1089,7 +1095,7 @@ impl Node {
     }
 
     /// The name of the object, or what it is when the file has no name.
-    fn label(&self, kind: &str) -> String {
+    pub(crate) fn label(&self, kind: &str) -> String {
         self.attributes
             .get(LABEL)
             .and_then(Value::as_str)
@@ -1144,7 +1150,7 @@ impl Node {
 
 /// The move and scale in a matrix with the translation in its last row, when
 /// it does nothing else.
-fn placement(matrix: [[f64; 4]; 4]) -> Option<CloudTransform> {
+pub(crate) fn placement(matrix: [[f64; 4]; 4]) -> Option<CloudTransform> {
     let straight = (0..4).all(|row| {
         (0..4).all(|column| row == column || (row == 3 && column < 3) || matrix[row][column] == 0.0)
     });
@@ -1157,7 +1163,7 @@ fn placement(matrix: [[f64; 4]; 4]) -> Option<CloudTransform> {
 }
 
 /// The nodes by path, in the order of the file.
-fn compose(data: &[Value]) -> Result<Vec<Node>, String> {
+pub(crate) fn compose(data: &[Value]) -> Result<Vec<Node>, String> {
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut nodes: Vec<Node> = Vec::new();
     for part in data {

@@ -1,10 +1,12 @@
 //! The project of Pointcloud to Drawing: a folder the user chooses, by default
-//! `Documents\OPS Pointcloud to Drawing\<name>`, with `project.ops-m2p.json` in it
-//! and what the steps write beside it. The file keeps the scans it was made
+//! `Documents\OPS Pointcloud to Drawing\<name>`, with `project.ifcx` in it and
+//! what the steps write beside it. The file keeps the scans it was made
 //! from, the frame of the building, its datum, its boxes, the settings, the
 //! state of every step with the basis it was computed on, what the survey
-//! found and the levels. It is written whole to a temporary file that then
-//! takes the place of the old one, so that a crash never leaves half a file.
+//! found and the levels; `ifcx` tells how. A project of an earlier version
+//! is in `project.ops-m2p.json` and stays in that file. Either is written to
+//! a temporary file that then takes the place of the old one, so that a
+//! crash never leaves half a file.
 //!
 //! The basis of a step is a stable hash of what it was computed from: the
 //! scans with their size, time of change, transform, deleted points and
@@ -30,7 +32,12 @@ use crate::CloudEntry;
 pub(crate) const FORMAT: &str = "open-pointcloud-studio-mesh-to-plans";
 pub(crate) const VERSION: u32 = 1;
 /// The file of a project in its folder.
-pub(crate) const FILE_NAME: &str = "project.ops-m2p.json";
+pub(crate) const FILE_NAME: &str = "project.ifcx";
+/// The file of a project that an earlier version made.
+pub(crate) const LEGACY_FILE_NAME: &str = "project.ops-m2p.json";
+/// Scans up to this many bytes together get their checksum while the
+/// project is written; larger ones first get it on a worker thread.
+pub(crate) const DIGEST_AT_ONCE: u64 = 64 * 1024 * 1024;
 /// The folder in Documents that holds the projects by default.
 pub(crate) const PROJECTS_FOLDER: &str = "OPS Pointcloud to Drawing";
 /// How many projects the list of recent ones keeps.
@@ -471,9 +478,30 @@ pub(crate) fn folder_name(name: &str) -> String {
     }
 }
 
-/// The file of the project in a folder.
+/// The file of the project in a folder: the one an earlier version left
+/// there, or the IFCX file.
 pub(crate) fn project_file(folder: &Path) -> PathBuf {
-    folder.join(FILE_NAME)
+    let legacy = folder.join(LEGACY_FILE_NAME);
+    if legacy.exists() {
+        legacy
+    } else {
+        folder.join(FILE_NAME)
+    }
+}
+
+/// Whether a project file is an IFCX file.
+pub(crate) fn is_ifcx(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ifcx"))
+}
+
+/// The scans of a project in this file that still need their checksum.
+pub(crate) fn undigested(path: &Path, sources: &[SourceRef]) -> Vec<SourceRef> {
+    if is_ifcx(path) {
+        super::ifcx::undigested(sources)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The folder for a new project of this name in `root`: the one named after
@@ -493,8 +521,11 @@ pub(crate) fn free_folder(root: &Path, name: &str) -> PathBuf {
         .unwrap_or_else(|| root.join(base))
 }
 
-/// Write a project whole, through a temporary file in its folder.
+/// Write a project through a temporary file in its folder.
 pub(crate) fn save(path: &Path, project: &MeshToPlansProject) -> io::Result<()> {
+    if is_ifcx(path) {
+        return super::ifcx::save(path, project).map_err(io::Error::other);
+    }
     let directory = path
         .parent()
         .ok_or_else(|| io::Error::other("the project file has no folder"))?;
@@ -511,6 +542,9 @@ pub(crate) fn load(path: &Path) -> Result<MeshToPlansProject, String> {
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     if metadata.len() > MAX_FILE_BYTES {
         return Err("the file is too large for a project".into());
+    }
+    if is_ifcx(path) {
+        return super::ifcx::load(path);
     }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
@@ -585,7 +619,12 @@ pub(crate) fn read_recent(files: &[PathBuf]) -> Vec<RecentProject> {
     files
         .iter()
         .filter_map(|file| {
-            load(file)
+            let project = if is_ifcx(file) {
+                super::ifcx::peek(file)
+            } else {
+                load(file)
+            };
+            project
                 .ok()
                 .map(|project| RecentProject::of(file, &project))
         })
@@ -702,7 +741,7 @@ mod tests {
     #[test]
     fn a_project_goes_through_its_file_unchanged() {
         let directory = tempfile::tempdir().unwrap();
-        let file = project_file(&directory.path().join("Office"));
+        let file = directory.path().join("Office").join(LEGACY_FILE_NAME);
         let project = sample();
         save(&file, &project).unwrap();
         let read = load(&file).unwrap();
@@ -713,7 +752,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, [FILE_NAME]);
+        assert_eq!(names, [LEGACY_FILE_NAME]);
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"format\": \"open-pointcloud-studio-mesh-to-plans\""));
         assert_eq!(read.status(WizardStep::Prepare), StepStatus::Confirmed);
@@ -755,7 +794,7 @@ mod tests {
     #[test]
     fn what_is_no_project_or_too_new_is_refused() {
         let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join(FILE_NAME);
+        let file = directory.path().join(LEGACY_FILE_NAME);
         fs::write(&file, "{\"format\": \"something else\", \"version\": 1}").unwrap();
         assert_eq!(
             load(&file).unwrap_err(),
@@ -821,12 +860,12 @@ mod tests {
             free_folder(root, "Office: north"),
             root.join("Office_ north")
         );
-        save(&project_file(&root.join("Office")), &sample()).unwrap();
+        save(&root.join("Office").join(LEGACY_FILE_NAME), &sample()).unwrap();
         assert_eq!(free_folder(root, "Office"), root.join("Office 2"));
         // A folder without a project file is free.
         fs::create_dir_all(root.join("Office 2").join("survey")).unwrap();
         assert_eq!(free_folder(root, "Office"), root.join("Office 2"));
-        save(&project_file(&root.join("Office 2")), &sample()).unwrap();
+        save(&root.join("Office 2").join(LEGACY_FILE_NAME), &sample()).unwrap();
         assert_eq!(free_folder(root, "Office"), root.join("Office 3"));
     }
 
