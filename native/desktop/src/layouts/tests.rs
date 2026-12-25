@@ -548,6 +548,7 @@ fn the_status_bar_can_choose_a_style_before_opening_a_sheet() {
     let style = brand::SheetBrand {
         name: name.into(),
         frame: [30, 60, 90],
+        logo: None,
     };
     let _ = studio.update_layouts(LayoutAction::BrandFinished(Some(Ok(Some(style)))));
     assert_eq!(studio.layouts.brand_name(), name);
@@ -819,7 +820,7 @@ fn a_viewport_that_waits_says_why() {
         [100.0, 150.0],
         [60.0, 40.0],
     ));
-    let plot = plot::plot(&sheet, plot::INK, |_| {
+    let plot = plot::plot(&sheet, plot::Look::default(), |_| {
         Content::Waiting("Being made…".into())
     });
     assert!(plot.texts().any(|text| text == "Being made…"));
@@ -830,6 +831,51 @@ fn a_viewport_that_waits_says_why() {
         Some(sheet.viewports[0].id.clone())
     );
     assert!(plot.viewport_at([20.0, 20.0]).is_none());
+    // Without a company style the title block holds no picture.
+    let logos = |plot: &plot::Plot| -> Vec<[[f64; 2]; 2]> {
+        plot.marks()
+            .filter_map(|(mark, _)| match mark {
+                plot::Mark::Image { rect, key } if key == plot::LOGO_KEY => Some(*rect),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(logos(&plot).is_empty());
+    // A logo lies in the band of the project, in its own proportions.
+    for pixels in [[400, 100], [100, 400]] {
+        let look = plot::Look {
+            logo: Some(pixels),
+            ..plot::Look::default()
+        };
+        let plot = plot::plot(&sheet, look, |_| Content::Missing);
+        let [rect] = logos(&plot)[..] else {
+            panic!("one logo");
+        };
+        let [block_min, block_max] = sheet.title_block();
+        assert!(
+            rect[0][0] > block_min[0] && rect[1][0] < block_max[0],
+            "{rect:?}"
+        );
+        assert!(
+            rect[0][1] > block_min[1] + 20.5 && rect[1][1] < block_max[1],
+            "{rect:?}"
+        );
+        let ratio = (rect[1][0] - rect[0][0]) / (rect[1][1] - rect[0][1]);
+        let wanted = f64::from(pixels[0]) / f64::from(pixels[1]);
+        assert!((ratio - wanted).abs() < 1e-9, "{ratio}");
+        // The PDF holds the picture once.
+        let mut picture = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 1))
+            .write_to(
+                &mut std::io::Cursor::new(&mut picture),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let pictures = HashMap::from([(plot::LOGO_KEY.to_owned(), Arc::new(picture))]);
+        let bytes = pdf::pdf_bytes(&plot, &pictures, "Sheet").unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert_eq!(text.matches("/Subtype /Image").count(), 1);
+    }
     drop(studio);
 }
 

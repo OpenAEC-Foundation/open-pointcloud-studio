@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+- Drawing sheets show the logo of the active company style in their title block, on the paper and in the PDF.
+
 ## 2026.52.1 - 2026-12-24
 
 - Save your work as one IFCX project, with File > Save project or Ctrl+S: the open scans with their place and visibility, saved views and notes, drawings, sheets, the section box and the measurement. The points stay in the scan files, which the project finds from its own folder and checks before it opens. Open a project like a scan: with Import point cloud, by dropping it on the window or on the command line.

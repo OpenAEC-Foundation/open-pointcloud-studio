@@ -217,7 +217,7 @@ impl LayoutTool {
     pub(crate) fn load() -> Self {
         let mut tool = Self::with(model::load());
         if !crate::managed::enabled() {
-            tool.brand = brand::load(&openaec_huisstijl::default_root());
+            tool.set_brand(brand::load(&openaec_huisstijl::default_root()));
         }
         tool
     }
@@ -308,8 +308,32 @@ impl LayoutTool {
             .then_some(Message::Layouts(LayoutAction::ChooseBrandFolder))
     }
 
-    fn frame_color(&self) -> [u8; 3] {
-        self.brand.as_ref().map_or(plot::INK, |brand| brand.frame)
+    /// What the company style gives the sheets.
+    fn look(&self) -> plot::Look {
+        plot::Look {
+            frame: self.brand.as_ref().map_or(plot::INK, |brand| brand.frame),
+            logo: self
+                .images
+                .get(plot::LOGO_KEY)
+                .map(|picture| picture.pixels),
+        }
+    }
+
+    /// Take a company style, or none, with the picture of its logo.
+    fn set_brand(&mut self, brand: Option<brand::SheetBrand>) {
+        self.images.remove(plot::LOGO_KEY);
+        if let Some(logo) = brand.as_ref().and_then(|brand| brand.logo.as_ref()) {
+            self.images.insert(
+                plot::LOGO_KEY.into(),
+                Picture {
+                    handle: iced::widget::image::Handle::from_bytes(logo.png.as_ref().clone()),
+                    pixels: logo.pixels,
+                    png: Arc::clone(&logo.png),
+                    stamp: None,
+                },
+            );
+        }
+        self.brand = brand;
     }
 
     fn store(&self) -> Result<(), String> {
@@ -742,7 +766,7 @@ impl Studio {
                 self.layouts.brand_pending = false;
                 match result {
                     Some(Ok(brand)) => {
-                        self.layouts.brand = brand;
+                        self.layouts.set_brand(brand);
                         self.layouts.changed();
                     }
                     Some(Err(error)) => self.status = error,
@@ -1305,7 +1329,7 @@ impl Studio {
             }
         }
         let layout = self.layouts.layout(guid)?;
-        let plot = Arc::new(plot::plot(layout, self.layouts.frame_color(), |viewport| {
+        let plot = Arc::new(plot::plot(layout, self.layouts.look(), |viewport| {
             self.viewport_content(viewport)
         }));
         *self.layouts.plot.borrow_mut() = Some((guid.to_owned(), revision, Arc::clone(&plot)));
@@ -1322,7 +1346,7 @@ impl Studio {
             }
         }
         let layout = self.layouts.layout(guid)?;
-        let plot = Arc::new(plot::plot(layout, self.layouts.frame_color(), |viewport| {
+        let plot = Arc::new(plot::plot(layout, self.layouts.look(), |viewport| {
             self.viewport_content(viewport)
         }));
         *tool.plot.borrow_mut() = Some((guid.to_owned(), revision, Arc::clone(&plot)));
@@ -1615,8 +1639,14 @@ impl Studio {
                 let picture = self.layouts.images.get(&viewport.guid)?;
                 Some((viewport.guid.clone(), Arc::clone(&picture.png)))
             })
+            .chain(
+                self.layouts
+                    .images
+                    .get(plot::LOGO_KEY)
+                    .map(|picture| (plot::LOGO_KEY.to_owned(), Arc::clone(&picture.png))),
+            )
             .collect();
-        let plot = plot::plot(&layout, self.layouts.frame_color(), |viewport| {
+        let plot = plot::plot(&layout, self.layouts.look(), |viewport| {
             self.viewport_content(viewport)
         });
         let title = layout.caption();

@@ -84,7 +84,7 @@ pub(crate) fn pdf_bytes(
             continue;
         };
         let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-            .map_err(|error| format!("the picture of a 3D view could not be read: {error}"))?
+            .map_err(|error| format!("a picture of the sheet could not be read: {error}"))?
             .to_rgb8();
         let size = [decoded.width(), decoded.height()];
         images.push((
