@@ -2472,6 +2472,7 @@ mod tests {
             centroid_cache: None,
             selected_count_cache: Default::default(),
             mesh: None,
+            mesh_from_file: false,
             mesh_topology: None,
             mesh_visible: false,
             texture: None,

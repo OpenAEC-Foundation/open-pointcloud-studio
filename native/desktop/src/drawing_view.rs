@@ -866,6 +866,25 @@ impl DrawingViewTool {
         }
     }
 
+    /// Put other definitions in the place of those of Create 2D. A drawing
+    /// made from one that changed or went is made again when it is shown.
+    pub(crate) fn replace_saved(&mut self, saved: Vec<SavedDrawing>) {
+        let old = std::mem::replace(&mut self.saved, saved);
+        for drawing in old {
+            if self.saved.contains(&drawing) {
+                continue;
+            }
+            let guid = drawing.guid.as_str();
+            if let Some(scene) = self.made(guid).cloned() {
+                self.made
+                    .retain(|made| made.source.sheet_guid() != Some(guid));
+                self.drop_scene(&scene);
+            }
+            self.kept.forget(guid);
+            self.forget_look(&sheet_look_key(guid));
+        }
+    }
+
     /// Show a drawing that was shown before as it was left: zoomed and
     /// with its layers as they were, else as a new one.
     pub(crate) fn show_again(&mut self, scene: Arc<DrawScene>) {

@@ -432,7 +432,7 @@ jobs:
           foreach ($file in 'OpenCADStudio.exe', 'OpenCADStudio-LICENSE.txt', 'OpenCADStudio-NOTICE.txt') {
             if (-not (Test-Path "$target\$file")) { throw "$file was not installed" }
           }
-          foreach ($extension in 'e57', 'las', 'laz', 'ply', 'pcd', 'ptx', 'pts', 'xyz', 'rcp') {
+          foreach ($extension in 'e57', 'las', 'laz', 'ply', 'pcd', 'ptx', 'pts', 'xyz', 'rcp', 'ifcx') {
             $key = "HKCU:\Software\Classes\.$extension\OpenWithProgids"
             if ($null -eq (Get-ItemProperty -Path $key -Name 'OpenPointcloudStudio.Scan' -ErrorAction SilentlyContinue)) {
               throw "'Open with' is not registered for .$extension"
@@ -911,6 +911,18 @@ jobs:
           app="$RUNNER_TEMP/Applications/Open Pointcloud Studio.app"
           codesign --verify --strict --verbose=2 "$app"
           plutil -lint "$app/Contents/Info.plist"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          sample="$RUNNER_TEMP/Survey project.ifcx"
+          printf '{}\n' > "$sample"
+          swift - "$app" "$sample" <<'SWIFT'
+          import AppKit
+          let app = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+          let project = URL(fileURLWithPath: CommandLine.arguments[2])
+          let handlers = NSWorkspace.shared.urlsForApplications(toOpen: project)
+          guard handlers.contains(where: { $0.resolvingSymlinksInPath().path == app.path }) else {
+              fatalError("The installed application is missing from Open With for IFCX")
+          }
+          SWIFT
           test -f "$app/Contents/Resources/AppIcon.icns"
           test -f "$app/Contents/Resources/LICENSE-GPL-3.0.txt"
           test -f "$app/Contents/Resources/OpenCADStudio-LICENSE.txt"

@@ -572,6 +572,15 @@ fn picked_message(message: Message) -> Message {
 }
 
 impl Studio {
+    pub(crate) fn activate_measure(&mut self, mode: MeasureMode) {
+        self.measure.mode = Some(mode);
+        self.views.leave_tool();
+        self.box_select = false;
+        self.pick_mode = false;
+        self.pan_tool = false;
+        self.drag_rectangle = None;
+    }
+
     pub fn update_measure(&mut self, action: MeasureAction) -> Task<Message> {
         match action {
             MeasureAction::Toggle(mode) => {
@@ -580,12 +589,7 @@ impl Studio {
                 if stop {
                     self.status = "Measuring stopped".into();
                 } else {
-                    self.measure.mode = Some(mode);
-                    self.views.leave_tool();
-                    self.box_select = false;
-                    self.pick_mode = false;
-                    self.pan_tool = false;
-                    self.drag_rectangle = None;
+                    self.activate_measure(mode);
                     self.status = match mode {
                         MeasureMode::Distance => "Distance measuring active; click two points, Backspace removes the last point, Escape cancels".to_string(),
                         MeasureMode::Area => "Area measuring active; click points, Enter or a click on the first point finishes, Backspace removes the last point, Escape cancels".to_string(),

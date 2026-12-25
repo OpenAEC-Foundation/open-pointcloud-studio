@@ -176,6 +176,13 @@ impl SavedDrawing {
         self.sources.iter().any(|known| known == source)
     }
 
+    /// Whether every part of the drawing can be used as it is.
+    pub(crate) fn intact(&self) -> bool {
+        let mut annotations = self.annotations.clone();
+        crate::drawing_notes::repaired(&mut annotations);
+        self.valid() && annotations == self.annotations
+    }
+
     fn valid(&self) -> bool {
         let finite = |xyz: [f64; 3]| xyz.iter().all(|value| value.is_finite());
         camera_views::is_guid(&self.guid)

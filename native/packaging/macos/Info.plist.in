@@ -173,6 +173,25 @@
 				</array>
 			</dict>
 		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openaec.ifcx</string>
+			<key>UTTypeDescription</key>
+			<string>IFCX project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ifcx</string>
+				</array>
+				<key>public.mime-type</key>
+				<string>application/x-ifcx</string>
+			</dict>
+		</dict>
 	</array>
 
 	<key>CFBundleDocumentTypes</key>
@@ -195,6 +214,18 @@
 				<string>org.openaec.pointcloud.pts</string>
 				<string>org.openaec.pointcloud.rcp</string>
 				<string>public.polygon-file-format</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>IFCX project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.openaec.ifcx</string>
 			</array>
 		</dict>
 		<!-- Lets a folder of scans be dropped on the Dock icon without the

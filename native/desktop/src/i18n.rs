@@ -425,6 +425,7 @@ mod tests {
     const SOURCES: &[(&str, &str)] = &[
         ("main.rs", include_str!("main.rs")),
         ("online_copc.rs", include_str!("online_copc.rs")),
+        ("ifcx_project/mod.rs", include_str!("ifcx_project/mod.rs")),
         ("bag_panel.rs", include_str!("bag_panel.rs")),
         ("cad_viewer.rs", include_str!("cad_viewer.rs")),
         ("cli_help.rs", include_str!("cli_help.rs")),

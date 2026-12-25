@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-const NODE: &str = "open-pointcloud-studio-scans";
+pub(crate) const NODE: &str = "open-pointcloud-studio-scans";
 const SCAN: &str = "openaec::pointcloud::scan";
 
 #[derive(Serialize, Deserialize)]
@@ -23,7 +23,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn directory(project: &Path) -> io::Result<PathBuf> {
+pub(crate) fn directory(project: &Path) -> io::Result<PathBuf> {
     let parent = project.parent().unwrap_or(Path::new(""));
     fs::canonicalize(if parent.as_os_str().is_empty() {
         Path::new(".")
@@ -32,7 +32,7 @@ fn directory(project: &Path) -> io::Result<PathBuf> {
     })
 }
 
-fn digest(file: &Path) -> io::Result<String> {
+pub(crate) fn digest(file: &Path) -> io::Result<String> {
     if !file.is_file() || !super::project_open::is_scan_file(file) {
         return Err(invalid(format!("Expected a scan file: {}", file.display())));
     }
@@ -41,7 +41,7 @@ fn digest(file: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn check_relative(name: &str) -> io::Result<()> {
+pub(crate) fn check_relative(name: &str) -> io::Result<()> {
     if name.contains(['\\', ':']) || name.split('/').any(|s| matches!(s, "" | "." | "..")) {
         return Err(invalid(format!(
             "Expected a portable project-relative scan path: {name}"

@@ -12,6 +12,6 @@ Terminal=false
 Categories=Graphics;3DGraphics;Engineering;
 Keywords=point cloud;laser scan;lidar;LAS;LAZ;E57;PLY;
 Keywords[nl]=puntenwolk;laserscan;lidar;LAS;LAZ;E57;PLY;
-MimeType=model/e57;application/vnd.las;application/vnd.laszip;application/x-ply;application/x-pcd;application/x-ptx;application/x-pts;application/x-rcp;
+MimeType=model/e57;application/vnd.las;application/vnd.laszip;application/x-ply;application/x-pcd;application/x-ptx;application/x-pts;application/x-rcp;application/x-ifcx;
 StartupNotify=true
 StartupWMClass=org.openaec.OpenPointcloudStudio

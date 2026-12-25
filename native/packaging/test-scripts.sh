@@ -40,6 +40,7 @@ info)
     *.ptx) type=application/x-ptx ;;
     *.pts) type=application/x-pts ;;
     *.rcp) type=application/x-rcp ;;
+    *.ifcx) type=application/x-ifcx ;;
     *) type=application/octet-stream ;;
     esac
     echo "attributes:"

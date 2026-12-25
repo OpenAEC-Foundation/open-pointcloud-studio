@@ -1171,5 +1171,22 @@
   "Link photo and 3D panes": "Foto- en 3D-panelen koppelen",
   "Sheet unavailable": "Blad niet beschikbaar",
   "Texture source points": "Textuurbronpunten",
-  "Texture uses a bounded point sample; gaps remain unobserved.": "De textuur gebruikt een begrensde puntensample; hiaten blijven ongemeten."
+  "Texture uses a bounded point sample; gaps remain unobserved.": "De textuur gebruikt een begrensde puntensample; hiaten blijven ongemeten.",
+  "Save project as": "Project opslaan als",
+  "Project not opened: {error}": "Project niet geopend: {error}",
+  "Project saved: {name}": "Project opgeslagen: {name}",
+  "Project {name} has no changes to save": "Project {name} heeft geen wijzigingen om op te slaan",
+  "Project not saved: {error}": "Project niet opgeslagen: {error}",
+  "Checking the scans of {name}…": "De scans van {name} controleren…",
+  "Open one project at a time, without other files": "Open één project tegelijk, zonder andere bestanden",
+  "Saving project {name}…": "Project {name} opslaan…",
+  "Opening project {name}…": "Project {name} openen…",
+  "Project opened: {name}": "Project geopend: {name}",
+  "OpenAEC schema of this file: {version}": "OpenAEC-schema van dit bestand: {version}",
+  "This file names no OpenAEC schema": "Dit bestand noemt geen OpenAEC-schema",
+  "No project; the scans are open on their own": "Geen project; de scans staan los open",
+  "OpenAEC schema this version writes: {version}": "OpenAEC-schema dat deze versie schrijft: {version}",
+  "Save project": "Project opslaan",
+  "Save project as…": "Project opslaan als…",
+  "PROJECT": "PROJECT"
 }

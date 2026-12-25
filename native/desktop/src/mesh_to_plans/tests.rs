@@ -1171,6 +1171,46 @@ fn steps_that_only_stand_in_for_their_work_are_not_kept() {
 }
 
 #[test]
+fn the_wizard_opens_a_project_written_by_v2026_52_0() {
+    // The published Linux build prepared a synthetic two-storey office and
+    // confirmed Prepare. Keep the original bytes independent of our writer.
+    let original = include_bytes!("fixtures/v2026.52.0/project.ops-m2p.json");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("project.ops-m2p.json");
+    std::fs::write(&file, original).unwrap();
+
+    let mut studio = Studio::default();
+    let answer = send(
+        &mut studio,
+        command(
+            json!({"command": "mesh_to_plans_action", "action": "resume", "folder": folder.path()}),
+        ),
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    let wizard = &studio.mesh_to_plans;
+    assert!(wizard.is_open());
+    assert_eq!(wizard.project_name, "office");
+    assert_eq!(wizard.sources.len(), 1);
+    assert_eq!(wizard.sources[0].path, Path::new("office.xyz"));
+    assert_eq!(wizard.sources[0].points, 137_856);
+    let levels: Vec<_> = wizard
+        .prepare
+        .levels
+        .iter()
+        .map(|level| (level.id.as_str(), level.name.as_str()))
+        .collect();
+    assert_eq!(
+        levels,
+        [("00", "Ground floor"), ("01", "Floor 1"), ("R", "Roof")]
+    );
+    let survey = wizard.prepare.survey.as_ref().unwrap();
+    assert_eq!(survey.stats.occupied_cells, 136_776);
+    assert_eq!(survey.grid.size, [181, 172, 301]);
+    assert!((survey.footprint_area - 24.40125).abs() < 1e-8);
+    assert_eq!(std::fs::read(file).unwrap(), original.as_slice());
+}
+
+#[test]
 fn a_project_resumes_on_its_next_step_and_finds_a_changed_scan() {
     let _language = TestLanguage::hold(Language::English);
     let directory = tempfile::tempdir().unwrap();
