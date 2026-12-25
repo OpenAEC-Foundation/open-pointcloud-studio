@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+- The cloud API takes the most points of a section drawing from `OPENAEC_API_MAX_TEKENPUNTEN` and reserves memory for that number instead of for the largest drawing, so that two calls at once fit a service of 1 GiB.
+
 ## 2026.52.1 - 2026-12-24
 
 - Save your work as one IFCX project, with File > Save project or Ctrl+S: the open scans with their place and visibility, saved views and notes, drawings, sheets, the section box and the measurement. The points stay in the scan files, which the project finds from its own folder and checks before it opens. Open a project like a scan: with Import point cloud, by dropping it on the window or on the command line.

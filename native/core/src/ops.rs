@@ -306,16 +306,19 @@ pub struct SectionDrawingOptions {
     pub units: Option<DrawingUnits>,
     /// Default `DrawingRequest::for_view(view).fill`.
     pub fill: Option<bool>,
+    /// The most points in the drawing; default `DEFAULT_DRAWING_POINTS`.
+    pub max_points: Option<usize>,
 }
 
 impl SectionDrawingOptions {
-    /// `DrawingRequest { thickness, units, fill, ..DrawingRequest::for_view(view) }`, validated.
+    /// `DrawingRequest { thickness, units, fill, max_points, ..DrawingRequest::for_view(view) }`, validated.
     pub fn request(&self) -> Result<DrawingRequest, LoadError> {
         let defaults = DrawingRequest::for_view(self.view);
         let request = DrawingRequest {
             thickness: Some(self.thickness.unwrap_or(DEFAULT_SLAB_THICKNESS)),
             units: self.units.unwrap_or_default(),
             fill: self.fill.unwrap_or(defaults.fill),
+            max_points: self.max_points.unwrap_or(defaults.max_points),
             ..defaults
         };
         request.validate()?;
@@ -800,12 +803,19 @@ mod tests {
             thickness: Some(0.25),
             units: Some(DrawingUnits::Metres),
             fill: Some(true),
+            max_points: Some(100_000),
         };
         let request = chosen.request().unwrap();
         assert_eq!(
             (request.thickness, request.units, request.fill),
             (Some(0.25), DrawingUnits::Metres, true)
         );
+        assert_eq!(request.max_points, 100_000);
+        let many = SectionDrawingOptions {
+            max_points: Some(crate::MAX_DRAWING_POINTS + 1),
+            ..SectionDrawingOptions::default()
+        };
+        assert!(many.request().is_err());
         let thin = SectionDrawingOptions {
             thickness: Some(0.001),
             ..SectionDrawingOptions::default()

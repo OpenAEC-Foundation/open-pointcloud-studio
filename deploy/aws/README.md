@@ -71,12 +71,13 @@ The container of the task:
 | `Cpu`, `Memory` | 4096, 8192 | CPU units and MiB of a task: 2048 or 4096 CPU with 8192 or 16384 MiB |
 | `EphemeralStorageGiB` | 50 | the disk of a task, 21 to 200 GiB |
 | `MaxBodyMib`, `MaxOutputMib` | 64, 256 | `OPENAEC_API_MAX_LICHAAM_MIB`, `OPENAEC_API_MAX_UITKOMST_MIB` |
+| `MaxDrawingPoints` | 150000 | `OPENAEC_API_MAX_TEKENPUNTEN` |
 | `ConcurrentCalls`, `WaitingRoom` | 2, 4 | `OPENAEC_API_GELIJKTIJDIG`, `OPENAEC_API_WACHTRIJ` |
 | `TimeLimitSeconds` | 300 | `OPENAEC_API_TIJDSLIMIET_S`, at most 300, below the idle timeout of the load balancer |
 | `RayonThreads` | empty | `RAYON_NUM_THREADS`; empty is one thread per vCPU, which the calls of a task share |
 
 The service checks at start that its worst case fits the memory
-(`docs/cloud-api.md`, Limits): with the defaults about 3.5 GiB of 8 GiB. With
+(`docs/cloud-api.md`, Limits): with the defaults about 2.2 GiB of 8 GiB. With
 larger limits or more calls at once, give the task more memory, or it does not
 start and the circuit breaker rolls back.
 

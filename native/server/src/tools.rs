@@ -30,6 +30,8 @@ use crate::payload;
 pub struct CallLimits {
     /// The largest result file, in bytes before base64.
     pub max_output: u64,
+    /// The most points in a drawing.
+    pub max_drawing_points: usize,
 }
 
 /// What a call answers: its report, and the file it wrote into its work
@@ -694,6 +696,7 @@ pub fn call_blocking(
                 thickness: arguments.thickness,
                 units,
                 fill: arguments.fill,
+                max_points: Some(limits.max_drawing_points),
             };
             let input = receive(&arguments.input, folder, keep_going)?;
             drop(arguments);

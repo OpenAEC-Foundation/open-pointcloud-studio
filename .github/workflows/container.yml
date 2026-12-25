@@ -126,9 +126,10 @@ jobs:
           key=$(openssl rand -hex 32)
           echo "::add-mask::$key"
           echo "API_KEY=$key" >> "$GITHUB_ENV"
-          docker run -d --name api --read-only --tmpfs /work:uid=10001,gid=10001 --cpus 2 --memory 4g \
+          docker run -d --name api --read-only --tmpfs /work:uid=10001,gid=10001 --cpus 2 --memory 1g \
             -e "OPENAEC_API_SLEUTELS=$(printf %s "$key" | sha256sum | cut -d' ' -f1)" \
             -e "OPENAEC_API_MAX_LICHAAM_MIB=$LIMIT_MIB" \
+            -e OPENAEC_API_MAX_UITKOMST_MIB=32 -e OPENAEC_API_MAX_TEKENPUNTEN=100000 \
             -p 127.0.0.1:8080:8080 "$IMAGE"
       - name: Wait until the container is healthy
         run: |
@@ -172,7 +173,7 @@ jobs:
           hard_limit=$(cat "$API_CGROUP/memory.max")
           quota=$(cat "$API_CGROUP/cpu.max")
           echo "Peak container memory: $peak bytes. Cgroup ceiling: $hard_limit bytes. CPU quota: $quota. Request limit: $LIMIT_MIB MiB." | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$peak" =~ ^[1-9][0-9]*$ && "$hard_limit" == 4294967296 ]]
+          [[ "$peak" =~ ^[1-9][0-9]*$ && "$hard_limit" == 1073741824 ]]
           (( peak <= 1024 * 1024 * 1024 ))
       - name: Check that the work folder is empty again
         run: |
