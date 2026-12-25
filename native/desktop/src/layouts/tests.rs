@@ -540,6 +540,114 @@ fn the_pdf_holds_the_paper_the_drawing_the_picture_and_the_texts() {
 }
 
 #[test]
+fn the_status_bar_can_choose_a_style_before_opening_a_sheet() {
+    use iced::{Event, Point};
+    let _language = crate::i18n::TestLanguage::hold(crate::i18n::Language::Table(0));
+    let mut studio = Studio::default();
+    let name = "Landmeetkundig bureau met een lange handelsnaam";
+    let style = brand::SheetBrand {
+        name: name.into(),
+        frame: [30, 60, 90],
+    };
+    let _ = studio.update_layouts(LayoutAction::BrandFinished(Some(Ok(Some(style)))));
+    assert_eq!(studio.layouts.brand_name(), name);
+    assert!(studio.drawing_view.shown_layout().is_none());
+    let height = openaec_ui::model::metrics::STATUS as f32;
+    for width in [360.0, 580.0, 900.0, 1100.0, 1280.0, 1700.0] {
+        studio.window_size = Some(Size::new(width, 760.0));
+        let (_, messages) = crate::test_render::render_after(
+            studio.status_bar("Gereed".into()),
+            &studio.ui_theme.iced(),
+            Size::new(width, height),
+            mouse::Cursor::Available(Point::new(width - 158.0, height / 2.0)),
+            &[
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ],
+        );
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [Message::Layouts(LayoutAction::ChooseBrandFolder)]
+            ),
+            "house style button at {width}px"
+        );
+    }
+}
+
+#[test]
+fn shared_brand_folder_colours_both_preview_frames_and_the_exported_pdf() {
+    let (mut studio, directory) = studio_with_scan();
+    let root = directory.path().join("shared");
+    let folder = directory.path().join("company");
+    std::fs::create_dir(&folder).unwrap();
+    let yaml = folder.join("brand.yaml");
+    std::fs::write(
+        &yaml,
+        "brand: { name: Survey }\ncolors: { primary: '#00ff00' }\n",
+    )
+    .unwrap();
+    let sheet = studio
+        .create_layout("01", "Survey", Paper::A4, false)
+        .unwrap();
+    let _ = studio.show_layout(&sheet);
+    let _ = studio.update_layouts(LayoutAction::BrandFinished(Some(Ok(None))));
+    let initial = studio.shown_plot().unwrap();
+    brand::select(&root, Some(&folder)).unwrap();
+    assert!(root.join("actief.json").is_file());
+    let saved = brand::load(&root).unwrap();
+    assert_eq!(saved.name, "Survey");
+    let _ = studio.update_layouts(LayoutAction::BrandFinished(Some(Ok(Some(saved)))));
+    let plot = studio.shown_plot().unwrap();
+    let green = |mark: &Mark| {
+        matches!(
+            mark,
+            Mark::Line {
+                rgb: [0, 255, 0],
+                ..
+            }
+        )
+    };
+    assert_eq!(plot.marks().filter(|(mark, _)| green(mark)).count(), 2);
+    assert!(plot.groups[0].marks[..2].iter().all(green));
+    let pane = studio
+        .pane_plot(&sheet, &studio.layouts.render_copy())
+        .unwrap();
+    assert_eq!(pane.groups, plot.groups);
+
+    let path = directory.path().join("sheet.pdf");
+    let task = studio.start_pdf(&sheet, path.clone(), None).unwrap();
+    let messages = crate::import_api_tests::task_messages(task, |message| {
+        matches!(
+            message,
+            Message::Layouts(LayoutAction::PdfWritten(_, Ok(_)))
+        )
+    });
+    assert_eq!(messages.len(), 1);
+    let pdf = std::fs::read(path).unwrap();
+    let streams = pdf_streams(&pdf);
+    assert!(streams.iter().any(|s| String::from_utf8_lossy(s)
+        .lines()
+        .filter(|line| *line == "0 1 0 RG")
+        .count()
+        == 2));
+
+    // An invalid folder must leave the shared choice intact.
+    assert!(brand::select(&root, Some(directory.path())).is_err());
+    assert_eq!(brand::load(&root).unwrap().frame, [0, 255, 0]);
+    std::fs::write(
+        yaml,
+        "brand: { name: Survey }\ncolors: { primary: invalid }\n",
+    )
+    .unwrap();
+    assert_eq!(brand::load(&root).unwrap().frame, plot::INK);
+    let cleared = brand::select(&root, None).unwrap();
+    let _ = studio.update_layouts(LayoutAction::BrandFinished(Some(Ok(cleared))));
+    assert!(brand::load(&root).is_none());
+    assert_eq!(studio.shown_plot().unwrap().groups, initial.groups);
+}
+
+#[test]
 fn texts_are_written_in_the_encoding_of_the_standard_fonts() {
     assert_eq!(pdf::win_ansi("Plan +1.20"), b"Plan +1.20");
     assert_eq!(pdf::win_ansi("café – 2×"), b"caf\xe9 \x96 2\xd7");
@@ -711,7 +819,9 @@ fn a_viewport_that_waits_says_why() {
         [100.0, 150.0],
         [60.0, 40.0],
     ));
-    let plot = plot::plot(&sheet, |_| Content::Waiting("Being made…".into()));
+    let plot = plot::plot(&sheet, plot::INK, |_| {
+        Content::Waiting("Being made…".into())
+    });
     assert!(plot.texts().any(|text| text == "Being made…"));
     assert_eq!(plot.viewports.len(), 1);
     assert_eq!(

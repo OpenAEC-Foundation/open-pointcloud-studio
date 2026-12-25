@@ -16,6 +16,7 @@
 //! is made in the background while the sheet is shown.
 
 mod api;
+mod brand;
 mod canvas;
 mod drag;
 pub(crate) mod model;
@@ -192,6 +193,8 @@ pub(crate) struct LayoutTool {
     pub(crate) cache: iced_canvas::Cache,
     pub(crate) built: Cell<Option<canvas::Built>>,
     plot: RefCell<Option<(String, u64, Arc<Plot>)>>,
+    brand: Option<brand::SheetBrand>,
+    brand_pending: bool,
     pub(crate) export_pending: bool,
 }
 
@@ -212,7 +215,11 @@ impl std::fmt::Debug for LayoutTool {
 
 impl LayoutTool {
     pub(crate) fn load() -> Self {
-        Self::with(model::load())
+        let mut tool = Self::with(model::load());
+        if !crate::managed::enabled() {
+            tool.brand = brand::load(&openaec_huisstijl::default_root());
+        }
+        tool
     }
 
     fn with(list: Vec<Layout>) -> Self {
@@ -237,6 +244,8 @@ impl LayoutTool {
             cache: iced_canvas::Cache::new(),
             built: Cell::new(None),
             plot: RefCell::new(None),
+            brand: None,
+            brand_pending: false,
             export_pending: false,
         }
     }
@@ -288,6 +297,19 @@ impl LayoutTool {
     /// draws them again.
     pub(crate) fn annotations_changed(&mut self) {
         self.changed();
+    }
+
+    pub(crate) fn brand_name(&self) -> &str {
+        self.brand.as_ref().map_or("OpenAEC", |brand| &brand.name)
+    }
+
+    pub(crate) fn choose_brand_folder(&self) -> Option<Message> {
+        (!crate::managed::enabled() && !self.brand_pending)
+            .then_some(Message::Layouts(LayoutAction::ChooseBrandFolder))
+    }
+
+    fn frame_color(&self) -> [u8; 3] {
+        self.brand.as_ref().map_or(plot::INK, |brand| brand.frame)
     }
 
     fn store(&self) -> Result<(), String> {
@@ -401,6 +423,9 @@ pub(crate) enum LayoutAction {
     /// It was let go over the paper here, or elsewhere.
     Drop([f64; 2]),
     DragEnd,
+    ChooseBrandFolder,
+    ClearBrand,
+    BrandFinished(Option<Result<Option<brand::SheetBrand>, String>>),
     ExportPdf,
     PdfPathChosen(Option<PathBuf>),
     PdfWritten(Option<String>, Result<(PathBuf, u64), String>),
@@ -681,6 +706,49 @@ impl Studio {
                 }
             }
             LayoutAction::DragEnd => self.layouts.drag_row = None,
+            LayoutAction::ChooseBrandFolder | LayoutAction::ClearBrand => {
+                if crate::managed::enabled() || self.layouts.brand_pending {
+                    return Task::none();
+                }
+                self.layouts.brand_pending = true;
+                let choose = matches!(action, LayoutAction::ChooseBrandFolder);
+                return Task::perform(
+                    async move {
+                        let folder = if choose {
+                            Some(
+                                crate::managed::file_dialog()
+                                    .set_title(tr("Choose a shared house style folder"))
+                                    .pick_folder()
+                                    .await?
+                                    .path()
+                                    .to_path_buf(),
+                            )
+                        } else {
+                            None
+                        };
+                        Some(
+                            tokio::task::spawn_blocking(move || {
+                                brand::select(&openaec_huisstijl::default_root(), folder.as_deref())
+                            })
+                            .await
+                            .map_err(|error| error.to_string())
+                            .and_then(|result| result),
+                        )
+                    },
+                    |result| Message::Layouts(LayoutAction::BrandFinished(result)),
+                );
+            }
+            LayoutAction::BrandFinished(result) => {
+                self.layouts.brand_pending = false;
+                match result {
+                    Some(Ok(brand)) => {
+                        self.layouts.brand = brand;
+                        self.layouts.changed();
+                    }
+                    Some(Err(error)) => self.status = error,
+                    None => {}
+                }
+            }
             LayoutAction::ExportPdf => {
                 let Some(guid) = shown else {
                     return Task::none();
@@ -1237,7 +1305,7 @@ impl Studio {
             }
         }
         let layout = self.layouts.layout(guid)?;
-        let plot = Arc::new(plot::plot(layout, |viewport| {
+        let plot = Arc::new(plot::plot(layout, self.layouts.frame_color(), |viewport| {
             self.viewport_content(viewport)
         }));
         *self.layouts.plot.borrow_mut() = Some((guid.to_owned(), revision, Arc::clone(&plot)));
@@ -1254,7 +1322,7 @@ impl Studio {
             }
         }
         let layout = self.layouts.layout(guid)?;
-        let plot = Arc::new(plot::plot(layout, |viewport| {
+        let plot = Arc::new(plot::plot(layout, self.layouts.frame_color(), |viewport| {
             self.viewport_content(viewport)
         }));
         *tool.plot.borrow_mut() = Some((guid.to_owned(), revision, Arc::clone(&plot)));
@@ -1548,7 +1616,9 @@ impl Studio {
                 Some((viewport.guid.clone(), Arc::clone(&picture.png)))
             })
             .collect();
-        let plot = plot::plot(&layout, |viewport| self.viewport_content(viewport));
+        let plot = plot::plot(&layout, self.layouts.frame_color(), |viewport| {
+            self.viewport_content(viewport)
+        });
         let title = layout.caption();
         self.layouts.export_pending = true;
         self.status = format!("Writing the sheet {title} as PDF…");

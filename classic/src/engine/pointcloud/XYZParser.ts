@@ -9,39 +9,18 @@
  *   X,Y,Z (comma-separated)
  */
 
+import { xyzLayout } from './xyzLayout.ts';
 import type { ParsedPointcloud, LASHeader } from './LASParser';
 
 export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const text = new TextDecoder().decode(buffer);
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-
-  if (lines.length === 0) throw new Error('XYZ file is empty');
-
-  // Skip comment lines at the start
-  let startLine = 0;
-  while (startLine < lines.length && (lines[startLine].startsWith('#') || lines[startLine].startsWith('//'))) {
-    startLine++;
-  }
-
-  // Detect delimiter (space, comma, tab, semicolon)
-  const sampleLine = lines[startLine].trim();
-  const delimiter = sampleLine.includes(',') ? /[,\s]+/ :
-                    sampleLine.includes(';') ? /[;\s]+/ :
-                    sampleLine.includes('\t') ? /\t+/ : /\s+/;
-
-  const sampleParts = sampleLine.split(delimiter);
-  const numCols = sampleParts.length;
-
-  // Try to detect if first row is a header
-  if (isNaN(parseFloat(sampleParts[0]))) {
-    startLine++;
-  }
-
+  const { rows: lines, width: numCols, separator, delimiter, classicCsv } = xyzLayout(text);
+  const axes = classicCsv ? [classicCsv.x, classicCsv.y, classicCsv.z] : [0, 1, 2];
   const hasIntensity = numCols === 4 || numCols >= 7;
   const hasColor = numCols === 6 || numCols >= 7;
 
   const maxPoints = 1_000_000;
-  const totalLines = lines.length - startLine;
+  const totalLines = lines.length;
   const stride = totalLines > maxPoints ? Math.ceil(totalLines / maxPoints) : 1;
   const estimatedCount = Math.ceil(totalLines / stride);
 
@@ -50,17 +29,26 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
   const intensities = new Float32Array(estimatedCount);
   const classifications = new Float32Array(estimatedCount);
 
+  const rowSeparator = classicCsv && (separator === ',' || separator === ';') ? separator : delimiter;
+  function readRow(line: string): string[] {
+    const fields = line.trim().split(rowSeparator);
+    if (classicCsv && (fields.length !== numCols || fields.some(field => !field.trim() || !Number.isFinite(Number(field))))) {
+      throw new Error('Classic CSV row does not match the numeric column header.');
+    }
+    return fields;
+  }
+
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
   // First pass: bounds (sample)
   const sampleStep = Math.max(1, Math.floor(totalLines / 10000));
-  for (let i = startLine; i < lines.length; i += sampleStep) {
-    const parts = lines[i].trim().split(delimiter);
+  for (let i = 0; i < lines.length; i += sampleStep) {
+    const parts = readRow(lines[i]);
     if (parts.length < 3) continue;
-    const x = parseFloat(parts[0]);
-    const y = parseFloat(parts[1]);
-    const z = parseFloat(parts[2]);
+    const x = parseFloat(parts[axes[0]]);
+    const y = parseFloat(parts[axes[1]]);
+    const z = parseFloat(parts[axes[2]]);
     if (isNaN(x) || isNaN(y) || isNaN(z)) continue;
     minX = Math.min(minX, x); maxX = Math.max(maxX, x);
     minY = Math.min(minY, y); maxY = Math.max(maxY, y);
@@ -73,18 +61,28 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
 
   let outIdx = 0;
 
-  for (let i = startLine; i < lines.length; i += stride) {
-    const parts = lines[i].trim().split(delimiter);
+  for (let i = 0; i < lines.length; i += stride) {
+    const parts = readRow(lines[i]);
     if (parts.length < 3) continue;
 
-    const x = parseFloat(parts[0]);
-    const y = parseFloat(parts[1]);
-    const z = parseFloat(parts[2]);
+    const x = parseFloat(parts[axes[0]]);
+    const y = parseFloat(parts[axes[1]]);
+    const z = parseFloat(parts[axes[2]]);
     if (isNaN(x) || isNaN(y) || isNaN(z)) continue;
 
     positions[outIdx * 3] = x - cx;
     positions[outIdx * 3 + 1] = z - cz;
     positions[outIdx * 3 + 2] = -(y - cy);
+
+    if (classicCsv) {
+      intensities[outIdx] = Number(parts[classicCsv.intensity]);
+      classifications[outIdx] = Number(parts[classicCsv.classification]);
+      colors[outIdx * 3] = Number(parts[classicCsv.r]) / 255;
+      colors[outIdx * 3 + 1] = Number(parts[classicCsv.g]) / 255;
+      colors[outIdx * 3 + 2] = Number(parts[classicCsv.b]) / 255;
+      outIdx++;
+      continue;
+    }
 
     if (hasIntensity) {
       intensities[outIdx] = Math.min(1, Math.max(0, parseFloat(parts[3]) / 255));
@@ -127,6 +125,6 @@ export function parseXYZ(buffer: ArrayBuffer): ParsedPointcloud {
     center: [cx, cy, cz],
     hasColor,
     hasIntensity,
-    hasClassification: false,
+    hasClassification: Boolean(classicCsv),
   };
 }

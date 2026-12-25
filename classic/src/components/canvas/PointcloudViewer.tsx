@@ -13,7 +13,8 @@ import * as THREE from 'three';
 import { useAppStore } from '../../state/appStore';
 import { insideClip } from '../../engine/pointcloud/coordinates';
 import { LODController } from '../../engine/pointcloud/LODController';
-import { getBrowserPointcloud, removeBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
+import { pointSubset } from '../../engine/pointcloud/pointSubset';
+import { getBrowserPointcloud, removeBrowserPointcloud, setBrowserPointcloud } from '../../engine/pointcloud/BrowserPointcloudStore';
 import { createPointcloudMaterial, updatePointcloudMaterial } from '../../engine/pointcloud/PointcloudMaterial';
 
 // Dynamically import OrbitControls
@@ -299,70 +300,35 @@ const PointcloudViewerInner = () => {
       const pts = browserPointsRef.current.get(pcId);
       if (!pts) continue;
 
-      const geo = pts.geometry;
-      const posAttr = geo.getAttribute('position');
-      if (!posAttr) continue;
-
-      const oldPositions = posAttr.array as Float32Array;
-      const numPoints = posAttr.count;
-
-      // Build a set of indices to remove
-      const removeSet = new Set(selectedIdx);
+      const parsed = getBrowserPointcloud(pcId);
+      if (!parsed) continue;
+      const numPoints = parsed.positions.length / 3;
+      const removeSet = new Set(selectedIdx.filter(index => Number.isInteger(index) && index >= 0 && index < numPoints));
+      if (!removeSet.size) continue;
       const keepCount = numPoints - removeSet.size;
       if (keepCount <= 0) {
         // Remove entire pointcloud
         scene.remove(pts);
-        geo.dispose();
+        pts.geometry.dispose();
         browserPointsRef.current.delete(pcId);
         removeBrowserPointcloud(pcId);
         useAppStore.getState().removePointcloud(pcId);
         continue;
       }
 
-      // Build new arrays
-      const newPositions = new Float32Array(keepCount * 3);
-      const oldColors = (geo.getAttribute('aColor')?.array as Float32Array) || null;
-      const newColors = oldColors ? new Float32Array(keepCount * 3) : null;
-      const oldIntensities = (geo.getAttribute('aIntensity')?.array as Float32Array) || null;
-      const newIntensities = oldIntensities ? new Float32Array(keepCount) : null;
-      const oldClassifications = (geo.getAttribute('aClassification')?.array as Float32Array) || null;
-      const newClassifications = oldClassifications ? new Float32Array(keepCount) : null;
-
-      let writeIdx = 0;
+      const keep = new Uint32Array(keepCount);
+      let dest = 0;
       for (let i = 0; i < numPoints; i++) {
-        if (removeSet.has(i)) continue;
-        newPositions[writeIdx * 3] = oldPositions[i * 3];
-        newPositions[writeIdx * 3 + 1] = oldPositions[i * 3 + 1];
-        newPositions[writeIdx * 3 + 2] = oldPositions[i * 3 + 2];
-        if (newColors && oldColors) {
-          newColors[writeIdx * 3] = oldColors[i * 3];
-          newColors[writeIdx * 3 + 1] = oldColors[i * 3 + 1];
-          newColors[writeIdx * 3 + 2] = oldColors[i * 3 + 2];
-        }
-        if (newIntensities && oldIntensities) {
-          newIntensities[writeIdx] = oldIntensities[i];
-        }
-        if (newClassifications && oldClassifications) {
-          newClassifications[writeIdx] = oldClassifications[i];
-        }
-        writeIdx++;
+        if (!removeSet.has(i)) keep[dest++] = i;
       }
-
-      // Replace geometry attributes
-      geo.setAttribute('position', new THREE.BufferAttribute(newPositions, 3));
-      if (newColors) geo.setAttribute('aColor', new THREE.BufferAttribute(newColors, 3));
-      if (newIntensities) geo.setAttribute('aIntensity', new THREE.BufferAttribute(newIntensities, 1));
-      if (newClassifications) geo.setAttribute('aClassification', new THREE.BufferAttribute(newClassifications, 1));
-
-      // Reset aSelected
-      geo.setAttribute('aSelected', new THREE.BufferAttribute(new Float32Array(keepCount), 1));
-
-      geo.computeBoundingSphere();
-
-      // Update point count in store
+      setBrowserPointcloud(pcId, pointSubset(parsed, keep));
+      // Rebuild the viewer from the same data used by export and Docs saves.
       useAppStore.setState((s) => {
         const pc = s.pointclouds.find((p) => p.id === pcId);
-        if (pc) pc.totalPoints = keepCount;
+        if (pc) {
+          pc.totalPoints = keepCount;
+          pc.transformVersion++;
+        }
       });
     }
 

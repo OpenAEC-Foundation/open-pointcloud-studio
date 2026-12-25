@@ -6,6 +6,7 @@
  */
 
 import { getBrowserPointcloud, setBrowserPointcloud } from './BrowserPointcloudStore';
+import { pointSubset } from './pointSubset';
 import type { ParsedPointcloud } from './LASParser';
 
 /**
@@ -81,33 +82,8 @@ export function thinPointcloud(pcId: string, percentage: number): ParsedPointclo
     indices[j] = tmp;
   }
   // Sort kept indices for cache-friendly access
-  const kept = Array.from(indices.subarray(0, keepCount)).sort((a, b) => a - b);
-
-  const newPositions = new Float32Array(keepCount * 3);
-  const newColors = new Float32Array(keepCount * 3);
-  const newIntensities = new Float32Array(keepCount);
-  const newClassifications = new Float32Array(keepCount);
-
-  for (let w = 0; w < keepCount; w++) {
-    const src = kept[w];
-    newPositions[w * 3] = parsed.positions[src * 3];
-    newPositions[w * 3 + 1] = parsed.positions[src * 3 + 1];
-    newPositions[w * 3 + 2] = parsed.positions[src * 3 + 2];
-    newColors[w * 3] = parsed.colors[src * 3];
-    newColors[w * 3 + 1] = parsed.colors[src * 3 + 1];
-    newColors[w * 3 + 2] = parsed.colors[src * 3 + 2];
-    newIntensities[w] = parsed.intensities[src];
-    newClassifications[w] = parsed.classifications[src];
-  }
-
-  const thinned: ParsedPointcloud = {
-    ...parsed,
-    positions: newPositions,
-    colors: newColors,
-    intensities: newIntensities,
-    classifications: newClassifications,
-  };
-
+  const kept = indices.subarray(0, keepCount).sort();
+  const thinned = pointSubset(parsed, kept);
   setBrowserPointcloud(pcId, thinned);
   return thinned;
 }

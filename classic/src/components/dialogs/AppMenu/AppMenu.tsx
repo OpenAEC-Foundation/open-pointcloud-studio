@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ArrowLeft, FolderOpen, Download, Upload, Info } from 'lucide-react';
+import type { DocsSaveActions } from '../../../supercloud/docs';
+import { Save, Copy, ArrowLeft, FolderOpen, Download, Upload, Info } from 'lucide-react';
 import { useAppStore } from '../../../state/appStore';
 import { useRibbonActions } from '../../layout/Ribbon/useRibbonActions';
 
@@ -7,6 +8,8 @@ type AppMenuView = 'none' | 'import' | 'export' | 'about';
 
 interface AppMenuProps {
   isOpen: boolean;
+  openDocs?: () => void;
+  saveActions?: DocsSaveActions;
   onClose: () => void;
 }
 
@@ -39,11 +42,11 @@ function AppMenuItem({ icon, label, shortcut, onClick, active, disabled }: AppMe
   );
 }
 
-export function AppMenu({ isOpen, onClose }: AppMenuProps) {
+export function AppMenu({ isOpen, onClose, openDocs, saveActions }: AppMenuProps) {
   const [activeView, setActiveView] = useState<AppMenuView>('none');
   const activePointcloudId = useAppStore((s) => s.activePointcloudId);
   const hasActivePointcloud = !!activePointcloudId;
-  const actions = useRibbonActions();
+  const actions = useRibbonActions(openDocs);
 
   if (!isOpen) return null;
 
@@ -78,6 +81,12 @@ export function AppMenu({ isOpen, onClose }: AppMenuProps) {
             onClick={handleOpen}
           />
 
+          {saveActions && <>
+            <AppMenuItem icon={<Save size={16} />} label="Save" shortcut="Ctrl+S" disabled={!saveActions.canSave}
+              onClick={() => { onClose(); void saveActions.save(false); }} />
+            <AppMenuItem icon={<Copy size={16} />} label="Save as" shortcut="Ctrl+Shift+S" disabled={!saveActions.canSaveAs}
+              onClick={() => { onClose(); void saveActions.save(true); }} />
+          </>}
           <div className="h-px bg-cad-border my-1 mx-4" />
 
           <AppMenuItem

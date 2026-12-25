@@ -1,5 +1,6 @@
 import { useState, memo } from 'react';
-import { Upload, Eye, BoxSelect, Trash2, XCircle, Move, Maximize, Filter, Building2, Shapes, Download, Focus } from 'lucide-react';
+import type { DocsSaveActions } from '../../../supercloud/docs';
+import { Save, Upload, Eye, BoxSelect, Trash2, XCircle, Move, Maximize, Filter, Building2, Shapes, Download, Focus } from 'lucide-react';
 import { useAppStore } from '../../../state/appStore';
 import { RibbonButton, RibbonSmallButton, RibbonGroup, RibbonButtonStack, RibbonDropdownButton } from './RibbonComponents';
 import { RGBIcon, ElevationIcon, ClassificationIcon, IntensityIcon } from './RibbonIcons';
@@ -10,7 +11,7 @@ import './Ribbon.css';
 
 type RibbonTab = 'home' | 'edit' | 'tools';
 
-export const Ribbon = memo(function Ribbon() {
+export const Ribbon = memo(function Ribbon({ openDocs, saveActions }: { openDocs?: () => void; saveActions?: DocsSaveActions }) {
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
   const colorMode = useAppStore((s) => s.pointcloudColorMode);
   const setColorMode = useAppStore((s) => s.setPointcloudColorMode);
@@ -32,7 +33,7 @@ export const Ribbon = memo(function Ribbon() {
   const totalSelected = Object.values(selectedPointIndices).reduce((sum, arr) => sum + arr.length, 0);
   const hasActivePointcloud = !!activePointcloudId;
 
-  const actions = useRibbonActions();
+  const actions = useRibbonActions(openDocs);
 
   return (
     <>
@@ -87,6 +88,8 @@ export const Ribbon = memo(function Ribbon() {
                 onClick={actions.handleImport}
                 tooltip="Import pointcloud (.las/.laz)"
               />
+              {saveActions && <RibbonButton icon={<Save size={20} />} label="Save" tooltip="Save a version in Docs"
+                disabled={!saveActions.canSave} onClick={() => void saveActions.save(false)} />}
               <RibbonDropdownButton
                 icon={<Upload size={20} />}
                 label="Export"

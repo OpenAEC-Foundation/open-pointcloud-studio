@@ -296,11 +296,34 @@ impl Studio {
         })).into()
     }
 
+    fn brand_button(&self) -> Element<'_, Message> {
+        let name = self.layouts.brand_name();
+        let label = format!("{} {}", tr("House style:"), shortened(name, 16));
+        let button = button(
+            container(text(label).size(12).wrapping(text::Wrapping::None))
+                .height(Fill)
+                .align_y(Alignment::Center),
+        )
+        .on_press_maybe(self.layouts.choose_brand_folder())
+        .style(ui_style::status_button)
+        .height(Fill)
+        .padding([0, 6]);
+        ui_style::tooltip(button, name).into()
+    }
+
     /// The bar along the bottom of the window with `message` at its left.
     pub(crate) fn status_bar(&self, message: String) -> Element<'_, Message> {
         let colors = self.ui_theme.colors();
         let total_points: u64 = self.clouds.iter().map(CloudEntry::remaining_count).sum();
         let compact = self.window_size.is_some_and(|size| size.width < 1100.0);
+        let controls = row![
+            separator(),
+            self.brand_button(),
+            separator(),
+            self.mcp_checkbox()
+        ]
+        .spacing(if compact { 8 } else { 12 })
+        .align_y(Alignment::Center);
         if compact {
             let narrow = self.window_size.is_some_and(|size| size.width < 700.0);
             let (view_label, view_value) = self.shown_item();
@@ -322,15 +345,9 @@ impl Studio {
                     .push(separator());
             }
             compact_bar = compact_bar.push(item(&colors, tr("RAM:"), self.memory_usage.label()));
-            // Reserve the access control before laying out variable-length names.
+            // Reserve the two controls before laying out variable-length view names.
             let compact_bar = Element::new(LeadRow {
-                children: [
-                    container(compact_bar).clip(true).into(),
-                    row![separator(), self.mcp_checkbox()]
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .into(),
-                ],
+                children: [container(compact_bar).clip(true).into(), controls.into()],
                 spacing: 8.0,
             });
             return openaec_ui::frame::status_bar(self.ui_theme.shared(), compact_bar, 8);
@@ -405,10 +422,7 @@ impl Studio {
                     .align_x(Alignment::End)
                     .clip(true)
                     .into(),
-                row![separator(), self.mcp_checkbox()]
-                    .spacing(12)
-                    .align_y(Alignment::Center)
-                    .into(),
+                controls.into(),
             ],
             spacing: 12.0,
         });
