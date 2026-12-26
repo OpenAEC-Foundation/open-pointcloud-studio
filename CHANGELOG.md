@@ -17,6 +17,7 @@ section its version and date.
 
 ## Unreleased
 
+- A new Pointcloud to Drawing project is saved as an IFCX file, `project.ifcx`, with the levels, the survey and the scans as separate objects that other OpenAEC software can read. What other software keeps in that file stays there. Projects made earlier stay in their own file and open as before.
 - Drawing sheets show the logo of the active company style in their title block, on the paper and in the PDF.
 
 ## 2026.52.1 - 2026-12-24
