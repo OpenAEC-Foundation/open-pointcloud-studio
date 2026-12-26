@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+## 2026.52.2 - 2026-12-26
+
 - A project keeps the points you deleted from a scan: saving writes which points are gone in a small file beside the project, and opening the project hides them again. The scan file itself is not changed.
 - A new Pointcloud to Drawing project is saved as an IFCX file, `project.ifcx`, with the levels, the survey and the scans as separate objects that other OpenAEC software can read. What other software keeps in that file stays there. Projects made earlier stay in their own file and open as before.
 - The cloud API takes the most points of a section drawing from `OPENAEC_API_MAX_TEKENPUNTEN` and reserves memory for that number instead of for the largest drawing, so that two calls at once fit a service of 1 GiB.
