@@ -22,9 +22,11 @@ pub const MANAGED_RUNTIME: [&str; 3] = [
     "AWS_EXECUTION_ENV",
 ];
 
-/// The working set of the largest call, in MiB: the largest section
-/// drawing the core makes, as the comment on `MAX_DRAWING_POINTS` reckons.
-pub const WORKING_SET_MIB: u64 = 1229;
+/// What a call holds besides the points of its drawing, in MiB.
+const WORKING_BASE_MIB: u64 = 180;
+/// The bytes a point takes while a drawing is written, as the comment on
+/// `MAX_DRAWING_POINTS` in the core reckons: 1.1 GB for 400,000 points.
+const DRAWING_POINT_BYTES: u64 = 2750;
 
 /// The settings of the service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub struct Config {
     pub origins: Vec<String>,
     /// The memory the service may use, in MiB, when it was given.
     pub memory_mib: Option<u64>,
+    /// The most points in a section drawing.
+    pub max_drawing_points: usize,
 }
 
 /// A whole number from `range`, or its default when the variable is unset.
@@ -185,6 +189,12 @@ impl Config {
         let waiting_room = number(source, "OPENAEC_API_WACHTRIJ", 4, 0..=256)?;
         let wait = number(source, "OPENAEC_API_WACHTEN_S", 30, 0..=600)?;
         let time_limit = number(source, "OPENAEC_API_TIJDSLIMIET_S", 300, 1..=3600)?;
+        let max_drawing_points = number(
+            source,
+            "OPENAEC_API_MAX_TEKENPUNTEN",
+            pointcloud_core::DEFAULT_DRAWING_POINTS as u64,
+            1..=pointcloud_core::MAX_DRAWING_POINTS as u64,
+        )?;
         let memory_mib =
             match source("OPENAEC_API_GEHEUGEN_MIB").filter(|value| !value.trim().is_empty()) {
                 Some(_) => Some(number(
@@ -212,11 +222,18 @@ impl Config {
             work_dir,
             origins,
             memory_mib,
+            max_drawing_points: max_drawing_points as usize,
         };
         if let Some(limit) = memory_mib {
             config.check_memory(limit, "OPENAEC_API_GEHEUGEN_MIB")?;
         }
         Ok(config)
+    }
+
+    /// The working set of the largest call, in MiB: a section drawing of
+    /// `max_drawing_points` points.
+    pub fn working_set_mib(&self) -> u64 {
+        WORKING_BASE_MIB + self.max_drawing_points as u64 * DRAWING_POINT_BYTES / (1024 * 1024)
     }
 
     /// The most memory the service can take, in MiB: every running call
@@ -226,7 +243,8 @@ impl Config {
         let mib = 1024 * 1024;
         let body = (self.max_body as u64).div_ceil(mib);
         let output = (self.max_output * 134).div_ceil(100 * mib);
-        self.concurrent as u64 * (body + output + WORKING_SET_MIB) + self.waiting_room as u64 * body
+        self.concurrent as u64 * (body + output + self.working_set_mib())
+            + self.waiting_room as u64 * body
     }
 
     /// Refuse a worst case above `limit` MiB, which `source` names.
@@ -234,7 +252,7 @@ impl Config {
         let worst = self.worst_case_mib();
         if worst > limit {
             return Err(format!(
-                "The worst case of {worst} MiB exceeds the {limit} MiB of {source}: lower OPENAEC_API_GELIJKTIJDIG, OPENAEC_API_WACHTRIJ, OPENAEC_API_MAX_LICHAAM_MIB or OPENAEC_API_MAX_UITKOMST_MIB, or give the service more memory."
+                "The worst case of {worst} MiB exceeds the {limit} MiB of {source}: lower OPENAEC_API_GELIJKTIJDIG, OPENAEC_API_WACHTRIJ, OPENAEC_API_MAX_LICHAAM_MIB, OPENAEC_API_MAX_UITKOMST_MIB or OPENAEC_API_MAX_TEKENPUNTEN, or give the service more memory."
             ));
         }
         Ok(worst)
@@ -415,13 +433,29 @@ mod tests {
     #[test]
     fn the_memory_worst_case_is_held_to_the_limit() {
         let config = open(&[]).unwrap();
-        // 2 × (64 + 343 + 1229) + 4 × 64 MiB.
-        assert_eq!(
-            config.worst_case_mib(),
-            2 * (64 + 344 + WORKING_SET_MIB) + 4 * 64
-        );
+        // A drawing of 150,000 points: 180 + 393 MiB.
+        assert_eq!(config.working_set_mib(), 573);
+        // 2 × (64 + 344 + 573) + 4 × 64 MiB.
+        assert_eq!(config.worst_case_mib(), 2 * (64 + 344 + 573) + 4 * 64);
         assert!(open(&[("OPENAEC_API_GEHEUGEN_MIB", "8192")]).is_ok());
-        let refusal = open(&[("OPENAEC_API_GEHEUGEN_MIB", "2048")]).unwrap_err();
+        // The largest drawing of the core takes 1229 MiB.
+        let largest = open(&[("OPENAEC_API_MAX_TEKENPUNTEN", "400000")]).unwrap();
+        assert_eq!(largest.working_set_mib(), 1229);
+        assert!(open(&[("OPENAEC_API_MAX_TEKENPUNTEN", "400001")]).is_err());
+        // Two calls at once in 1 GiB: small bodies and results, and drawings
+        // of 100,000 points.
+        let small = [
+            ("OPENAEC_API_GEHEUGEN_MIB", "1024"),
+            ("OPENAEC_API_MAX_LICHAAM_MIB", "2"),
+            ("OPENAEC_API_MAX_UITKOMST_MIB", "32"),
+        ];
+        let refusal = open(&small).unwrap_err();
+        assert!(refusal.contains("OPENAEC_API_MAX_TEKENPUNTEN"), "{refusal}");
+        let mut fits = small.to_vec();
+        fits.push(("OPENAEC_API_MAX_TEKENPUNTEN", "100000"));
+        let fits = open(&fits).unwrap();
+        assert_eq!(fits.worst_case_mib(), 2 * (2 + 43 + 442) + 4 * 2);
+        let refusal = open(&[("OPENAEC_API_GEHEUGEN_MIB", "1500")]).unwrap_err();
         assert!(refusal.contains("OPENAEC_API_GEHEUGEN_MIB"), "{refusal}");
         assert!(config.check_memory(1000, "the cgroup limit").is_err());
         assert_eq!(

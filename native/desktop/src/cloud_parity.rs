@@ -409,6 +409,7 @@ fn cloud_call(name: &str, arguments: serde_json::Value) -> (ToolOutput, tempfile
     let work = tempfile::tempdir().unwrap();
     let limits = CallLimits {
         max_output: u64::MAX,
+        max_drawing_points: pointcloud_core::DEFAULT_DRAWING_POINTS,
     };
     let output = cloud::call_value(name, &arguments, &limits, &work, &ops::never_stop)
         .unwrap_or_else(|error| panic!("{name}: {error:?}"));
