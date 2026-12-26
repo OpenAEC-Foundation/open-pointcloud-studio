@@ -1024,6 +1024,28 @@ fn watching(seen: Arc<std::sync::Mutex<Vec<PathBuf>>>) -> Seam {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drawing_holds_no_more_points_than_the_service_allows() {
+    let service = Service::new();
+    let arguments = json!({"input": input("xyz", &room()), "box": room_plan()});
+    let drawn = |limit: &'static str| {
+        let router = router_with(Arc::new(AppState::new(
+            service.config(&[("OPENAEC_API_MAX_TEKENPUNTEN", limit)]),
+        )));
+        let arguments = arguments.clone();
+        async move {
+            let (status, _, body) =
+                send(&router, post("/v1/tools/section_drawing", &arguments)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["report"]["drawn_points"].as_u64().unwrap()
+        }
+    };
+    let all = drawn("150000").await;
+    let few = drawn("100").await;
+    assert!(all > 100, "{all}");
+    assert!((1..=100).contains(&few), "{few}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_result_over_the_output_limit_is_refused_before_it_is_written() {
     let service = Service::new();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1593,6 +1615,7 @@ fn the_document_lists_the_tools_and_the_errors_of_the_code() {
         "OPENAEC_API_LOGVORM",
         "OPENAEC_API_MAX_LICHAAM_MIB",
         "OPENAEC_API_MAX_UITKOMST_MIB",
+        "OPENAEC_API_MAX_TEKENPUNTEN",
         "OPENAEC_API_GELIJKTIJDIG",
         "OPENAEC_API_WACHTRIJ",
         "OPENAEC_API_WACHTEN_S",

@@ -693,6 +693,8 @@ Drag a row of VIEWS onto the paper: the view is placed where you let go. **Place
 
 A click on a view selects it: it is outlined in the accent colour, and Properties shows **Viewport** with what it shows, its place (**X (mm)** and **Y (mm)**, from the lower left corner of the paper) and its size or scale. Drag it to move it. **Delete**, or **Remove from sheet**, takes it off the sheet; its view stays under VIEWS. Escape or a click beside it lets go of it. With nothing selected, Properties shows the sheet: its number, name, paper and orientation, and the **Title block** with the project, the date and who drew it; the scale in the title block is that of the drawings on the sheet when they share one, else "as indicated".
 
+The status bar names the **House style** in use, and a click on it chooses the folder of another; **Reset shared style** in the properties of a sheet goes back to the default. The border and the title block of every sheet take the main colour of the style, and the title block shows its logo, a PNG or JPEG image, at the right of the project name; both are on the paper and in the PDF. A style without a logo leaves that place empty.
+
 A view on a sheet follows its view: a drawing made again or with another crop region, and a view renamed or updated, show on the sheet as they are now. A view or drawing that is deleted leaves its frame on the sheet with **view missing**. A drawing placed on a sheet is made in the background, one after another, when the sheet is shown and the drawing is not made in this session yet; until then its frame says it is being made, or which scans to open.
 
 ### Annotations

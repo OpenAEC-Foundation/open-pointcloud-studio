@@ -1,12 +1,56 @@
-//! The two sheet frames use the primary colour of the shared company style.
+//! What a sheet takes from the shared company style: the primary colour for
+//! its two frames and the logo for its title block.
 use std::path::Path;
+use std::sync::Arc;
 
 use super::plot::INK;
+
+/// A larger file is no logo.
+const MAX_LOGO_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The logo as a PNG on white, which the paper and the PDF both draw.
+#[derive(Clone, Debug)]
+pub(crate) struct Logo {
+    pub png: Arc<Vec<u8>>,
+    pub pixels: [u32; 2],
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct SheetBrand {
     pub name: String,
     pub frame: [u8; 3],
+    /// None when the style has no logo, or one that is no PNG or JPEG.
+    pub logo: Option<Logo>,
+}
+
+/// Read a logo and lay it on white: a PDF picture has no transparency.
+fn logo(path: &Path) -> Option<Logo> {
+    if std::fs::metadata(path).ok()?.len() > MAX_LOGO_BYTES {
+        return None;
+    }
+    let picture = image::load_from_memory(&std::fs::read(path).ok()?)
+        .ok()?
+        .to_rgba8();
+    let pixels = [picture.width(), picture.height()];
+    if pixels[0] == 0 || pixels[1] == 0 {
+        return None;
+    }
+    let mut flat = image::RgbImage::new(pixels[0], pixels[1]);
+    for (from, to) in picture.pixels().zip(flat.pixels_mut()) {
+        let alpha = u32::from(from[3]);
+        for channel in 0..3 {
+            let mixed = (u32::from(from[channel]) * alpha + 255 * (255 - alpha) + 127) / 255;
+            to[channel] = mixed as u8;
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgb8(flat)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(Logo {
+        png: Arc::new(png),
+        pixels,
+    })
 }
 
 impl From<openaec_huisstijl::Installed> for SheetBrand {
@@ -23,6 +67,7 @@ impl From<openaec_huisstijl::Installed> for SheetBrand {
             })
             .unwrap_or(INK);
         Self {
+            logo: summary.logo.as_deref().and_then(logo),
             name: summary.brand,
             frame,
         }
@@ -60,5 +105,40 @@ mod tests {
         let brand = load(root.path()).unwrap();
         assert_eq!(brand.name, "Survey Field");
         assert_eq!(brand.frame, [18, 58, 188]);
+    }
+
+    #[test]
+    fn a_folder_of_the_company_gives_its_logo_on_white() {
+        let root = tempfile::tempdir().unwrap();
+        let company = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(company.path().join("logos")).unwrap();
+        // Two pixels wide: one opaque blue, one wholly transparent.
+        let mut picture = image::RgbaImage::new(2, 1);
+        picture.put_pixel(0, 0, image::Rgba([0, 85, 170, 255]));
+        picture.put_pixel(1, 0, image::Rgba([0, 0, 0, 0]));
+        picture
+            .save(company.path().join("logos").join("main.png"))
+            .unwrap();
+        std::fs::write(
+            company.path().join("brand.yaml"),
+            "brand:\n  name: Jansen Bouw\ncolors:\n  primary: \"#0055aa\"\nlogos:\n  main: logos/main.png\n",
+        )
+        .unwrap();
+        let brand = select(root.path(), Some(company.path())).unwrap().unwrap();
+        assert_eq!(brand.name, "Jansen Bouw");
+        assert_eq!(brand.frame, [0, 85, 170]);
+        let logo = brand.logo.expect("the logo of the folder");
+        assert_eq!(logo.pixels, [2, 1]);
+        let flat = image::load_from_memory(&logo.png).unwrap().to_rgb8();
+        assert_eq!(flat.get_pixel(0, 0).0, [0, 85, 170]);
+        assert_eq!(flat.get_pixel(1, 0).0, [255, 255, 255]);
+        // The choice is kept for the next start, and taken back with the logo.
+        assert!(load(root.path()).unwrap().logo.is_some());
+        assert!(select(root.path(), None).unwrap().is_none());
+        assert!(load(root.path()).is_none());
+        // A style whose logo is no picture this application reads has none.
+        std::fs::write(company.path().join("logos").join("main.png"), "<svg/>").unwrap();
+        let brand = select(root.path(), Some(company.path())).unwrap().unwrap();
+        assert!(brand.logo.is_none());
     }
 }

@@ -29,6 +29,7 @@ Metadata:
           - EphemeralStorageGiB
           - MaxBodyMib
           - MaxOutputMib
+          - MaxDrawingPoints
           - ConcurrentCalls
           - WaitingRoom
           - TimeLimitSeconds
@@ -107,6 +108,12 @@ Parameters:
     MinValue: 1
     MaxValue: 1024
     Description: OPENAEC_API_MAX_UITKOMST_MIB, the largest result file before base64.
+  MaxDrawingPoints:
+    Type: Number
+    Default: 150000
+    MinValue: 1
+    MaxValue: 400000
+    Description: OPENAEC_API_MAX_TEKENPUNTEN, the most points in a section drawing.
   ConcurrentCalls:
     Type: Number
     Default: 2
@@ -425,6 +432,8 @@ Resources:
               Value: !Ref MaxBodyMib
             - Name: OPENAEC_API_MAX_UITKOMST_MIB
               Value: !Ref MaxOutputMib
+            - Name: OPENAEC_API_MAX_TEKENPUNTEN
+              Value: !Ref MaxDrawingPoints
             - Name: OPENAEC_API_GELIJKTIJDIG
               Value: !Ref ConcurrentCalls
             - Name: OPENAEC_API_WACHTRIJ

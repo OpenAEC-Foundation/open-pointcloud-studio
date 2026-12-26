@@ -62,6 +62,7 @@ impl AppState {
     fn call_limits(&self) -> CallLimits {
         CallLimits {
             max_output: self.config.max_output,
+            max_drawing_points: self.config.max_drawing_points,
         }
     }
 }
