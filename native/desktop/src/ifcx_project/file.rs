@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use pointcloud_core::{MeshGeometry, MeshTopology};
 use serde_json::{json, Value};
 
 use super::document::{self, Document};
+use super::mesh_file;
 use super::Open;
 use crate::camera_views::SectionBox;
 use crate::ifcx_scans;
@@ -28,11 +30,18 @@ pub type Checksums = HashMap<PathBuf, (u64, Option<SystemTime>, String)>;
 /// the number of points of the scan they are for.
 pub type Masks = HashMap<String, (u64, Arc<DeletionMask>)>;
 
+/// The meshes made of scans, by the path of the node of each scan.
+pub type Meshes = HashMap<String, Arc<MeshGeometry>>;
+
+/// The meshes that were read, each with its open edges and parts counted.
+pub type ReadMeshes = HashMap<String, (Arc<MeshGeometry>, MeshTopology)>;
+
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub open: Open,
     pub checksums: Checksums,
     pub masks: Masks,
+    pub meshes: ReadMeshes,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +85,49 @@ fn read_mask(
         return Err("it is not the file the project was saved with".into());
     }
     Ok((total, Arc::new(mask)))
+}
+
+/// The mesh of a scan as the project names it.
+fn read_mesh(folder: &Path, named: &document::MeshFile) -> Result<MeshGeometry, String> {
+    let bytes = fs::read(beside(folder, &named.file)).map_err(|error| error.to_string())?;
+    if mesh_file::checksum_of(&bytes) != named.sha256 {
+        return Err("it is not the file the project was saved with".into());
+    }
+    let mesh = mesh_file::read(&bytes)?;
+    if mesh.triangles.len() as u64 != named.triangles {
+        return Err("it has another number of triangles than the project says".into());
+    }
+    Ok(mesh)
+}
+
+/// Write the meshes the project names beside it. A file is named after its
+/// content, so one that is there already is the same.
+fn write_meshes(folder: &Path, document: &Document, meshes: &Meshes) -> Result<(), String> {
+    for scan in &document.scans {
+        let Some(named) = &scan.mesh else {
+            continue;
+        };
+        let path = beside(folder, &named.file);
+        if fs::read(&path).is_ok_and(|bytes| mesh_file::checksum_of(&bytes) == named.sha256) {
+            continue;
+        }
+        let mesh = meshes
+            .get(&scan.id)
+            .ok_or_else(|| format!("the mesh of {} is not at hand", scan.relative))?;
+        let result = || -> io::Result<()> {
+            let file = tempfile::NamedTempFile::new_in(folder)?;
+            let mut writer = io::BufWriter::new(file);
+            mesh_file::write(mesh, &mut writer)?;
+            let file = writer
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)?;
+            file.as_file().sync_all()?;
+            file.persist(&path).map_err(|error| error.error)?;
+            Ok(())
+        };
+        result().map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Write the deleted points the project names beside it. A file is named
@@ -174,6 +226,21 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
             }
         }
     }
+    let mut meshes = ReadMeshes::new();
+    for scan in &document.scans {
+        if let Some(named) = &scan.mesh {
+            match read_mesh(folder, named) {
+                Ok(mesh) => {
+                    let topology = pointcloud_core::mesh_topology(&mesh);
+                    meshes.insert(scan.id.clone(), (Arc::new(mesh), topology));
+                }
+                Err(error) => problems.push(format!(
+                    "the mesh of {} could not be read ({}): {error}",
+                    scan.relative, named.file
+                )),
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(super::named(problems.iter().map(String::as_str)));
     }
@@ -181,6 +248,7 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
         open: opened(path, text, document)?,
         checksums,
         masks,
+        meshes,
     })
 }
 
@@ -274,6 +342,7 @@ pub fn save(
     was: Option<Open>,
     mut checksums: Checksums,
     masks: &Masks,
+    meshes: &Meshes,
 ) -> Result<Saved, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let same = |other: &Path| {
@@ -293,20 +362,27 @@ pub fn save(
     let changed = refer(&mut document, &path, same_folder, &mut checksums)?;
     let folder = path.parent().ok_or("the project has no folder")?;
     write_masks(folder, &document, masks)?;
-    // Masks the project named before and no longer names, once it is saved.
+    write_meshes(folder, &document, meshes)?;
+    // The files beside a project: the deleted points and the mesh of a scan.
+    let files = |document: &Document| -> Vec<String> {
+        document
+            .scans
+            .iter()
+            .flat_map(|scan| {
+                let deleted = scan.deletions.as_ref().map(|named| named.file.clone());
+                let mesh = scan.mesh.as_ref().map(|named| named.file.clone());
+                deleted.into_iter().chain(mesh)
+            })
+            .collect()
+    };
+    // Those the project named before and no longer names, once it is saved.
+    let named = files(&document);
     let stale: Vec<PathBuf> = was
         .iter()
         .filter(|_| own)
-        .flat_map(|was| &was.document.scans)
-        .filter_map(|scan| scan.deletions.as_ref())
-        .filter(|old| {
-            !document.scans.iter().any(|scan| {
-                scan.deletions
-                    .as_ref()
-                    .is_some_and(|new| new.file == old.file)
-            })
-        })
-        .map(|old| beside(folder, &old.file))
+        .flat_map(|was| files(&was.document))
+        .filter(|old| !named.contains(old))
+        .map(|old| beside(folder, &old))
         .collect();
     let mut notes = Vec::new();
     if !changed.is_empty() {

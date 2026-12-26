@@ -63,6 +63,7 @@ fn load(studio: &mut Studio, path: &Path) {
 fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
     let (document, notes) = studio.project_document()?;
     let masks = studio.project_masks(&document);
+    let meshes = studio.project_meshes(&document);
     let result = file::save(
         path,
         document,
@@ -70,6 +71,7 @@ fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
         studio.project.open.clone(),
         studio.project.checksums.clone(),
         &masks,
+        &meshes,
     );
     let answer = result
         .as_ref()
@@ -814,12 +816,7 @@ fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
     studio.clouds[0].colours = fresh.clouds[0].colours.take();
     for path in [desk.project(), copy.clone()] {
         let reason = save(&mut studio, &path).unwrap_err();
-        for detail in [
-            "hall.xyz",
-            "photo colours",
-            "generated mesh",
-            "detected faces",
-        ] {
+        for detail in ["hall.xyz", "photo colours", "detected faces"] {
             assert!(reason.contains(detail), "{reason}");
         }
     }
@@ -830,6 +827,109 @@ fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
     studio.clouds[0].faces = None;
     studio.clouds[0].mesh_from_file = true;
     assert!(studio.project_document().is_ok());
+}
+
+fn roof_mesh() -> Arc<pointcloud_core::MeshGeometry> {
+    Arc::new(pointcloud_core::MeshGeometry {
+        vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.25], [0.0, 1.0, 1.0 / 3.0]],
+        triangles: vec![[0, 1, 2]],
+        colors: Some(vec![[9, 8, 7]; 3]),
+        normals: None,
+    })
+}
+
+#[test]
+fn a_generated_mesh_is_kept_beside_the_project_and_comes_back() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    first.clouds[0].mesh = Some(roof_mesh());
+    first.clouds[0].mesh_visible = false;
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let key = "openaec::pointcloud::scan";
+    let file: Value = serde_json::from_str(&desk.text()).unwrap();
+    let scan = file["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["attributes"][key]["meshTriangles"] == 1)
+        .expect("the scan names its mesh");
+    assert_eq!(scan["attributes"][key]["meshHidden"], true);
+    let name = scan["attributes"][key]["meshPath"].as_str().unwrap();
+    let mesh = desk.at(name);
+    assert!(mesh.is_file(), "{name}");
+    let before = desk.text();
+    assert_eq!(save(&mut first, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), before);
+
+    // On another computer the same mesh is on the same scan.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    let back = second.clouds[0].mesh.clone().expect("a mesh");
+    let made = roof_mesh();
+    assert_eq!(back.vertices, made.vertices);
+    assert_eq!(back.triangles, made.triangles);
+    assert_eq!(back.colors, made.colors);
+    assert!(back.normals.is_none());
+    assert!(!second.clouds[0].mesh_from_file);
+    assert!(!second.clouds[0].mesh_visible);
+    assert!(second.clouds[0].mesh_topology.is_some());
+    assert!(second.clouds[1].mesh.is_none());
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+
+    // A workspace without a project does not lose its mesh to one.
+    let mut third = desk.user("third");
+    load(&mut third, &desk.at("scans/hall.xyz"));
+    third.clouds[0].mesh = Some(roof_mesh());
+    assert!(open(&mut third, &desk.project())
+        .unwrap_err()
+        .contains("a mesh was made of hall.xyz"));
+    assert!(third.clouds[0].mesh.is_some());
+
+    // A mesh that is damaged or gone: the project does not open.
+    let good = fs::read(&mesh).unwrap();
+    let mut other = good.clone();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    for bad in [Some(other), Some(good[..30].to_vec()), None] {
+        match bad {
+            Some(bytes) => fs::write(&mesh, bytes).unwrap(),
+            None => fs::remove_file(&mesh).unwrap(),
+        }
+        let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+        assert!(error.contains("the mesh of scans/hall.xyz"), "{error}");
+    }
+    // Saving puts it back.
+    first.clouds[1].visible = !first.clouds[1].visible;
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    assert_eq!(fs::read(&mesh).unwrap(), good);
+
+    // Shown again: the same file, and the project says so.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    second.clouds[0].mesh_visible = true;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!desk.text().contains("meshHidden\": true"));
+    assert!(mesh.is_file());
+    // Another mesh: a new file, and the old one goes.
+    second.clouds[0].mesh = Some(Arc::new(pointcloud_core::MeshGeometry {
+        vertices: vec![[0.0; 3], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+        triangles: vec![[0, 1, 2]],
+        colors: None,
+        normals: None,
+    }));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!mesh.exists());
+    // Without the mesh the project names none.
+    second.clouds[0].mesh = None;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!desk.text().contains(".mesh\""));
+    let left: Vec<_> = fs::read_dir(desk.folder.path())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.ends_with(".mesh"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

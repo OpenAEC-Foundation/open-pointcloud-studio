@@ -59,6 +59,39 @@ pub struct Scan {
     pub visible: bool,
     /// The points that were deleted from it, when there are any.
     pub deletions: Option<Deletions>,
+    /// The mesh that was made of it, when there is one.
+    pub mesh: Option<MeshFile>,
+}
+
+/// The mesh that was made of a scan. It is in a file of its own beside the
+/// project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeshFile {
+    pub triangles: u64,
+    /// The SHA-256 of the file.
+    pub sha256: String,
+    /// Where the file is from the folder of the project, with "/".
+    pub file: String,
+    /// Whether the mesh is shown.
+    pub visible: bool,
+}
+
+impl MeshFile {
+    /// That of a mesh with this checksum, in the file its scan and its
+    /// content name.
+    pub fn of(scan: &str, triangles: u64, sha256: &str, visible: bool) -> Self {
+        let name: String = scan
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(32)
+            .collect();
+        Self {
+            triangles,
+            file: format!("{name}-{}.mesh", &sha256[..sha256.len().min(16)]),
+            sha256: sha256.to_owned(),
+            visible,
+        }
+    }
 }
 
 /// Which points of a scan are deleted. The mask is in a file of its own
@@ -163,6 +196,14 @@ struct ScanData {
     deletions_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deletions_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_triangles: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mesh_hidden: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_classes: Vec<u8>,
 }
@@ -848,6 +889,10 @@ fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
         deleted_points: scan.deletions.as_ref().map(|deletions| deletions.points),
         deletions_digest: scan.deletions.as_ref().map(|deletions| deletions.digest.clone()),
         deletions_path: scan.deletions.as_ref().map(|deletions| deletions.file.clone()),
+        mesh_triangles: scan.mesh.as_ref().map(|mesh| mesh.triangles),
+        mesh_sha256: scan.mesh.as_ref().map(|mesh| mesh.sha256.clone()),
+        mesh_path: scan.mesh.as_ref().map(|mesh| mesh.file.clone()),
+        mesh_hidden: scan.mesh.as_ref().is_some_and(|mesh| !mesh.visible),
         hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
@@ -1185,6 +1230,24 @@ impl Node {
                 ))
             }
         };
+        let mesh = match (data.mesh_triangles, data.mesh_sha256, data.mesh_path) {
+            (None, None, None) => None,
+            (Some(triangles), Some(sha256), Some(file)) => {
+                crate::ifcx_scans::check_relative(&file).map_err(|error| error.to_string())?;
+                Some(MeshFile {
+                    triangles,
+                    sha256,
+                    file,
+                    visible: !data.mesh_hidden,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "scan {} has a mesh, and the file does not say which",
+                    data.path
+                ))
+            }
+        };
         let mut classes = ClassVisibility::default();
         for code in data.hidden_classes {
             classes.set(code, false);
@@ -1204,6 +1267,7 @@ impl Node {
                 .get(VISIBILITY)
                 .is_none_or(|value| value["visibility"] != "invisible"),
             deletions,
+            mesh,
         };
         Ok((scan, classes))
     }

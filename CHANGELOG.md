@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+- A project keeps the mesh you made of a scan: saving writes it in a file beside the project, and opening the project puts the same mesh back on the scan, shown or hidden as it was. Before, a project with such a mesh could not be saved.
+
 ## 2026.52.2 - 2026-12-26
 
 - A project keeps the points you deleted from a scan: saving writes which points are gone in a small file beside the project, and opening the project hides them again. The scan file itself is not changed.
