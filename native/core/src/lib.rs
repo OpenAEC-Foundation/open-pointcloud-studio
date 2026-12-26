@@ -246,7 +246,7 @@ fn quaternion_axes(rotation: [f64; 4]) -> Option<[[f64; 3]; 3]> {
     ])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Bounds {
     pub min: [f64; 3],
     pub max: [f64; 3],

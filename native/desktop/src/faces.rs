@@ -1035,6 +1035,115 @@ impl FaceLayer {
     }
 }
 
+/// A layer of faces as a project keeps it.
+pub(crate) struct KeptLayer {
+    /// The faces as the job found them.
+    pub(crate) surfaces: Arc<DetectedSurfaces>,
+    pub(crate) seconds: f64,
+    /// The scans that took part, as their places in the list of the window.
+    pub(crate) scans: Vec<usize>,
+    /// Why the faces are out of date: the name of the reason and the scan it
+    /// is about.
+    pub(crate) outdated: Option<(String, String)>,
+    pub(crate) visible: bool,
+}
+
+impl Stale {
+    /// The file name of the scan the reason is about.
+    fn scan(&self) -> &str {
+        match self {
+            Self::Points(name) | Self::Index(name) | Self::Removed(name) | Self::Moved(name) => {
+                name
+            }
+        }
+    }
+
+    /// The reason with this name in the local API, about `scan`.
+    fn named(reason: &str, scan: String) -> Self {
+        match reason {
+            "index" => Self::Index(scan),
+            "scan" => Self::Removed(scan),
+            "moved" => Self::Moved(scan),
+            _ => Self::Points(scan),
+        }
+    }
+}
+
+impl Studio {
+    /// The faces of the scan at `index`, as a project keeps them.
+    pub(crate) fn faces_to_keep(&self, index: usize) -> Option<KeptLayer> {
+        let layer = self.clouds.get(index)?.faces.as_ref()?;
+        Some(KeptLayer {
+            surfaces: Arc::clone(&layer.detected),
+            seconds: layer.seconds,
+            scans: layer
+                .basis
+                .iter()
+                .filter_map(|basis| {
+                    let identity = basis.identity.upgrade()?;
+                    self.clouds
+                        .iter()
+                        .position(|entry| Arc::ptr_eq(&entry.load_identity, &identity))
+                })
+                .collect(),
+            outdated: layer
+                .stale
+                .as_ref()
+                .map(|stale| (stale.name().to_owned(), stale.scan().to_owned())),
+            visible: layer.visible,
+        })
+    }
+
+    /// Give the scan at `index` the faces a project kept for it. The scans
+    /// stand and hold the points they did when the project was saved, so
+    /// the faces belong to them as they are now.
+    pub(crate) fn keep_faces(&mut self, index: usize, kept: KeptLayer) -> Result<(), String> {
+        let surfaces = kept.surfaces;
+        let found = !surfaces.planes.is_empty() || !surfaces.cylinders.is_empty();
+        let (flat, deviation) = if found {
+            viewer_meshes(&surfaces, surfaces.config.distance_tolerance)
+                .map_err(|error| error.to_string())?
+        } else {
+            Default::default()
+        };
+        let stale = kept
+            .outdated
+            .map(|(reason, scan)| Stale::named(&reason, scan));
+        let basis = match stale {
+            Some(_) => Vec::new(),
+            None => kept
+                .scans
+                .iter()
+                .filter_map(|scan| self.clouds.get(*scan))
+                .map(|entry| Basis {
+                    identity: Arc::downgrade(&entry.load_identity),
+                    name: display_name(&entry.cloud.path).to_owned(),
+                    deleted: entry.deleted.as_ref().map(Arc::clone),
+                    // An index that is read or built after the project was
+                    // opened holds the points of the same file.
+                    index: None,
+                    transform: entry.transform,
+                })
+                .collect(),
+        };
+        let colouring = self.faces.settings.colouring;
+        let entry = self.clouds.get_mut(index).ok_or("the scan is not open")?;
+        entry.faces = Some(FaceLayer {
+            detected: Arc::clone(&surfaces),
+            placed: surfaces,
+            flat: Arc::new(flat),
+            deviation: Arc::new(deviation),
+            colouring,
+            visible: kept.visible,
+            selected: None,
+            basis,
+            stale,
+            seconds: kept.seconds,
+        });
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 impl FaceLayer {
     /// A layer without faces that shows one mesh in both colourings, for
@@ -3129,4 +3238,4 @@ impl Studio {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

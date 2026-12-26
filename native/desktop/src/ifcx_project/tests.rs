@@ -809,20 +809,143 @@ fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
         .contains("colours from photos"));
     assert!(fresh.clouds[0].colours.is_some());
 
-    studio.clouds[0].faces = Some(crate::faces::FaceLayer::showing(Arc::default(), true));
-    studio.clouds[0].mesh = Some(Arc::default());
-    for path in [desk.project(), copy.clone()] {
-        let reason = save(&mut studio, &path).unwrap_err();
-        for detail in ["hall.xyz", "detected faces"] {
-            assert!(reason.contains(detail), "{reason}");
-        }
-    }
+    // Faces without a project stay in the way of opening one.
+    let mut other = desk.user("third");
+    load(&mut other, &studio.clouds[0].cloud.path);
+    other.clouds[0].faces = Some(crate::faces::FaceLayer::showing(Arc::default(), true));
+    assert!(open(&mut other, &desk.project())
+        .unwrap_err()
+        .contains("faces were detected in hall.xyz"));
+    assert!(other.clouds[0].faces.is_some());
     assert_eq!(fs::read(desk.project()).unwrap(), original);
     assert!(!copy.exists());
 
-    studio.clouds[0].faces = None;
+    studio.clouds[0].mesh = Some(Arc::default());
     studio.clouds[0].mesh_from_file = true;
     assert!(studio.project_document().is_ok());
+}
+
+#[test]
+fn detected_faces_are_kept_beside_the_project_and_come_back() {
+    let desk = Desk::new();
+    let room = crate::faces::tests::write_room_xyz(desk.folder.path());
+    let mut first = desk.user("first");
+    crate::faces::tests::open_layer(&mut first, &room);
+    crate::faces::tests::detect(&mut first, serde_json::json!({}));
+    load(&mut first, &desk.at("roof.xyz"));
+    let with_faces = |studio: &Studio| {
+        studio
+            .clouds
+            .iter()
+            .position(|entry| entry.faces.is_some())
+            .expect("a scan with faces")
+    };
+    let found = first.faces_to_keep(with_faces(&first)).unwrap();
+    assert!(found.surfaces.planes.len() >= 6);
+    assert_eq!((found.scans.len(), &found.outdated), (1, &None));
+    let drawn = |studio: &Studio| {
+        let layer = studio.clouds[with_faces(studio)].faces.as_ref().unwrap();
+        layer.shown().map(|mesh| mesh.triangles.len())
+    };
+    assert!(drawn(&first).unwrap() > 0);
+
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let named = |studio: &Studio| {
+        let open = studio.project.open.as_ref().unwrap();
+        open.document
+            .scans
+            .iter()
+            .find_map(|scan| scan.faces.clone())
+    };
+    let kept = named(&first).unwrap();
+    let count = found.surfaces.planes.len() + found.surfaces.cylinders.len();
+    assert_eq!((kept.count, kept.visible), (count as u64, true));
+    assert!(kept.file.ends_with(".faces"));
+    let file = desk.at(&kept.file);
+    let good = fs::read(&file).unwrap();
+    assert!(desk.text().contains(&format!("\"{}\"", kept.file)));
+
+    // Another user gets the same faces, drawn the same.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    let back = second.faces_to_keep(with_faces(&second)).unwrap();
+    assert_eq!(back.surfaces, found.surfaces);
+    assert_eq!(
+        (back.scans.len(), &back.outdated, back.visible),
+        (1, &None, true)
+    );
+    assert_eq!(back.seconds.to_bits(), found.seconds.to_bits());
+    assert_eq!(drawn(&second), drawn(&first));
+    // They are the faces of the file, so a save writes nothing.
+    assert_eq!(
+        second
+            .project_document()
+            .unwrap()
+            .0
+            .scans
+            .iter()
+            .find_map(|scan| scan.faces.clone()),
+        Some(kept.clone())
+    );
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+
+    // Hidden faces come back hidden, in the same file.
+    let at = with_faces(&second);
+    let _ = second.update(Message::Faces(crate::faces::FaceAction::Visible(at, false)));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!named(&second).unwrap().visible);
+    assert_eq!(fs::read(&file).unwrap(), good);
+    let mut third = desk.user("third");
+    open(&mut third, &desk.project()).unwrap();
+    assert_eq!(drawn(&third), None);
+    assert!(!third.faces_to_keep(with_faces(&third)).unwrap().visible);
+
+    // Faces that are damaged or gone: the project does not open.
+    let mut other = good.clone();
+    let last = other.len() - 3;
+    other[last] ^= 1;
+    for bad in [Some(other), Some(good[..30].to_vec()), None] {
+        match bad {
+            Some(bytes) => fs::write(&file, bytes).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+        assert!(error.contains("the detected faces of room.xyz"), "{error}");
+    }
+    // Saving puts them back.
+    let _ = third.update(Message::Faces(crate::faces::FaceAction::Visible(
+        with_faces(&third),
+        true,
+    )));
+    assert_eq!(save(&mut third, &desk.project()), Ok(true));
+    assert_eq!(fs::read(&file).unwrap(), good);
+
+    // Faces that are out of date say so after the project is opened again,
+    // in a file of their own; the old one goes.
+    let at = with_faces(&third);
+    let total = third.clouds[at].cloud.total_points;
+    third.clouds[at].deleted = Some(deleted(total, &[5]));
+    third.settle_faces();
+    let outdated = third.faces_to_keep(at).unwrap().outdated;
+    assert_eq!(outdated, Some(("points".to_owned(), "room.xyz".to_owned())));
+    assert_eq!(save(&mut third, &desk.project()), Ok(true));
+    assert!(!file.exists());
+    let mut fourth = desk.user("fourth");
+    open(&mut fourth, &desk.project()).unwrap();
+    let at = with_faces(&fourth);
+    assert_eq!(fourth.faces_to_keep(at).unwrap().outdated, outdated);
+    assert_eq!(fourth.faces_to_keep(at).unwrap().surfaces, found.surfaces);
+
+    // With the faces cleared the project names none and no file is left.
+    fourth.clouds[at].faces = None;
+    assert_eq!(save(&mut fourth, &desk.project()), Ok(true));
+    assert!(!desk.text().contains(".faces\""));
+    let left: Vec<_> = fs::read_dir(desk.folder.path())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.ends_with(".faces"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 fn painted(
