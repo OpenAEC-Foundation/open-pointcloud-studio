@@ -237,6 +237,9 @@ pub struct DeletionMask {
 }
 
 impl DeletionMask {
+    /// What a file of deleted points starts with.
+    const MARK: &'static [u8; 8] = b"OPSDEL01";
+
     pub fn new(total_points: u64) -> Result<Self, String> {
         let words = usize::try_from(total_points.div_ceil(64))
             .map_err(|_| "point count exceeds address space")?;
@@ -264,6 +267,47 @@ impl DeletionMask {
             }
         }
         hash
+    }
+
+    /// The mask as a file: a mark, the number of points of the scan and the
+    /// words of the mask, least significant byte first.
+    pub fn to_file(&self, total_points: u64) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(16 + self.bits.len() * 8);
+        bytes.extend_from_slice(Self::MARK);
+        bytes.extend_from_slice(&total_points.to_le_bytes());
+        for word in &self.bits {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The mask in a file of `to_file` and the number of points it is for.
+    pub fn from_file(bytes: &[u8]) -> Result<(Self, u64), String> {
+        let wrong = || "it is not a file of deleted points".to_string();
+        let (mark, rest) = bytes.split_at_checked(8).ok_or_else(wrong)?;
+        let (total, words) = rest.split_at_checked(8).ok_or_else(wrong)?;
+        if mark != Self::MARK {
+            return Err(wrong());
+        }
+        let total = u64::from_le_bytes(total.try_into().map_err(|_| wrong())?);
+        let mut mask = Self::new(total)?;
+        if words.len() != mask.bits.len() * 8 {
+            return Err("it does not have the length of its number of points".into());
+        }
+        for (word, bytes) in mask.bits.iter_mut().zip(words.as_chunks::<8>().0) {
+            *word = u64::from_le_bytes(*bytes);
+            mask.count += u64::from(word.count_ones());
+        }
+        let spare = mask.bits.len() as u64 * 64 - total;
+        if spare > 0
+            && mask
+                .bits
+                .last()
+                .is_some_and(|last| last >> (64 - spare) != 0)
+        {
+            return Err("it deletes points the scan does not have".into());
+        }
+        Ok((mask, total))
     }
 
     /// A selection can reuse its exact cached bounds when no selected source

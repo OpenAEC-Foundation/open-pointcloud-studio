@@ -11,13 +11,14 @@ mod tests;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use iced::Task;
 use serde_json::{json, Value};
 
 pub use document::SCHEMA_VERSION;
-use document::{Document, Scan};
-use file::{Checksums, Loaded, Saved};
+use document::{Deletions, Document, Scan};
+use file::{Checksums, Loaded, Masks, Saved};
 
 use crate::camera_views::{self, SavedView, SectionBox};
 use crate::i18n::{key, tr, tr_args};
@@ -67,6 +68,9 @@ pub struct ProjectTool {
     /// Whether a project is being read or written.
     pending: bool,
     checksums: Checksums,
+    /// The deleted points of the project that was opened, until its scans
+    /// are loaded.
+    masks: Masks,
 }
 
 impl ProjectTool {
@@ -171,12 +175,6 @@ fn merged<T: Clone + PartialEq>(
 /// Changes that cannot be reconstructed from the referenced scan file.
 fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
     let name = || display_name(&entry.cloud.path);
-    if entry.deleted_count() > 0 {
-        return Some(format!(
-            "points were deleted in {}, and a project refers to the scan file; export the scan without them, or undo the deletion",
-            name()
-        ));
-    }
     let mut layers = Vec::new();
     if entry
         .colours
@@ -401,6 +399,7 @@ impl Studio {
                 return Task::none();
             }
         };
+        let masks = self.project_masks(&document);
         self.project.pending = true;
         self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
         let section = self.project_section();
@@ -409,7 +408,7 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    file::save(&path, document, section, open, checksums).map(Box::new)
+                    file::save(&path, document, section, open, checksums, &masks).map(Box::new)
                 })
                 .await
                 .map_err(|error| error.to_string())?
@@ -418,6 +417,27 @@ impl Studio {
                 Message::Project(ProjectAction::Saved(result, notes.clone(), job.clone()))
             },
         )
+    }
+
+    /// The deleted points of the scans of `document`, as the window has them.
+    fn project_masks(&self, document: &Document) -> Masks {
+        document
+            .scans
+            .iter()
+            .filter(|scan| scan.deletions.is_some())
+            .filter_map(|scan| {
+                let source = camera_views::source_key(&scan.path);
+                let entry = self
+                    .clouds
+                    .iter()
+                    .find(|entry| camera_views::source_key(&entry.cloud.path) == source)?;
+                let mask = entry.deleted.as_ref()?;
+                Some((
+                    scan.id.clone(),
+                    (entry.cloud.total_points, Arc::clone(mask)),
+                ))
+            })
+            .collect()
     }
 
     /// The project keeps the box the user can turn back on. A fresh workspace
@@ -494,16 +514,20 @@ impl Studio {
                 .scans
                 .iter()
                 .find(|scan| camera_views::source_key(&scan.path) == source);
+            let deleted = entry.deleted.as_deref().filter(|mask| mask.count > 0);
             document.scans.push(match known {
                 Some(scan) => Scan {
                     transform: entry.transform,
                     visible: entry.visible,
+                    deletions: deleted.map(|mask| Deletions::of(&scan.id, mask)),
                     ..scan.clone()
                 },
                 None => {
                     slot += 1;
+                    let id = camera_views::new_guid();
                     Scan {
-                        id: camera_views::new_guid(),
+                        deletions: deleted.map(|mask| Deletions::of(&id, mask)),
+                        id,
                         slot: slot - 1,
                         path: path.clone(),
                         relative: String::new(),
@@ -626,6 +650,12 @@ impl Studio {
                         .into(),
                 );
             }
+            if let Some(entry) = self.clouds.iter().find(|entry| entry.deleted_count() > 0) {
+                return Some(format!(
+                    "points were deleted in {}; save a project or undo the deletion first",
+                    display_name(&entry.cloud.path)
+                ));
+            }
             return self
                 .clouds
                 .iter()
@@ -654,7 +684,11 @@ impl Studio {
         if let Some(work) = self.unsaved_project_work() {
             return Err(work);
         }
-        let Loaded { open, checksums } = loaded;
+        let Loaded {
+            open,
+            checksums,
+            masks,
+        } = loaded;
         let document = &open.document;
         let known = read_known().remove(&open.id).unwrap_or_default();
         let mut views = merged(
@@ -764,6 +798,7 @@ impl Studio {
         );
         self.project.waiting = document.scans.clone();
         self.project.checksums = checksums;
+        self.project.masks = masks;
         let missing: Vec<PathBuf> = document
             .scans
             .iter()
@@ -785,6 +820,7 @@ impl Studio {
             return Task::none();
         }
         let waiting = std::mem::take(&mut self.project.waiting);
+        let mut wrong = None;
         for scan in waiting {
             let loading = self.imports.values().any(|job| job.path == scan.path);
             let entry = self.clouds.iter_mut().find(|entry| {
@@ -797,10 +833,26 @@ impl Studio {
                 Some(entry) => {
                     entry.transform = scan.transform;
                     entry.visible = scan.visible;
+                    match self.project.masks.remove(&scan.id) {
+                        Some((total, _)) if total != entry.cloud.total_points => {
+                            wrong = Some(scan.relative.clone());
+                        }
+                        mask => {
+                            entry.deleted = mask.map(|(_, mask)| mask);
+                            entry.selection = None;
+                        }
+                    }
                     self.revision += 1;
                 }
                 None => self.project.waiting.push(scan),
             }
+        }
+        if let Some(name) = wrong {
+            // Never a project that would be saved without its deletions.
+            self.close_project();
+            let error = format!("the deleted points of {name} are for another number of points");
+            self.status = tr_args("Project not opened: {error}", &[("error", &error)]);
+            return Task::none();
         }
         if !self.project.waiting.is_empty() {
             return Task::none();
@@ -857,6 +909,7 @@ impl Studio {
         self.class_visibility = Default::default();
         self.project.open = None;
         self.project.waiting.clear();
+        self.project.masks.clear();
     }
 
     /// Whether there is a project to save.

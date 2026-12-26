@@ -62,12 +62,14 @@ fn load(studio: &mut Studio, path: &Path) {
 /// What the worker thread of a save does, and its answer.
 fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
     let (document, notes) = studio.project_document()?;
+    let masks = studio.project_masks(&document);
     let result = file::save(
         path,
         document,
         studio.project_section(),
         studio.project.open.clone(),
         studio.project.checksums.clone(),
+        &masks,
     );
     let answer = result
         .as_ref()
@@ -517,23 +519,122 @@ fn what_a_project_cannot_hold_is_refused_or_named() {
     assert!(notes.iter().any(|note| note.contains("closed scans")));
 
     // A mask that an undo left empty is no deletion.
-    let mut mask = crate::selection::DeletionMask::new(4).unwrap();
-    studio.clouds[0].deleted = Some(Arc::new(mask.clone()));
-    assert!(studio.project_document().is_ok());
-    mask.count = 1;
+    let mask = crate::selection::DeletionMask::new(4).unwrap();
     studio.clouds[0].deleted = Some(Arc::new(mask));
-    let error = studio.project_document().unwrap_err();
-    assert!(error.contains("points were deleted in hall.xyz"), "{error}");
-    let mut other = desk.user("second");
-    open(&mut other, &desk.project()).unwrap();
-    other.clouds[0].deleted = studio.clouds[0].deleted.clone();
-    let _ = open(&mut other, &desk.project());
-    assert_eq!(other.clouds[0].deleted_count(), 1);
-    assert!(
-        other.status.contains("points were deleted"),
-        "{}",
-        other.status
+    let (document, _) = studio.project_document().unwrap();
+    assert!(document.scans[0].deletions.is_none());
+}
+
+/// A mask of a scan of `total` points in which `gone` are deleted.
+fn deleted(total: u64, gone: &[u64]) -> Arc<crate::selection::DeletionMask> {
+    let mut bytes = crate::selection::DeletionMask::new(total)
+        .unwrap()
+        .to_file(total);
+    for ordinal in gone {
+        bytes[16 + (ordinal / 8) as usize] |= 1 << (ordinal % 8);
+    }
+    Arc::new(crate::selection::DeletionMask::from_file(&bytes).unwrap().0)
+}
+
+#[test]
+fn deleted_points_are_kept_beside_the_project_and_come_back() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    first.clouds[0].deleted = Some(deleted(4, &[1, 3]));
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let key = "openaec::pointcloud::scan";
+    let file: Value = serde_json::from_str(&desk.text()).unwrap();
+    let scan = file["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["attributes"][key]["deletedPoints"] == 2)
+        .expect("the scan names its deleted points");
+    let name = scan["attributes"][key]["deletionsPath"].as_str().unwrap();
+    let mask = desk.at(name);
+    assert!(mask.is_file(), "{name}");
+    let before = desk.text();
+    assert_eq!(save(&mut first, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), before);
+
+    // On another computer the same points are gone, and no others.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    let hall = second.clouds[0].deleted.clone().expect("a mask");
+    assert_eq!(second.clouds[0].deleted_count(), 2);
+    assert_eq!(
+        (0..4).map(|point| hall.contains(point)).collect::<Vec<_>>(),
+        [false, true, false, true]
     );
+    assert_eq!(second.clouds[1].deleted_count(), 0);
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+
+    // A workspace without a project does not lose its deletions to one.
+    let mut third = desk.user("third");
+    load(&mut third, &desk.at("scans/hall.xyz"));
+    third.clouds[0].deleted = Some(deleted(4, &[0]));
+    assert!(open(&mut third, &desk.project())
+        .unwrap_err()
+        .contains("points were deleted in hall.xyz"));
+    assert_eq!(third.clouds[0].deleted_count(), 1);
+
+    // A mask that is damaged or gone: the project does not open.
+    let good = fs::read(&mask).unwrap();
+    let mut other = good.clone();
+    other[16] ^= 1;
+    for bad in [Some(other), Some(good[..17].to_vec()), None] {
+        match bad {
+            Some(bytes) => fs::write(&mask, bytes).unwrap(),
+            None => fs::remove_file(&mask).unwrap(),
+        }
+        let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+        assert!(
+            error.contains("the deleted points of scans/hall.xyz"),
+            "{error}"
+        );
+    }
+    // Saving puts it back.
+    first.clouds[1].visible = true;
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    assert_eq!(fs::read(&mask).unwrap(), good);
+
+    // Other points deleted: a new file, and the old one goes.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    second.clouds[0].deleted = Some(deleted(4, &[2]));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!mask.exists());
+    // With the deletion undone the project names none.
+    second.clouds[0].deleted = None;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!desk.text().contains(".deleted"));
+    let left: Vec<_> = fs::read_dir(desk.folder.path())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.ends_with(".deleted"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // A mask for another number of points closes the project again.
+    let mut fifth = desk.user("fifth");
+    load(&mut fifth, &desk.at("scans/hall.xyz"));
+    load(&mut fifth, &desk.at("roof.xyz"));
+    let mut loaded = file::open(&desk.project(), Checksums::new()).unwrap();
+    let id = loaded.open.document.scans[0].id.clone();
+    loaded.masks.insert(id, (5, deleted(5, &[4])));
+    let _ = fifth.update(Message::Project(ProjectAction::Opened(
+        Ok(Box::new(loaded)),
+        None,
+    )));
+    let _ = fifth.settle_project();
+    assert!(fifth.project.open.is_none());
+    assert!(
+        fifth.status.contains("another number of points"),
+        "{}",
+        fifth.status
+    );
+    assert_eq!(fifth.clouds[0].deleted_count(), 0);
 }
 
 #[test]
