@@ -72,6 +72,14 @@ pub fn checksum(mesh: &MeshGeometry) -> String {
     hex(hashing.0.finalize())
 }
 
+/// The SHA-256 of what `write` writes, without keeping it.
+pub fn checksum_written(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> String {
+    let mut hashing = Hashing(Sha256::new());
+    // Hashing does not fail.
+    let _ = write(&mut hashing);
+    hex(hashing.0.finalize())
+}
+
 /// The SHA-256 of the bytes of a file.
 pub fn checksum_of(bytes: &[u8]) -> String {
     hex(Sha256::digest(bytes))

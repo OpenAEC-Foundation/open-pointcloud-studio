@@ -18,8 +18,9 @@ use iced::Task;
 use serde_json::{json, Value};
 
 pub use document::SCHEMA_VERSION;
-use document::{Deletions, Document, MeshFile, Scan};
-use file::{Checksums, Loaded, Masks, Meshes, ReadMeshes, Saved};
+use document::{ColourFile, Deletions, Document, MeshFile, Scan};
+use file::{Checksums, Colours, Loaded, Masks, Meshes, ReadMeshes, Saved};
+use pointcloud_core::photo_colour::PointColours;
 use pointcloud_core::MeshGeometry;
 
 use crate::camera_views::{self, SavedView, SectionBox};
@@ -78,6 +79,12 @@ pub struct ProjectTool {
     meshes: ReadMeshes,
     /// The checksums of the meshes of the window, worked out once for each.
     mesh_sums: std::cell::RefCell<Vec<(Arc<MeshGeometry>, String)>>,
+    /// The photo colours of the project that was opened, until its scans
+    /// are loaded.
+    colours: Colours,
+    /// The checksums of the photo colours of the window, worked out once
+    /// for each.
+    colour_sums: std::cell::RefCell<Vec<(Arc<PointColours>, String)>>,
 }
 
 impl ProjectTool {
@@ -187,17 +194,15 @@ fn generated_mesh(entry: &crate::CloudEntry) -> Option<&Arc<MeshGeometry>> {
         .filter(|_| !entry.cloud.points.is_empty() && !entry.mesh_from_file)
 }
 
+/// The colours the points of a scan were given from photos.
+fn photo_colours(entry: &crate::CloudEntry) -> Option<&Arc<PointColours>> {
+    entry.colours.as_ref().filter(|colours| !colours.is_empty())
+}
+
 /// Changes that cannot be reconstructed from the referenced scan file.
 fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
     let name = || display_name(&entry.cloud.path);
     let mut layers = Vec::new();
-    if entry
-        .colours
-        .as_ref()
-        .is_some_and(|colours| !colours.is_empty())
-    {
-        layers.push("photo colours");
-    }
     if generated_mesh(entry).is_some() && entry.texture.is_some() {
         layers.push("photo texture of the mesh");
     }
@@ -414,8 +419,7 @@ impl Studio {
                 return Task::none();
             }
         };
-        let masks = self.project_masks(&document);
-        let meshes = self.project_meshes(&document);
+        let beside = self.project_beside(&document);
         self.project.pending = true;
         self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
         let section = self.project_section();
@@ -424,8 +428,7 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    file::save(&path, document, section, open, checksums, &masks, &meshes)
-                        .map(Box::new)
+                    file::save(&path, document, section, open, checksums, &beside).map(Box::new)
                 })
                 .await
                 .map_err(|error| error.to_string())?
@@ -434,6 +437,52 @@ impl Studio {
                 Message::Project(ProjectAction::Saved(result, notes.clone(), job.clone()))
             },
         )
+    }
+
+    /// The scan work a save of `document` writes beside the project.
+    fn project_beside(&self, document: &Document) -> file::Beside {
+        file::Beside {
+            masks: self.project_masks(document),
+            meshes: self.project_meshes(document),
+            colours: self.project_colours(document),
+        }
+    }
+
+    /// The photo colours of the scans of `document`, as the window has them.
+    fn project_colours(&self, document: &Document) -> Colours {
+        document
+            .scans
+            .iter()
+            .filter(|scan| scan.colours.is_some())
+            .filter_map(|scan| {
+                let source = camera_views::source_key(&scan.path);
+                let entry = self
+                    .clouds
+                    .iter()
+                    .find(|entry| camera_views::source_key(&entry.cloud.path) == source)?;
+                Some((scan.id.clone(), Arc::clone(photo_colours(entry)?)))
+            })
+            .collect()
+    }
+
+    /// The checksum of the file of photo colours of the window. It is worked
+    /// out once; those of colours that are gone are forgotten.
+    fn colour_sum(&self, colours: &Arc<PointColours>) -> String {
+        let mut sums = self.project.colour_sums.borrow_mut();
+        sums.retain(|(known, _)| {
+            self.clouds.iter().any(|entry| {
+                entry
+                    .colours
+                    .as_ref()
+                    .is_some_and(|colours| Arc::ptr_eq(colours, known))
+            })
+        });
+        if let Some((_, sum)) = sums.iter().find(|(known, _)| Arc::ptr_eq(known, colours)) {
+            return sum.clone();
+        }
+        let sum = mesh_file::checksum_written(|mut to| colours.write(&mut to));
+        sums.push((Arc::clone(colours), sum.clone()));
+        sum
     }
 
     /// The meshes of the scans of `document`, as the window has them.
@@ -573,12 +622,17 @@ impl Studio {
                 let (triangles, sum) = (mesh.triangles.len() as u64, self.mesh_sum(mesh));
                 move |scan: &str| MeshFile::of(scan, triangles, &sum, entry.mesh_visible)
             });
+            let colours = photo_colours(entry).map(|colours| {
+                let (points, sum) = (colours.len(), self.colour_sum(colours));
+                move |scan: &str| ColourFile::of(scan, points, &sum)
+            });
             document.scans.push(match known {
                 Some(scan) => Scan {
                     transform: entry.transform,
                     visible: entry.visible,
                     deletions: deleted.map(|mask| Deletions::of(&scan.id, mask)),
                     mesh: mesh.map(|named| named(&scan.id)),
+                    colours: colours.map(|named| named(&scan.id)),
                     ..scan.clone()
                 },
                 None => {
@@ -587,6 +641,7 @@ impl Studio {
                     Scan {
                         deletions: deleted.map(|mask| Deletions::of(&id, mask)),
                         mesh: mesh.map(|named| named(&id)),
+                        colours: colours.map(|named| named(&id)),
                         id,
                         slot: slot - 1,
                         path: path.clone(),
@@ -713,6 +768,16 @@ impl Studio {
             if let Some(entry) = self
                 .clouds
                 .iter()
+                .find(|entry| photo_colours(entry).is_some())
+            {
+                return Some(format!(
+                    "{} has colours from photos; save a project or remove the colours first",
+                    display_name(&entry.cloud.path)
+                ));
+            }
+            if let Some(entry) = self
+                .clouds
+                .iter()
                 .find(|entry| generated_mesh(entry).is_some())
             {
                 return Some(format!(
@@ -759,6 +824,7 @@ impl Studio {
             checksums,
             masks,
             meshes,
+            colours,
         } = loaded;
         let document = &open.document;
         let known = read_known().remove(&open.id).unwrap_or_default();
@@ -871,6 +937,7 @@ impl Studio {
         self.project.checksums = checksums;
         self.project.masks = masks;
         self.project.meshes = meshes;
+        self.project.colours = colours;
         let missing: Vec<PathBuf> = document
             .scans
             .iter()
@@ -907,12 +974,25 @@ impl Studio {
                     entry.visible = scan.visible;
                     match self.project.masks.remove(&scan.id) {
                         Some((total, _)) if total != entry.cloud.total_points => {
-                            wrong = Some(scan.relative.clone());
+                            wrong = Some(format!(
+                                "the deleted points of {} are for another number of points",
+                                scan.relative
+                            ));
                         }
                         mask => {
                             entry.deleted = mask.map(|(_, mask)| mask);
                             entry.selection = None;
                         }
+                    }
+                    match self.project.colours.remove(&scan.id) {
+                        Some(colours) if colours.total() != entry.cloud.total_points => {
+                            wrong = Some(format!(
+                                "the photo colours of {} are for another number of points",
+                                scan.relative
+                            ));
+                        }
+                        Some(colours) => entry.colours = Some(colours),
+                        None => {}
                     }
                     if let Some((mesh, topology)) = self.project.meshes.remove(&scan.id) {
                         entry.mesh = Some(mesh);
@@ -927,10 +1007,10 @@ impl Studio {
                 None => self.project.waiting.push(scan),
             }
         }
-        if let Some(name) = wrong {
-            // Never a project that would be saved without its deletions.
+        if let Some(error) = wrong {
+            // Never a project that would be saved without its deletions or
+            // its photo colours.
             self.close_project();
-            let error = format!("the deleted points of {name} are for another number of points");
             self.status = tr_args("Project not opened: {error}", &[("error", &error)]);
             return Task::none();
         }
@@ -991,6 +1071,7 @@ impl Studio {
         self.project.waiting.clear();
         self.project.masks.clear();
         self.project.meshes.clear();
+        self.project.colours.clear();
     }
 
     /// Whether there is a project to save.

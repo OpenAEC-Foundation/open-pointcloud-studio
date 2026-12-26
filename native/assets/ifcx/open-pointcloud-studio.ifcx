@@ -919,6 +919,18 @@
               "dataType": "Boolean",
               "optional": true
             },
+            "colouredPoints": {
+              "dataType": "Integer",
+              "optional": true
+            },
+            "coloursSha256": {
+              "dataType": "String",
+              "optional": true
+            },
+            "coloursPath": {
+              "dataType": "String",
+              "optional": true
+            },
             "hiddenClasses": {
               "dataType": "Array",
               "optional": true,

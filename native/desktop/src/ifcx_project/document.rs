@@ -61,6 +61,37 @@ pub struct Scan {
     pub deletions: Option<Deletions>,
     /// The mesh that was made of it, when there is one.
     pub mesh: Option<MeshFile>,
+    /// The colours its points were given from photos, when there are any.
+    pub colours: Option<ColourFile>,
+}
+
+/// The colours the points of a scan were given from photos. They are in a
+/// file of their own beside the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColourFile {
+    /// The points that have a colour.
+    pub points: u64,
+    /// The SHA-256 of the file.
+    pub sha256: String,
+    /// Where the file is from the folder of the project, with "/".
+    pub file: String,
+}
+
+impl ColourFile {
+    /// That of colours with this checksum, in the file their scan and their
+    /// content name.
+    pub fn of(scan: &str, points: u64, sha256: &str) -> Self {
+        let name: String = scan
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(32)
+            .collect();
+        Self {
+            points,
+            file: format!("{name}-{}.colours", &sha256[..sha256.len().min(16)]),
+            sha256: sha256.to_owned(),
+        }
+    }
 }
 
 /// The mesh that was made of a scan. It is in a file of its own beside the
@@ -204,6 +235,12 @@ struct ScanData {
     mesh_path: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mesh_hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coloured_points: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colours_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colours_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_classes: Vec<u8>,
 }
@@ -893,6 +930,9 @@ fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
         mesh_sha256: scan.mesh.as_ref().map(|mesh| mesh.sha256.clone()),
         mesh_path: scan.mesh.as_ref().map(|mesh| mesh.file.clone()),
         mesh_hidden: scan.mesh.as_ref().is_some_and(|mesh| !mesh.visible),
+        coloured_points: scan.colours.as_ref().map(|colours| colours.points),
+        colours_sha256: scan.colours.as_ref().map(|colours| colours.sha256.clone()),
+        colours_path: scan.colours.as_ref().map(|colours| colours.file.clone()),
         hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
@@ -1248,6 +1288,23 @@ impl Node {
                 ))
             }
         };
+        let colours = match (data.coloured_points, data.colours_sha256, data.colours_path) {
+            (None, None, None) => None,
+            (Some(points), Some(sha256), Some(file)) => {
+                crate::ifcx_scans::check_relative(&file).map_err(|error| error.to_string())?;
+                Some(ColourFile {
+                    points,
+                    sha256,
+                    file,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "scan {} has photo colours, and the file does not say which",
+                    data.path
+                ))
+            }
+        };
         let mut classes = ClassVisibility::default();
         for code in data.hidden_classes {
             classes.set(code, false);
@@ -1268,6 +1325,7 @@ impl Node {
                 .is_none_or(|value| value["visibility"] != "invisible"),
             deletions,
             mesh,
+            colours,
         };
         Ok((scan, classes))
     }

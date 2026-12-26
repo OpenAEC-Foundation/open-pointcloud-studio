@@ -1262,6 +1262,9 @@ fn colour_part(
     deliver(&colours)
 }
 
+/// The first bytes of a file of photo colours.
+const COLOUR_FILE_MARK: &[u8; 8] = b"OPSCOL01";
+
 /// Points of a cloud per block of the colour table.
 const BLOCK_BITS: u32 = 12;
 const BLOCK_POINTS: usize = 1 << BLOCK_BITS;
@@ -1366,6 +1369,91 @@ impl PointColours {
         record
     }
 
+    /// Write the table as a file holds it: the points that have a colour and
+    /// their colours, block by block. The same table gives the same bytes.
+    pub fn write(&self, to: &mut impl std::io::Write) -> std::io::Result<()> {
+        to.write_all(COLOUR_FILE_MARK)?;
+        to.write_all(&self.total.to_le_bytes())?;
+        to.write_all(&self.count.to_le_bytes())?;
+        for (index, block) in self.blocks.iter().enumerate() {
+            let Some(block) = block else { continue };
+            if block.painted.iter().all(|word| *word == 0) {
+                continue;
+            }
+            to.write_all(&(index as u64).to_le_bytes())?;
+            for word in &block.painted {
+                to.write_all(&word.to_le_bytes())?;
+            }
+            for at in 0..BLOCK_POINTS {
+                if block.painted[at / 64] & (1u64 << (at % 64)) != 0 {
+                    to.write_all(&block.rgb[at])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Read a table from the bytes of its file.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        const WORDS: usize = BLOCK_POINTS / 64;
+        fn take<'a>(bytes: &mut &'a [u8], length: usize) -> Result<&'a [u8], String> {
+            if bytes.len() < length {
+                return Err("the file is shorter than it says".into());
+            }
+            let (head, rest) = bytes.split_at(length);
+            *bytes = rest;
+            Ok(head)
+        }
+        fn number(bytes: &mut &[u8]) -> Result<u64, String> {
+            take(bytes, 8).map(|bytes| u64::from_le_bytes(bytes.try_into().expect("eight bytes")))
+        }
+        let mut rest = bytes;
+        if take(&mut rest, COLOUR_FILE_MARK.len()).ok() != Some(COLOUR_FILE_MARK.as_slice()) {
+            return Err("it is not a file of photo colours".into());
+        }
+        let total = number(&mut rest)?;
+        let count = number(&mut rest)?;
+        let mut table = Self::new(total);
+        let mut next = 0u64;
+        while !rest.is_empty() {
+            let index = number(&mut rest)?;
+            if index < next || index > (total.max(1) - 1) >> BLOCK_BITS {
+                return Err("the file names a block out of place".into());
+            }
+            next = index + 1;
+            let mut block = ColourBlock {
+                painted: [0; WORDS],
+                rgb: [[0; 3]; BLOCK_POINTS],
+            };
+            let (words, _) = take(&mut rest, WORDS * 8)?.as_chunks::<8>();
+            for (word, bytes) in block.painted.iter_mut().zip(words) {
+                *word = u64::from_le_bytes(*bytes);
+            }
+            let painted: u32 = block.painted.iter().map(|word| word.count_ones()).sum();
+            if painted == 0 {
+                return Err("the file has a block without colours".into());
+            }
+            let (colours, _) = take(&mut rest, painted as usize * 3)?.as_chunks::<3>();
+            let mut colours = colours.iter();
+            for at in 0..BLOCK_POINTS {
+                if block.painted[at / 64] & (1u64 << (at % 64)) != 0 {
+                    if (index << BLOCK_BITS) + at as u64 >= total {
+                        return Err("the file colours a point the scan does not have".into());
+                    }
+                    block.rgb[at] = *colours.next().expect("one colour for each painted point");
+                }
+            }
+            table.count += u64::from(painted);
+            let index = index as usize;
+            table.blocks.resize(index + 1, None);
+            table.blocks[index] = Some(Arc::new(block));
+        }
+        if table.count != count {
+            return Err("the file has another number of colours than it says".into());
+        }
+        Ok(table)
+    }
+
     /// Bytes the table holds, counting a block shared with a copy as well.
     pub fn bytes(&self) -> usize {
         self.blocks.len() * std::mem::size_of::<Option<Arc<ColourBlock>>>()
@@ -1390,6 +1478,48 @@ impl PointColours {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photo_colours_come_back_from_their_file() {
+        let total = 3 * BLOCK_POINTS as u64 + 5;
+        let mut colours = PointColours::new(total);
+        for (ordinal, rgb) in [
+            (0, [1, 2, 3]),
+            (63, [4, 5, 6]),
+            (64, [7, 8, 9]),
+            (2 * BLOCK_POINTS as u64 + 1, [10, 11, 12]),
+            (total - 1, [13, 14, 15]),
+        ] {
+            colours.set(ordinal, rgb);
+        }
+        let mut file = Vec::new();
+        colours.write(&mut file).unwrap();
+        let back = PointColours::read(&file).unwrap();
+        assert_eq!((back.total(), back.len()), (total, 5));
+        for ordinal in 0..total {
+            assert_eq!(back.get(ordinal), colours.get(ordinal), "{ordinal}");
+        }
+        let mut again = Vec::new();
+        back.write(&mut again).unwrap();
+        assert_eq!(again, file);
+
+        assert!(PointColours::read(&file[..file.len() - 1]).is_err());
+        let mut longer = file.clone();
+        longer.push(0);
+        assert!(PointColours::read(&longer).is_err());
+        let mut other = file.clone();
+        other[0] = b'X';
+        assert!(PointColours::read(&other).is_err());
+        // One colour fewer than the file says.
+        let mut fewer = file.clone();
+        fewer[16] ^= 1;
+        assert!(PointColours::read(&fewer).is_err());
+        // For a scan with fewer points, the last colour is past its end.
+        let mut smaller = file;
+        smaller[8..16].copy_from_slice(&(total - 1).to_le_bytes());
+        assert!(PointColours::read(&smaller).is_err());
+    }
+
     use crate::region_source::EVERYWHERE;
     use crate::test_shapes::indexed_cloud;
     use crate::ScanImageFormat;

@@ -62,16 +62,14 @@ fn load(studio: &mut Studio, path: &Path) {
 /// What the worker thread of a save does, and its answer.
 fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
     let (document, notes) = studio.project_document()?;
-    let masks = studio.project_masks(&document);
-    let meshes = studio.project_meshes(&document);
+    let beside = studio.project_beside(&document);
     let result = file::save(
         path,
         document,
         studio.project_section(),
         studio.project.open.clone(),
         studio.project.checksums.clone(),
-        &masks,
-        &meshes,
+        &beside,
     );
     let answer = result
         .as_ref()
@@ -808,25 +806,137 @@ fn scan_edits_prevent_saving_and_opening_over_the_workspace() {
     fresh.clouds[0].colours = Some(Arc::new(colours));
     assert!(open(&mut fresh, &desk.project())
         .unwrap_err()
-        .contains("photo colours"));
+        .contains("colours from photos"));
     assert!(fresh.clouds[0].colours.is_some());
 
     studio.clouds[0].faces = Some(crate::faces::FaceLayer::showing(Arc::default(), true));
     studio.clouds[0].mesh = Some(Arc::default());
-    studio.clouds[0].colours = fresh.clouds[0].colours.take();
     for path in [desk.project(), copy.clone()] {
         let reason = save(&mut studio, &path).unwrap_err();
-        for detail in ["hall.xyz", "photo colours", "detected faces"] {
+        for detail in ["hall.xyz", "detected faces"] {
             assert!(reason.contains(detail), "{reason}");
         }
     }
     assert_eq!(fs::read(desk.project()).unwrap(), original);
     assert!(!copy.exists());
 
-    studio.clouds[0].colours = None;
     studio.clouds[0].faces = None;
     studio.clouds[0].mesh_from_file = true;
     assert!(studio.project_document().is_ok());
+}
+
+fn painted(
+    total: u64,
+    points: &[(u64, [u8; 3])],
+) -> Arc<pointcloud_core::photo_colour::PointColours> {
+    let mut colours = pointcloud_core::photo_colour::PointColours::new(total);
+    for (ordinal, rgb) in points {
+        colours.set(*ordinal, *rgb);
+    }
+    Arc::new(colours)
+}
+
+#[test]
+fn photo_colours_are_kept_beside_the_project_and_come_back() {
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    fill(&mut first, &desk);
+    first.clouds[0].colours = Some(painted(4, &[(1, [10, 20, 30]), (3, [40, 50, 60])]));
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let key = "openaec::pointcloud::scan";
+    let file: Value = serde_json::from_str(&desk.text()).unwrap();
+    let scan = file["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["attributes"][key]["colouredPoints"] == 2)
+        .expect("the scan names its photo colours");
+    let name = scan["attributes"][key]["coloursPath"].as_str().unwrap();
+    let colours = desk.at(name);
+    assert!(colours.is_file(), "{name}");
+    let before = desk.text();
+    assert_eq!(save(&mut first, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), before);
+
+    // On another computer the same points have the same colours.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    let back = second.clouds[0].colours.clone().expect("colours");
+    assert_eq!(
+        (0..4).map(|point| back.get(point)).collect::<Vec<_>>(),
+        [None, Some([10, 20, 30]), None, Some([40, 50, 60])]
+    );
+    assert!(second.clouds[1].colours.is_none());
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+
+    // A workspace without a project does not lose its colours to one.
+    let mut third = desk.user("third");
+    load(&mut third, &desk.at("scans/hall.xyz"));
+    third.clouds[0].colours = Some(painted(4, &[(0, [1, 1, 1])]));
+    assert!(open(&mut third, &desk.project())
+        .unwrap_err()
+        .contains("hall.xyz has colours from photos"));
+    assert!(third.clouds[0].colours.is_some());
+
+    // Colours that are damaged or gone: the project does not open.
+    let good = fs::read(&colours).unwrap();
+    let mut other = good.clone();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    for bad in [Some(other), Some(good[..30].to_vec()), None] {
+        match bad {
+            Some(bytes) => fs::write(&colours, bytes).unwrap(),
+            None => fs::remove_file(&colours).unwrap(),
+        }
+        let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+        assert!(
+            error.contains("the photo colours of scans/hall.xyz"),
+            "{error}"
+        );
+    }
+    // Saving puts them back.
+    first.clouds[1].visible = !first.clouds[1].visible;
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    assert_eq!(fs::read(&colours).unwrap(), good);
+
+    // Other colours: a new file, and the old one goes.
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    second.clouds[0].colours = Some(painted(4, &[(2, [7, 7, 7])]));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!colours.exists());
+    // With the colours taken away the project names none.
+    second.clouds[0].colours = None;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    assert!(!desk.text().contains(".colours\""));
+    let left: Vec<_> = fs::read_dir(desk.folder.path())
+        .unwrap()
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .filter(|name| name.ends_with(".colours"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Colours for another number of points close the project again.
+    second.clouds[0].colours = Some(painted(4, &[(1, [10, 20, 30])]));
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    let mut fifth = desk.user("fifth");
+    load(&mut fifth, &desk.at("scans/hall.xyz"));
+    load(&mut fifth, &desk.at("roof.xyz"));
+    let mut loaded = file::open(&desk.project(), Checksums::new()).unwrap();
+    let id = loaded.open.document.scans[0].id.clone();
+    loaded.colours.insert(id, painted(5, &[(4, [1, 2, 3])]));
+    let _ = fifth.update(Message::Project(ProjectAction::Opened(
+        Ok(Box::new(loaded)),
+        None,
+    )));
+    let _ = fifth.settle_project();
+    assert!(fifth.project.open.is_none());
+    assert!(
+        fifth.status.contains("another number of points"),
+        "{}",
+        fifth.status
+    );
+    assert!(fifth.clouds[0].colours.is_none());
 }
 
 fn roof_mesh() -> Arc<pointcloud_core::MeshGeometry> {
