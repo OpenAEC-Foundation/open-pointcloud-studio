@@ -903,6 +903,22 @@
               "dataType": "String",
               "optional": true
             },
+            "meshTriangles": {
+              "dataType": "Integer",
+              "optional": true
+            },
+            "meshSha256": {
+              "dataType": "String",
+              "optional": true
+            },
+            "meshPath": {
+              "dataType": "String",
+              "optional": true
+            },
+            "meshHidden": {
+              "dataType": "Boolean",
+              "optional": true
+            },
             "hiddenClasses": {
               "dataType": "Array",
               "optional": true,

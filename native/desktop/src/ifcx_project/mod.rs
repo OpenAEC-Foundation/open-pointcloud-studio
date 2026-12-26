@@ -5,6 +5,7 @@
 
 pub(crate) mod document;
 pub(crate) mod file;
+mod mesh_file;
 #[cfg(test)]
 mod tests;
 
@@ -17,8 +18,9 @@ use iced::Task;
 use serde_json::{json, Value};
 
 pub use document::SCHEMA_VERSION;
-use document::{Deletions, Document, Scan};
-use file::{Checksums, Loaded, Masks, Saved};
+use document::{Deletions, Document, MeshFile, Scan};
+use file::{Checksums, Loaded, Masks, Meshes, ReadMeshes, Saved};
+use pointcloud_core::MeshGeometry;
 
 use crate::camera_views::{self, SavedView, SectionBox};
 use crate::i18n::{key, tr, tr_args};
@@ -71,6 +73,11 @@ pub struct ProjectTool {
     /// The deleted points of the project that was opened, until its scans
     /// are loaded.
     masks: Masks,
+    /// The meshes of the project that was opened, until its scans are
+    /// loaded.
+    meshes: ReadMeshes,
+    /// The checksums of the meshes of the window, worked out once for each.
+    mesh_sums: std::cell::RefCell<Vec<(Arc<MeshGeometry>, String)>>,
 }
 
 impl ProjectTool {
@@ -172,6 +179,14 @@ fn merged<T: Clone + PartialEq>(
     all
 }
 
+/// The mesh that was made of the points of a scan, not the one in its file.
+fn generated_mesh(entry: &crate::CloudEntry) -> Option<&Arc<MeshGeometry>> {
+    entry
+        .mesh
+        .as_ref()
+        .filter(|_| !entry.cloud.points.is_empty() && !entry.mesh_from_file)
+}
+
 /// Changes that cannot be reconstructed from the referenced scan file.
 fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
     let name = || display_name(&entry.cloud.path);
@@ -183,8 +198,8 @@ fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
     {
         layers.push("photo colours");
     }
-    if entry.mesh.is_some() && !entry.cloud.points.is_empty() && !entry.mesh_from_file {
-        layers.push("generated mesh");
+    if generated_mesh(entry).is_some() && entry.texture.is_some() {
+        layers.push("photo texture of the mesh");
     }
     if entry.faces.is_some() {
         layers.push("detected faces");
@@ -400,6 +415,7 @@ impl Studio {
             }
         };
         let masks = self.project_masks(&document);
+        let meshes = self.project_meshes(&document);
         self.project.pending = true;
         self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
         let section = self.project_section();
@@ -408,7 +424,8 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    file::save(&path, document, section, open, checksums, &masks).map(Box::new)
+                    file::save(&path, document, section, open, checksums, &masks, &meshes)
+                        .map(Box::new)
                 })
                 .await
                 .map_err(|error| error.to_string())?
@@ -417,6 +434,43 @@ impl Studio {
                 Message::Project(ProjectAction::Saved(result, notes.clone(), job.clone()))
             },
         )
+    }
+
+    /// The meshes of the scans of `document`, as the window has them.
+    fn project_meshes(&self, document: &Document) -> Meshes {
+        document
+            .scans
+            .iter()
+            .filter(|scan| scan.mesh.is_some())
+            .filter_map(|scan| {
+                let source = camera_views::source_key(&scan.path);
+                let entry = self
+                    .clouds
+                    .iter()
+                    .find(|entry| camera_views::source_key(&entry.cloud.path) == source)?;
+                Some((scan.id.clone(), Arc::clone(generated_mesh(entry)?)))
+            })
+            .collect()
+    }
+
+    /// The checksum of the file of a mesh of the window. It is worked out
+    /// once; those of meshes that are gone are forgotten.
+    fn mesh_sum(&self, mesh: &Arc<MeshGeometry>) -> String {
+        let mut sums = self.project.mesh_sums.borrow_mut();
+        sums.retain(|(known, _)| {
+            self.clouds.iter().any(|entry| {
+                entry
+                    .mesh
+                    .as_ref()
+                    .is_some_and(|mesh| Arc::ptr_eq(mesh, known))
+            })
+        });
+        if let Some((_, sum)) = sums.iter().find(|(known, _)| Arc::ptr_eq(known, mesh)) {
+            return sum.clone();
+        }
+        let sum = mesh_file::checksum(mesh);
+        sums.push((Arc::clone(mesh), sum.clone()));
+        sum
     }
 
     /// The deleted points of the scans of `document`, as the window has them.
@@ -515,11 +569,16 @@ impl Studio {
                 .iter()
                 .find(|scan| camera_views::source_key(&scan.path) == source);
             let deleted = entry.deleted.as_deref().filter(|mask| mask.count > 0);
+            let mesh = generated_mesh(entry).map(|mesh| {
+                let (triangles, sum) = (mesh.triangles.len() as u64, self.mesh_sum(mesh));
+                move |scan: &str| MeshFile::of(scan, triangles, &sum, entry.mesh_visible)
+            });
             document.scans.push(match known {
                 Some(scan) => Scan {
                     transform: entry.transform,
                     visible: entry.visible,
                     deletions: deleted.map(|mask| Deletions::of(&scan.id, mask)),
+                    mesh: mesh.map(|named| named(&scan.id)),
                     ..scan.clone()
                 },
                 None => {
@@ -527,6 +586,7 @@ impl Studio {
                     let id = camera_views::new_guid();
                     Scan {
                         deletions: deleted.map(|mask| Deletions::of(&id, mask)),
+                        mesh: mesh.map(|named| named(&id)),
                         id,
                         slot: slot - 1,
                         path: path.clone(),
@@ -650,6 +710,16 @@ impl Studio {
                         .into(),
                 );
             }
+            if let Some(entry) = self
+                .clouds
+                .iter()
+                .find(|entry| generated_mesh(entry).is_some())
+            {
+                return Some(format!(
+                    "a mesh was made of {}; save a project or export the mesh first",
+                    display_name(&entry.cloud.path)
+                ));
+            }
             if let Some(entry) = self.clouds.iter().find(|entry| entry.deleted_count() > 0) {
                 return Some(format!(
                     "points were deleted in {}; save a project or undo the deletion first",
@@ -688,6 +758,7 @@ impl Studio {
             open,
             checksums,
             masks,
+            meshes,
         } = loaded;
         let document = &open.document;
         let known = read_known().remove(&open.id).unwrap_or_default();
@@ -799,6 +870,7 @@ impl Studio {
         self.project.waiting = document.scans.clone();
         self.project.checksums = checksums;
         self.project.masks = masks;
+        self.project.meshes = meshes;
         let missing: Vec<PathBuf> = document
             .scans
             .iter()
@@ -841,6 +913,14 @@ impl Studio {
                             entry.deleted = mask.map(|(_, mask)| mask);
                             entry.selection = None;
                         }
+                    }
+                    if let Some((mesh, topology)) = self.project.meshes.remove(&scan.id) {
+                        entry.mesh = Some(mesh);
+                        entry.mesh_from_file = false;
+                        entry.mesh_topology = Some(topology);
+                        entry.mesh_visible = scan.mesh.as_ref().is_none_or(|named| named.visible);
+                        entry.texture = None;
+                        entry.texture_visible = false;
                     }
                     self.revision += 1;
                 }
@@ -910,6 +990,7 @@ impl Studio {
         self.project.open = None;
         self.project.waiting.clear();
         self.project.masks.clear();
+        self.project.meshes.clear();
     }
 
     /// Whether there is a project to save.
