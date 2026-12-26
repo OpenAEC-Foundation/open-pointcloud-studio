@@ -5,7 +5,7 @@
 - **Linux** x86-64: `open-pointcloud-studio_@VERSION@_amd64.deb` for Debian, Ubuntu and their relatives, `open-pointcloud-studio_@VERSION@_amd64.AppImage` for any distribution, or `open-pointcloud-studio_@VERSION@_linux-amd64.tar.gz` with the bare binary and Open CAD Studio beside it.
 - **Linux** 64-bit ARM, experimental: `open-pointcloud-studio_@VERSION@_arm64.deb`, `open-pointcloud-studio_@VERSION@_arm64.AppImage` and `open-pointcloud-studio_@VERSION@_linux-arm64.tar.gz`. They are built and tested on build machines with software rendering, not yet on real boards or laptops.
 - **Library** for programs of your own: the point-cloud core as a C library (ABI 1.0), with its header, an example and the notices of the crates it is built from. `open-pointcloud-studio-sdk_@VERSION@_windows-x64-dll.zip` for Windows x64, `open-pointcloud-studio-sdk_@VERSION@_macos-universal-dylib.tar.gz` for macOS 11 and later on both processor types, `open-pointcloud-studio-sdk_@VERSION@_linux-amd64-so.tar.gz` and `open-pointcloud-studio-sdk_@VERSION@_linux-arm64-so.tar.gz` for Linux with a C library of version 2.35 or newer. It is licensed LGPL-3.0-or-later; `docs/library.md` in the repository describes it.
-- **Cloud API**, the service of the point-cloud core over HTTP and MCP for programs and servers, as a container image for Linux x86-64: `ghcr.io/openaec-foundation/open-pointcloud-studio-api:@VERSION@`. @API_IMAGE@ `docs/cloud-api.md` in the repository describes it.
+- **Cloud API**, the service of the point-cloud core over HTTP and MCP for programs and servers, as a container image for Linux x86-64 and 64-bit ARM: `ghcr.io/openaec-foundation/open-pointcloud-studio-api:@VERSION@`. @API_IMAGE@ `docs/cloud-api.md` in the repository describes it.
 - **Source of Open CAD Studio**: `@CAD_SOURCE@` holds the source that the Open CAD Studio in every package was built from, and `@CAD_VENDOR@` the crates it was built with from git repositories; see Licence below.
 
 Every file has a `.sha256` beside it. Check a download with `sha256sum -c FILE.sha256` on Linux, `shasum -a 256 -c FILE.sha256` on macOS, or compare the output of `Get-FileHash FILE` on Windows.
@@ -40,7 +40,7 @@ Voor eigen programma's is de puntenwolk-kern er ook als C-bibliotheek, met heade
 
 @SDK_SIGNING_NL@
 
-Voor programma's en servers is de puntenwolk-kern er ook als dienst over HTTP en MCP, in een container-image voor Linux x86-64: `ghcr.io/openaec-foundation/open-pointcloud-studio-api:@VERSION@`. @API_IMAGE_NL@ `docs/cloud-api.md` in de repository beschrijft de dienst.
+Voor programma's en servers is de puntenwolk-kern er ook als dienst over HTTP en MCP, in een container-image voor Linux x86-64 en 64-bit ARM: `ghcr.io/openaec-foundation/open-pointcloud-studio-api:@VERSION@`. @API_IMAGE_NL@ `docs/cloud-api.md` in de repository beschrijft de dienst.
 
 Elk pakket bevat ook Open CAD Studio, dat geëxporteerde DXF- en DWG-tekeningen toont; het hoeft niet apart geïnstalleerd te worden. Open CAD Studio valt onder de GPL-3.0 en is zonder wijzigingen gebouwd uit commit `@CAD_COMMIT@` (@CAD_DATE@) van @CAD_URL@. De broncode van die commit staat op deze pagina als `@CAD_SOURCE@`, en de crates uit git-repository's waarmee het is gebouwd, elk onder een eigen licentie, als `@CAD_VENDOR@`.
 

@@ -661,6 +661,7 @@ fn drawing_options(settings: &DrawingSettings) -> ops::SectionDrawingOptions {
         thickness: metres(&settings.thickness),
         units: Some(settings.units),
         fill: Some(settings.fill),
+        max_points: None,
     }
 }
 
