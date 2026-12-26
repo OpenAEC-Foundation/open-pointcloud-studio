@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use pointcloud_core::photo_colour::PointColours;
 use pointcloud_core::{MeshGeometry, MeshTopology};
 use serde_json::{json, Value};
 
@@ -36,12 +37,16 @@ pub type Meshes = HashMap<String, Arc<MeshGeometry>>;
 /// The meshes that were read, each with its open edges and parts counted.
 pub type ReadMeshes = HashMap<String, (Arc<MeshGeometry>, MeshTopology)>;
 
+/// The colours from photos of scans, by the path of the node of each scan.
+pub type Colours = HashMap<String, Arc<PointColours>>;
+
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub open: Open,
     pub checksums: Checksums,
     pub masks: Masks,
     pub meshes: ReadMeshes,
+    pub colours: Colours,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +90,49 @@ fn read_mask(
         return Err("it is not the file the project was saved with".into());
     }
     Ok((total, Arc::new(mask)))
+}
+
+/// The photo colours of a scan as the project names them.
+fn read_colours(folder: &Path, named: &document::ColourFile) -> Result<PointColours, String> {
+    let bytes = fs::read(beside(folder, &named.file)).map_err(|error| error.to_string())?;
+    if mesh_file::checksum_of(&bytes) != named.sha256 {
+        return Err("it is not the file the project was saved with".into());
+    }
+    let colours = PointColours::read(&bytes)?;
+    if colours.len() != named.points {
+        return Err("it has another number of colours than the project says".into());
+    }
+    Ok(colours)
+}
+
+/// Write the photo colours the project names beside it. A file is named
+/// after its content, so one that is there already is the same.
+fn write_colours(folder: &Path, document: &Document, colours: &Colours) -> Result<(), String> {
+    for scan in &document.scans {
+        let Some(named) = &scan.colours else {
+            continue;
+        };
+        let path = beside(folder, &named.file);
+        if fs::read(&path).is_ok_and(|bytes| mesh_file::checksum_of(&bytes) == named.sha256) {
+            continue;
+        }
+        let colours = colours
+            .get(&scan.id)
+            .ok_or_else(|| format!("the photo colours of {} are not at hand", scan.relative))?;
+        let result = || -> io::Result<()> {
+            let file = tempfile::NamedTempFile::new_in(folder)?;
+            let mut writer = io::BufWriter::new(file);
+            colours.write(&mut writer)?;
+            let file = writer
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)?;
+            file.as_file().sync_all()?;
+            file.persist(&path).map_err(|error| error.error)?;
+            Ok(())
+        };
+        result().map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// The mesh of a scan as the project names it.
@@ -241,6 +289,20 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
             }
         }
     }
+    let mut colours = Colours::new();
+    for scan in &document.scans {
+        if let Some(named) = &scan.colours {
+            match read_colours(folder, named) {
+                Ok(read) => {
+                    colours.insert(scan.id.clone(), Arc::new(read));
+                }
+                Err(error) => problems.push(format!(
+                    "the photo colours of {} could not be read ({}): {error}",
+                    scan.relative, named.file
+                )),
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(super::named(problems.iter().map(String::as_str)));
     }
@@ -249,6 +311,7 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
         checksums,
         masks,
         meshes,
+        colours,
     })
 }
 
@@ -333,6 +396,13 @@ pub(crate) fn write(path: &Path, text: &str, bom: bool, replace: bool) -> Result
     result().map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// The scan work a save writes beside the project.
+pub struct Beside {
+    pub masks: Masks,
+    pub meshes: Meshes,
+    pub colours: Colours,
+}
+
 /// Save the project of the window in `path`: into the open project, or as a
 /// new file beside its scans.
 pub fn save(
@@ -341,8 +411,7 @@ pub fn save(
     section: Option<SectionBox>,
     was: Option<Open>,
     mut checksums: Checksums,
-    masks: &Masks,
-    meshes: &Meshes,
+    work: &Beside,
 ) -> Result<Saved, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let same = |other: &Path| {
@@ -361,9 +430,11 @@ pub fn save(
         .is_some_and(|was| was.path.parent() == path.parent());
     let changed = refer(&mut document, &path, same_folder, &mut checksums)?;
     let folder = path.parent().ok_or("the project has no folder")?;
-    write_masks(folder, &document, masks)?;
-    write_meshes(folder, &document, meshes)?;
-    // The files beside a project: the deleted points and the mesh of a scan.
+    write_masks(folder, &document, &work.masks)?;
+    write_meshes(folder, &document, &work.meshes)?;
+    write_colours(folder, &document, &work.colours)?;
+    // The files beside a project: the deleted points, the mesh and the photo
+    // colours of a scan.
     let files = |document: &Document| -> Vec<String> {
         document
             .scans
@@ -371,7 +442,8 @@ pub fn save(
             .flat_map(|scan| {
                 let deleted = scan.deletions.as_ref().map(|named| named.file.clone());
                 let mesh = scan.mesh.as_ref().map(|named| named.file.clone());
-                deleted.into_iter().chain(mesh)
+                let colours = scan.colours.as_ref().map(|named| named.file.clone());
+                deleted.into_iter().chain(mesh).chain(colours)
             })
             .collect()
     };

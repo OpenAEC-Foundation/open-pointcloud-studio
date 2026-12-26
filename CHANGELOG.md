@@ -17,6 +17,7 @@ section its version and date.
 
 ## Unreleased
 
+- A project keeps the colours you gave a scan from its photos: saving writes them in a file beside the project, and opening the project gives the same points the same colours. Before, a project with such colours could not be saved.
 - A project keeps the mesh you made of a scan: saving writes it in a file beside the project, and opening the project puts the same mesh back on the scan, shown or hidden as it was. Before, a project with such a mesh could not be saved.
 
 ## 2026.52.2 - 2026-12-26
