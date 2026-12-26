@@ -899,6 +899,10 @@
               "dataType": "String",
               "optional": true
             },
+            "deletionsPath": {
+              "dataType": "String",
+              "optional": true
+            },
             "hiddenClasses": {
               "dataType": "Array",
               "optional": true,

@@ -57,6 +57,36 @@ pub struct Scan {
     pub sha256: String,
     pub transform: CloudTransform,
     pub visible: bool,
+    /// The points that were deleted from it, when there are any.
+    pub deletions: Option<Deletions>,
+}
+
+/// Which points of a scan are deleted. The mask is in a file of its own
+/// beside the project: it has a bit for every point of the scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deletions {
+    pub points: u64,
+    /// `DeletionMask::digest` of the mask, in sixteen hexadecimal digits.
+    pub digest: String,
+    /// Where the mask is from the folder of the project, with "/".
+    pub file: String,
+}
+
+impl Deletions {
+    /// Those of a mask, in the file its scan and its content name.
+    pub fn of(scan: &str, mask: &crate::selection::DeletionMask) -> Self {
+        let digest = format!("{:016x}", mask.digest());
+        let name: String = scan
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(32)
+            .collect();
+        Self {
+            points: mask.count,
+            file: format!("{name}-{digest}.deleted"),
+            digest,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -127,6 +157,12 @@ pub(crate) fn seconds(value: Option<&String>) -> u64 {
 struct ScanData {
     path: String,
     sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted_points: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deletions_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deletions_path: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_classes: Vec<u8>,
 }
@@ -809,6 +845,9 @@ fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
     let mut attributes = json!({(SCAN): value(ScanData {
         path: scan.relative.clone(),
         sha256: scan.sha256.clone(),
+        deleted_points: scan.deletions.as_ref().map(|deletions| deletions.points),
+        deletions_digest: scan.deletions.as_ref().map(|deletions| deletions.digest.clone()),
+        deletions_path: scan.deletions.as_ref().map(|deletions| deletions.file.clone()),
         hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
@@ -1125,6 +1164,27 @@ impl Node {
                     )
                 })?,
         };
+        let deletions = match (
+            data.deleted_points,
+            data.deletions_digest,
+            data.deletions_path,
+        ) {
+            (None | Some(0), None, None) => None,
+            (Some(points), Some(digest), Some(file)) if points > 0 => {
+                crate::ifcx_scans::check_relative(&file).map_err(|error| error.to_string())?;
+                Some(Deletions {
+                    points,
+                    digest,
+                    file,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "scan {} has deleted points, and the file does not say which",
+                    data.path
+                ))
+            }
+        };
         let mut classes = ClassVisibility::default();
         for code in data.hidden_classes {
             classes.set(code, false);
@@ -1143,6 +1203,7 @@ impl Node {
                 .attributes
                 .get(VISIBILITY)
                 .is_none_or(|value| value["visibility"] != "invisible"),
+            deletions,
         };
         Ok((scan, classes))
     }

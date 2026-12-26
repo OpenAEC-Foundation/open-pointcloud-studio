@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ use super::document::{self, Document};
 use super::Open;
 use crate::camera_views::SectionBox;
 use crate::ifcx_scans;
+use crate::selection::DeletionMask;
 
 /// How often saving starts again when the file keeps changing meanwhile.
 const TRIES: usize = 3;
@@ -22,10 +24,15 @@ const BOM: char = '\u{feff}';
 /// time of change.
 pub type Checksums = HashMap<PathBuf, (u64, Option<SystemTime>, String)>;
 
+/// The deleted points of scans, by the path of the node of each scan, with
+/// the number of points of the scan they are for.
+pub type Masks = HashMap<String, (u64, Arc<DeletionMask>)>;
+
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub open: Open,
     pub checksums: Checksums,
+    pub masks: Masks,
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +56,52 @@ fn checksum(path: &Path, known: &mut Checksums) -> io::Result<String> {
     let sum = ifcx_scans::digest(path)?;
     known.insert(path.to_path_buf(), (length, changed, sum.clone()));
     Ok(sum)
+}
+
+/// Where a file named from the folder of the project is.
+fn beside(folder: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(folder.to_path_buf(), |path, part| path.join(part))
+}
+
+/// The deleted points of a scan as the project names them.
+fn read_mask(
+    folder: &Path,
+    deletions: &document::Deletions,
+) -> Result<(u64, Arc<DeletionMask>), String> {
+    let bytes = fs::read(beside(folder, &deletions.file)).map_err(|error| error.to_string())?;
+    let (mask, total) = DeletionMask::from_file(&bytes)?;
+    if mask.count != deletions.points || format!("{:016x}", mask.digest()) != deletions.digest {
+        return Err("it is not the file the project was saved with".into());
+    }
+    Ok((total, Arc::new(mask)))
+}
+
+/// Write the deleted points the project names beside it. A file is named
+/// after its content, so one that is there already is the same.
+fn write_masks(folder: &Path, document: &Document, masks: &Masks) -> Result<(), String> {
+    for scan in &document.scans {
+        let Some(deletions) = &scan.deletions else {
+            continue;
+        };
+        let path = beside(folder, &deletions.file);
+        if read_mask(folder, deletions).is_ok() {
+            continue;
+        }
+        let (total, mask) = masks
+            .get(&scan.id)
+            .ok_or_else(|| format!("the deleted points of {} are not at hand", scan.relative))?;
+        let result = || -> io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(folder)?;
+            file.write_all(&mask.to_file(*total))?;
+            file.as_file().sync_all()?;
+            file.persist(&path).map_err(|error| error.error)?;
+            Ok(())
+        };
+        result().map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn parse(text: &str) -> Result<Value, String> {
@@ -107,12 +160,27 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
             },
         }
     }
+    let mut masks = Masks::new();
+    for scan in &document.scans {
+        if let Some(deletions) = &scan.deletions {
+            match read_mask(folder, deletions) {
+                Ok(mask) => {
+                    masks.insert(scan.id.clone(), mask);
+                }
+                Err(error) => problems.push(format!(
+                    "the deleted points of {} could not be read ({}): {error}",
+                    scan.relative, deletions.file
+                )),
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(super::named(problems.iter().map(String::as_str)));
     }
     Ok(Loaded {
         open: opened(path, text, document)?,
         checksums,
+        masks,
     })
 }
 
@@ -205,6 +273,7 @@ pub fn save(
     section: Option<SectionBox>,
     was: Option<Open>,
     mut checksums: Checksums,
+    masks: &Masks,
 ) -> Result<Saved, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let same = |other: &Path| {
@@ -222,6 +291,23 @@ pub fn save(
         .as_ref()
         .is_some_and(|was| was.path.parent() == path.parent());
     let changed = refer(&mut document, &path, same_folder, &mut checksums)?;
+    let folder = path.parent().ok_or("the project has no folder")?;
+    write_masks(folder, &document, masks)?;
+    // Masks the project named before and no longer names, once it is saved.
+    let stale: Vec<PathBuf> = was
+        .iter()
+        .filter(|_| own)
+        .flat_map(|was| &was.document.scans)
+        .filter_map(|scan| scan.deletions.as_ref())
+        .filter(|old| {
+            !document.scans.iter().any(|scan| {
+                scan.deletions
+                    .as_ref()
+                    .is_some_and(|new| new.file == old.file)
+            })
+        })
+        .map(|old| beside(folder, &old.file))
+        .collect();
     let mut notes = Vec::new();
     if !changed.is_empty() {
         notes.push(format!(
@@ -283,6 +369,16 @@ pub fn save(
             (text.clone(), ours, text, true)
         }
     };
+    for path in stale {
+        // Someone else may still name it: then it stays.
+        if !text.contains(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("\0"),
+        ) {
+            let _ = fs::remove_file(path);
+        }
+    }
     let mut open = opened(path, text, document)?;
     open.text = seen;
     open.base = ours;
