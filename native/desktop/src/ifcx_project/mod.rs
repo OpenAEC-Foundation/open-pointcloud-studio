@@ -3,8 +3,8 @@
 //! files, which the project names with a path from its own folder and a
 //! checksum. What other software keeps in the same file stays as it is.
 
-mod document;
-mod file;
+pub(crate) mod document;
+pub(crate) mod file;
 #[cfg(test)]
 mod tests;
 

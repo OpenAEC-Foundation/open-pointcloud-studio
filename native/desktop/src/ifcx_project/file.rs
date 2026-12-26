@@ -51,12 +51,12 @@ fn checksum(path: &Path, known: &mut Checksums) -> io::Result<String> {
     Ok(sum)
 }
 
-fn parse(text: &str) -> Result<Value, String> {
+pub(crate) fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|error| error.to_string())
 }
 
 /// The text of a file and whether it starts with a UTF-8 signature.
-fn read(path: &Path) -> Result<(String, bool), String> {
+pub(crate) fn read(path: &Path) -> Result<(String, bool), String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(match text.strip_prefix(BOM) {
         Some(rest) => (rest.to_owned(), true),
@@ -155,7 +155,7 @@ fn refer(
 }
 
 /// Definitions another tool may use by now stay in the file.
-fn keep_definitions(ours: &mut Value, base: &Value) {
+pub(crate) fn keep_definitions(ours: &mut Value, base: &Value) {
     if let (Some(ours), Some(base)) = (ours["schemas"].as_object_mut(), base["schemas"].as_object())
     {
         for (name, definition) in base {
@@ -166,7 +166,7 @@ fn keep_definitions(ours: &mut Value, base: &Value) {
 }
 
 /// Write a file in one step, so that it is never half there.
-fn write(path: &Path, text: &str, bom: bool, replace: bool) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str, bom: bool, replace: bool) -> Result<(), String> {
     let result = || -> io::Result<()> {
         let folder = ifcx_scans::directory(path)?;
         #[cfg_attr(not(unix), allow(unused_mut))]
