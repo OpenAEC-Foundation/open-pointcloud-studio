@@ -4,6 +4,7 @@
 //! checksum. What other software keeps in the same file stays as it is.
 
 pub(crate) mod document;
+mod faces_file;
 pub(crate) mod file;
 mod mesh_file;
 #[cfg(test)]
@@ -18,9 +19,10 @@ use iced::Task;
 use serde_json::{json, Value};
 
 pub use document::SCHEMA_VERSION;
-use document::{ColourFile, Deletions, Document, MeshFile, Scan};
+use document::{ColourFile, Deletions, Document, FaceFile, MeshFile, Scan};
 use file::{Checksums, Colours, Loaded, Masks, Meshes, ReadMeshes, Saved};
 use pointcloud_core::photo_colour::PointColours;
+use pointcloud_core::surfaces::DetectedSurfaces;
 use pointcloud_core::MeshGeometry;
 
 use crate::camera_views::{self, SavedView, SectionBox};
@@ -85,6 +87,11 @@ pub struct ProjectTool {
     /// The checksums of the photo colours of the window, worked out once
     /// for each.
     colour_sums: std::cell::RefCell<Vec<(Arc<PointColours>, String)>>,
+    /// The faces of the project that was opened, until its scans are loaded.
+    faces: file::Faces,
+    /// The checksums of the files of faces of the window, worked out once
+    /// for each: the faces, what else their file says, and the checksum.
+    face_sums: std::cell::RefCell<Vec<(Arc<DetectedSurfaces>, String, String)>>,
 }
 
 impl ProjectTool {
@@ -205,9 +212,6 @@ fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
     let mut layers = Vec::new();
     if generated_mesh(entry).is_some() && entry.texture.is_some() {
         layers.push("photo texture of the mesh");
-    }
-    if entry.faces.is_some() {
-        layers.push("detected faces");
     }
     (!layers.is_empty()).then(|| format!(
         "the IFCX project cannot store the following edits to {}: {}. Export the edits you want to keep before removing them from the workspace",
@@ -445,7 +449,74 @@ impl Studio {
             masks: self.project_masks(document),
             meshes: self.project_meshes(document),
             colours: self.project_colours(document),
+            faces: self.project_faces(document),
         }
+    }
+
+    /// The faces of the scan at `index` as a project keeps them. `id` gives
+    /// the path of the node of a scan of the window.
+    fn kept_faces(
+        &self,
+        index: usize,
+        id: impl Fn(usize) -> Option<String>,
+    ) -> Option<(faces_file::Kept, bool)> {
+        let layer = self.faces_to_keep(index)?;
+        let kept = faces_file::Kept {
+            surfaces: layer.surfaces,
+            seconds: layer.seconds,
+            scans: layer.scans.into_iter().filter_map(id).collect(),
+            outdated: layer
+                .outdated
+                .map(|(reason, scan)| faces_file::Outdated { reason, scan }),
+        };
+        Some((kept, layer.visible))
+    }
+
+    /// The faces of the scans of `document`, as the window has them.
+    fn project_faces(&self, document: &Document) -> file::Faces {
+        let id = |index: usize| {
+            let source = camera_views::source_key(&self.clouds.get(index)?.cloud.path);
+            document
+                .scans
+                .iter()
+                .find(|scan| camera_views::source_key(&scan.path) == source)
+                .map(|scan| scan.id.clone())
+        };
+        (0..self.clouds.len())
+            .filter_map(|index| {
+                let scan = id(index)?;
+                document
+                    .scans
+                    .iter()
+                    .find(|known| known.id == scan)?
+                    .faces
+                    .as_ref()?;
+                Some((scan, self.kept_faces(index, id)?.0))
+            })
+            .collect()
+    }
+
+    /// The checksum of the file of faces of the window. It is worked out
+    /// once; those of faces that are gone are forgotten.
+    fn face_sum(&self, kept: &faces_file::Kept) -> Result<String, String> {
+        let rest = format!(
+            "{:?} {:?} {}",
+            kept.scans,
+            kept.outdated,
+            kept.seconds.to_bits()
+        );
+        let mut sums = self.project.face_sums.borrow_mut();
+        // Faces that only this list still holds belong to no scan.
+        sums.retain(|(known, _, _)| Arc::strong_count(known) > 1);
+        if let Some((_, _, sum)) = sums
+            .iter()
+            .find(|(known, said, _)| Arc::ptr_eq(known, &kept.surfaces) && *said == rest)
+        {
+            return Ok(sum.clone());
+        }
+        let sum = mesh_file::checksum_of(&kept.bytes()?);
+        sums.push((Arc::clone(&kept.surfaces), rest, sum.clone()));
+        Ok(sum)
     }
 
     /// The photo colours of the scans of `document`, as the window has them.
@@ -633,6 +704,7 @@ impl Studio {
                     deletions: deleted.map(|mask| Deletions::of(&scan.id, mask)),
                     mesh: mesh.map(|named| named(&scan.id)),
                     colours: colours.map(|named| named(&scan.id)),
+                    faces: None,
                     ..scan.clone()
                 },
                 None => {
@@ -642,6 +714,7 @@ impl Studio {
                         deletions: deleted.map(|mask| Deletions::of(&id, mask)),
                         mesh: mesh.map(|named| named(&id)),
                         colours: colours.map(|named| named(&id)),
+                        faces: None,
                         id,
                         slot: slot - 1,
                         path: path.clone(),
@@ -652,6 +725,23 @@ impl Studio {
                     }
                 }
             });
+        }
+        // The faces name the scans that took part, so they come once every
+        // scan has its node. The scans are still in the order of the window.
+        let ids: Vec<String> = document.scans.iter().map(|scan| scan.id.clone()).collect();
+        for index in 0..ids.len() {
+            let Some((kept, visible)) = self.kept_faces(index, |scan| ids.get(scan).cloned())
+            else {
+                continue;
+            };
+            let sum = self.face_sum(&kept).map_err(|error| {
+                format!(
+                    "the detected faces of {} cannot be saved: {error}",
+                    display_name(&self.clouds[index].cloud.path)
+                )
+            })?;
+            document.scans[index].faces =
+                Some(FaceFile::of(&ids[index], kept.count(), &sum, visible));
         }
         // The file lists them by their slots.
         document.scans.sort_by_key(|scan| scan.slot);
@@ -775,6 +865,12 @@ impl Studio {
                     display_name(&entry.cloud.path)
                 ));
             }
+            if let Some(entry) = self.clouds.iter().find(|entry| entry.faces.is_some()) {
+                return Some(format!(
+                    "faces were detected in {}; save a project or clear the faces first",
+                    display_name(&entry.cloud.path)
+                ));
+            }
             if let Some(entry) = self
                 .clouds
                 .iter()
@@ -825,6 +921,7 @@ impl Studio {
             masks,
             meshes,
             colours,
+            faces,
         } = loaded;
         let document = &open.document;
         let known = read_known().remove(&open.id).unwrap_or_default();
@@ -938,6 +1035,7 @@ impl Studio {
         self.project.masks = masks;
         self.project.meshes = meshes;
         self.project.colours = colours;
+        self.project.faces = faces;
         let missing: Vec<PathBuf> = document
             .scans
             .iter()
@@ -1027,6 +1125,12 @@ impl Studio {
         }) else {
             return Task::none();
         };
+        if let Err(error) = self.restore_project_faces() {
+            // Never a project that would be saved without its faces.
+            self.close_project();
+            self.status = tr_args("Project not opened: {error}", &[("error", &error)]);
+            return Task::none();
+        }
         self.restore_project_section(section);
         if let Some(draft) = measurement.as_ref().filter(|value| !value.finished) {
             self.activate_measure(draft.mode);
@@ -1043,6 +1147,64 @@ impl Studio {
         self.revision += 1;
         self.status = tr_args("Project opened: {name}", &[("name", &name)]);
         self.schedule_detail()
+    }
+
+    /// Give the scans the faces the project kept for them, once every scan
+    /// has its place and its points.
+    fn restore_project_faces(&mut self) -> Result<(), String> {
+        let faces = std::mem::take(&mut self.project.faces);
+        if faces.is_empty() {
+            return Ok(());
+        }
+        let scans = self
+            .project
+            .open
+            .as_ref()
+            .map(|open| open.document.scans.clone())
+            .unwrap_or_default();
+        let at = |id: &String| {
+            let scan = scans.iter().find(|scan| scan.id == *id)?;
+            let source = camera_views::source_key(&scan.path);
+            self.clouds
+                .iter()
+                .position(|entry| camera_views::source_key(&entry.cloud.path) == source)
+        };
+        let mut layers = Vec::new();
+        for (id, kept) in faces {
+            let scan = scans.iter().find(|scan| scan.id == id);
+            let (Some(scan), Some(index)) = (scan, at(&id)) else {
+                continue;
+            };
+            let took_part: Vec<Option<usize>> = kept.scans.iter().map(at).collect();
+            // A scan that took part and is not in the project: the faces
+            // are out of date, as they were when it was closed.
+            let outdated = kept
+                .outdated
+                .map(|said| (said.reason, said.scan))
+                .or_else(|| {
+                    took_part
+                        .iter()
+                        .any(Option::is_none)
+                        .then(|| ("scan".to_owned(), "a scan".to_owned()))
+                });
+            layers.push((
+                index,
+                scan.relative.clone(),
+                crate::faces::KeptLayer {
+                    surfaces: kept.surfaces,
+                    seconds: kept.seconds,
+                    scans: took_part.into_iter().flatten().collect(),
+                    outdated,
+                    visible: scan.faces.as_ref().is_none_or(|named| named.visible),
+                },
+            ));
+        }
+        for (index, name, layer) in layers {
+            self.keep_faces(index, layer).map_err(|error| {
+                format!("the detected faces of {name} could not be shown: {error}")
+            })?;
+        }
+        Ok(())
     }
 
     fn restore_project_section(&mut self, section: Option<SectionBox>) {
@@ -1072,6 +1234,7 @@ impl Studio {
         self.project.masks.clear();
         self.project.meshes.clear();
         self.project.colours.clear();
+        self.project.faces.clear();
     }
 
     /// Whether there is a project to save.

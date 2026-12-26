@@ -63,6 +63,40 @@ pub struct Scan {
     pub mesh: Option<MeshFile>,
     /// The colours its points were given from photos, when there are any.
     pub colours: Option<ColourFile>,
+    /// The faces that were detected in it, when there are any.
+    pub faces: Option<FaceFile>,
+}
+
+/// The faces that were detected in a scan. They are in a file of their own
+/// beside the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FaceFile {
+    /// The faces and the cylinders together.
+    pub count: u64,
+    /// The SHA-256 of the file.
+    pub sha256: String,
+    /// Where the file is from the folder of the project, with "/".
+    pub file: String,
+    /// Whether the faces are shown.
+    pub visible: bool,
+}
+
+impl FaceFile {
+    /// That of faces with this checksum, in the file their scan and their
+    /// content name.
+    pub fn of(scan: &str, count: u64, sha256: &str, visible: bool) -> Self {
+        let name: String = scan
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(32)
+            .collect();
+        Self {
+            count,
+            file: format!("{name}-{}.faces", &sha256[..sha256.len().min(16)]),
+            sha256: sha256.to_owned(),
+            visible,
+        }
+    }
 }
 
 /// The colours the points of a scan were given from photos. They are in a
@@ -241,6 +275,14 @@ struct ScanData {
     colours_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     colours_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faces: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faces_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faces_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    faces_hidden: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_classes: Vec<u8>,
 }
@@ -933,6 +975,10 @@ fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
         coloured_points: scan.colours.as_ref().map(|colours| colours.points),
         colours_sha256: scan.colours.as_ref().map(|colours| colours.sha256.clone()),
         colours_path: scan.colours.as_ref().map(|colours| colours.file.clone()),
+        faces: scan.faces.as_ref().map(|faces| faces.count),
+        faces_sha256: scan.faces.as_ref().map(|faces| faces.sha256.clone()),
+        faces_path: scan.faces.as_ref().map(|faces| faces.file.clone()),
+        faces_hidden: scan.faces.as_ref().is_some_and(|faces| !faces.visible),
         hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
@@ -1305,6 +1351,24 @@ impl Node {
                 ))
             }
         };
+        let faces = match (data.faces, data.faces_sha256, data.faces_path) {
+            (None, None, None) => None,
+            (Some(count), Some(sha256), Some(file)) => {
+                crate::ifcx_scans::check_relative(&file).map_err(|error| error.to_string())?;
+                Some(FaceFile {
+                    count,
+                    sha256,
+                    file,
+                    visible: !data.faces_hidden,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "scan {} has detected faces, and the file does not say which",
+                    data.path
+                ))
+            }
+        };
         let mut classes = ClassVisibility::default();
         for code in data.hidden_classes {
             classes.set(code, false);
@@ -1326,6 +1390,7 @@ impl Node {
             deletions,
             mesh,
             colours,
+            faces,
         };
         Ok((scan, classes))
     }

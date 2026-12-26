@@ -62,7 +62,7 @@ pub fn contains(bounds: Bounds, xyz: [f64; 3]) -> bool {
 
 /// Where a layer stands in the scene: source coordinates are scaled per axis
 /// and then moved.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceTransform {
     pub scale: [f64; 3],
     pub offset: [f64; 3],

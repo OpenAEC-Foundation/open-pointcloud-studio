@@ -687,7 +687,7 @@ impl CellRegion {
 
 /// An area on the plane: a closed outer ring, counter-clockwise, and the
 /// closed rings of its holes, clockwise.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Region {
     pub outer: Vec<[f64; 2]>,
     pub holes: Vec<Vec<[f64; 2]>>,

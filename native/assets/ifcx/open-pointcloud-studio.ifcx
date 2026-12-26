@@ -931,6 +931,22 @@
               "dataType": "String",
               "optional": true
             },
+            "faces": {
+              "dataType": "Integer",
+              "optional": true
+            },
+            "facesSha256": {
+              "dataType": "String",
+              "optional": true
+            },
+            "facesPath": {
+              "dataType": "String",
+              "optional": true
+            },
+            "facesHidden": {
+              "dataType": "Boolean",
+              "optional": true
+            },
             "hiddenClasses": {
               "dataType": "Array",
               "optional": true,

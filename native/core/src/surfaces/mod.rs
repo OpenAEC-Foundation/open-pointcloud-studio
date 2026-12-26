@@ -82,7 +82,8 @@ pub const MAX_GAP: f64 = 5.0;
 const LATTICE_VOXELS: f64 = 4_096.0;
 
 /// Settings of a detection. Lengths are in scene units, taken as metres.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SurfaceDetectConfig {
     /// How far a point may lie from a plane and still belong to it.
     pub distance_tolerance: f64,
@@ -251,7 +252,7 @@ pub struct SurfaceSource<'a> {
 }
 
 /// The distance of the points of a face to its plane.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Residuals {
     /// Raw points of the face: those within `MEASURE_WINDOW` tolerances
     /// whose surface runs along the face, and those within one tolerance of
@@ -276,7 +277,7 @@ pub struct Residuals {
 /// front of a cabinet or an opened door leaf is a `Wall`. A caller that
 /// sums areas by class has to tell the building from its contents itself,
 /// by the height (`PlaneFace::origin`), the area and the edges of a face.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FaceClass {
     /// Level, seen from above.
     Floor,
@@ -315,7 +316,7 @@ impl FaceClass {
 }
 
 /// What decided the side a normal points to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NormalSource {
     /// The stations that measured the points of the face.
     Stations,
@@ -347,7 +348,7 @@ impl NormalSource {
 /// The grid in the plane of a face that its points were counted in.
 /// Cell `(x, y)` has its corner at `origin + x * step_u + y * step_v`, and
 /// cells are stored row by row from `y = 0`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DeviationGrid {
     pub origin: [f64; 3],
     /// One cell to the right.
@@ -379,7 +380,7 @@ impl DeviationGrid {
 }
 
 /// One detected flat face.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlaneFace {
     /// Number of the face, from 1, largest face first.
     pub id: u32,
@@ -455,7 +456,7 @@ impl PlaneFace {
 /// from `arc_start` to one column further, and the length from
 /// `first_along + y * step` to one `step` further along the axis from
 /// `axis_start`. Cells are stored row by row from `y = 0`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RoundGrid {
     pub columns: u32,
     pub rows: u32,
@@ -474,7 +475,7 @@ pub struct RoundGrid {
 }
 
 /// One detected cylinder: a round column, or a pipe.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CylinderFace {
     /// Number of the cylinder; the numbers go on after those of the planes.
     pub id: u32,
@@ -536,7 +537,7 @@ impl CylinderFace {
 }
 
 /// A stretch of the line two faces share along which both are present.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceEdge {
     /// The numbers of the two faces, lower first.
     pub faces: [u32; 2],
@@ -554,7 +555,7 @@ impl SurfaceEdge {
 }
 
 /// The result of a detection.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DetectedSurfaces {
     /// The faces, largest first.
     pub planes: Vec<PlaneFace>,

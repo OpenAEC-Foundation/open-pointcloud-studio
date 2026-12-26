@@ -75,7 +75,7 @@ fn write_xyz(path: &Path, points: &[[f64; 3]]) {
 }
 
 /// The room as an XYZ file, which knows no station.
-fn write_room_xyz(directory: &Path) -> PathBuf {
+pub(crate) fn write_room_xyz(directory: &Path) -> PathBuf {
     let path = directory.join("room.xyz");
     write_xyz(&path, &room_points());
     path
@@ -104,7 +104,7 @@ fn write_room_ptx(directory: &Path) -> PathBuf {
     path
 }
 
-fn open_layer(studio: &mut Studio, path: &Path) {
+pub(crate) fn open_layer(studio: &mut Studio, path: &Path) {
     let cloud = Arc::new(pointcloud_core::open(path, 1_000).unwrap());
     let _ = studio.update(Message::Loaded(Ok(cloud)));
 }
@@ -160,7 +160,7 @@ fn start(studio: &mut Studio, more: Value) -> String {
 }
 
 /// Detect the faces of the layers as they are and return the finished job.
-fn detect(studio: &mut Studio, more: Value) -> Value {
+pub(crate) fn detect(studio: &mut Studio, more: Value) -> Value {
     let id = start(studio, more);
     finish(studio);
     job(studio, &id)

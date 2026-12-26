@@ -13,6 +13,7 @@ use pointcloud_core::{MeshGeometry, MeshTopology};
 use serde_json::{json, Value};
 
 use super::document::{self, Document};
+use super::faces_file;
 use super::mesh_file;
 use super::Open;
 use crate::camera_views::SectionBox;
@@ -40,6 +41,9 @@ pub type ReadMeshes = HashMap<String, (Arc<MeshGeometry>, MeshTopology)>;
 /// The colours from photos of scans, by the path of the node of each scan.
 pub type Colours = HashMap<String, Arc<PointColours>>;
 
+/// The faces detected in scans, by the path of the node of each scan.
+pub type Faces = HashMap<String, faces_file::Kept>;
+
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub open: Open,
@@ -47,6 +51,7 @@ pub struct Loaded {
     pub masks: Masks,
     pub meshes: ReadMeshes,
     pub colours: Colours,
+    pub faces: Faces,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +128,49 @@ fn write_colours(folder: &Path, document: &Document, colours: &Colours) -> Resul
             let file = tempfile::NamedTempFile::new_in(folder)?;
             let mut writer = io::BufWriter::new(file);
             colours.write(&mut writer)?;
+            let file = writer
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)?;
+            file.as_file().sync_all()?;
+            file.persist(&path).map_err(|error| error.error)?;
+            Ok(())
+        };
+        result().map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The faces of a scan as the project names them.
+fn read_faces(folder: &Path, named: &document::FaceFile) -> Result<faces_file::Kept, String> {
+    let bytes = fs::read(beside(folder, &named.file)).map_err(|error| error.to_string())?;
+    if mesh_file::checksum_of(&bytes) != named.sha256 {
+        return Err("it is not the file the project was saved with".into());
+    }
+    let kept = faces_file::read(&bytes)?;
+    if kept.count() != named.count {
+        return Err("it has another number of faces than the project says".into());
+    }
+    Ok(kept)
+}
+
+/// Write the faces the project names beside it. A file is named after its
+/// content, so one that is there already is the same.
+fn write_faces(folder: &Path, document: &Document, faces: &Faces) -> Result<(), String> {
+    for scan in &document.scans {
+        let Some(named) = &scan.faces else {
+            continue;
+        };
+        let path = beside(folder, &named.file);
+        if fs::read(&path).is_ok_and(|bytes| mesh_file::checksum_of(&bytes) == named.sha256) {
+            continue;
+        }
+        let kept = faces
+            .get(&scan.id)
+            .ok_or_else(|| format!("the detected faces of {} are not at hand", scan.relative))?;
+        let result = || -> io::Result<()> {
+            let file = tempfile::NamedTempFile::new_in(folder)?;
+            let mut writer = io::BufWriter::new(file);
+            kept.write(&mut writer)?;
             let file = writer
                 .into_inner()
                 .map_err(io::IntoInnerError::into_error)?;
@@ -303,6 +351,20 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
             }
         }
     }
+    let mut faces = Faces::new();
+    for scan in &document.scans {
+        if let Some(named) = &scan.faces {
+            match read_faces(folder, named) {
+                Ok(read) => {
+                    faces.insert(scan.id.clone(), read);
+                }
+                Err(error) => problems.push(format!(
+                    "the detected faces of {} could not be read ({}): {error}",
+                    scan.relative, named.file
+                )),
+            }
+        }
+    }
     if !problems.is_empty() {
         return Err(super::named(problems.iter().map(String::as_str)));
     }
@@ -312,6 +374,7 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
         masks,
         meshes,
         colours,
+        faces,
     })
 }
 
@@ -401,6 +464,7 @@ pub struct Beside {
     pub masks: Masks,
     pub meshes: Meshes,
     pub colours: Colours,
+    pub faces: Faces,
 }
 
 /// Save the project of the window in `path`: into the open project, or as a
@@ -433,8 +497,9 @@ pub fn save(
     write_masks(folder, &document, &work.masks)?;
     write_meshes(folder, &document, &work.meshes)?;
     write_colours(folder, &document, &work.colours)?;
-    // The files beside a project: the deleted points, the mesh and the photo
-    // colours of a scan.
+    write_faces(folder, &document, &work.faces)?;
+    // The files beside a project: the deleted points, the mesh, the photo
+    // colours and the detected faces of a scan.
     let files = |document: &Document| -> Vec<String> {
         document
             .scans
@@ -443,7 +508,8 @@ pub fn save(
                 let deleted = scan.deletions.as_ref().map(|named| named.file.clone());
                 let mesh = scan.mesh.as_ref().map(|named| named.file.clone());
                 let colours = scan.colours.as_ref().map(|named| named.file.clone());
-                deleted.into_iter().chain(mesh).chain(colours)
+                let faces = scan.faces.as_ref().map(|named| named.file.clone());
+                deleted.into_iter().chain(mesh).chain(colours).chain(faces)
             })
             .collect()
     };
