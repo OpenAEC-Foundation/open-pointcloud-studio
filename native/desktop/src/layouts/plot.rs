@@ -216,12 +216,29 @@ fn text(at: [f64; 2], height: f64, value: impl Into<String>, align: Align) -> Ma
     }
 }
 
+/// The key of the picture of the company logo among the pictures of a
+/// sheet.
+pub const LOGO_KEY: &str = "company-logo";
+
+/// What the company style gives a sheet: the colour of its frames, and the
+/// size in pixels of the logo in its title block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub frame: [u8; 3],
+    pub logo: Option<[u32; 2]>,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            frame: INK,
+            logo: None,
+        }
+    }
+}
+
 /// The marks of a sheet, with what each viewport shows from `content`.
-pub fn plot<'a>(
-    layout: &Layout,
-    frame_color: [u8; 3],
-    content: impl Fn(&Viewport) -> Content<'a>,
-) -> Plot {
+pub fn plot<'a>(layout: &Layout, look: Look, content: impl Fn(&Viewport) -> Content<'a>) -> Plot {
     let mut plot = Plot {
         size: layout.size(),
         ..Plot::default()
@@ -229,8 +246,8 @@ pub fn plot<'a>(
     let mut paper = Group::default();
     paper
         .marks
-        .push(rectangle(layout.border(), BORDER_WIDTH, frame_color));
-    title_block(layout, frame_color, &mut paper.marks);
+        .push(rectangle(layout.border(), BORDER_WIDTH, look.frame));
+    title_block(layout, look, &mut paper.marks);
     plot.groups.push(paper);
     for viewport in &layout.viewports {
         let shown = content(viewport);
@@ -491,14 +508,40 @@ fn drawing_marks(
     }
 }
 
+/// Where the logo lies in the band of the project: at its right, as large
+/// as fits its height and a third of its width, in its own proportions.
+fn logo_rect(band: [[f64; 2]; 2], pixels: [u32; 2]) -> Option<[[f64; 2]; 2]> {
+    let pad = 1.5;
+    let [min, max] = band;
+    let room = [(max[0] - min[0]) / 3.0, max[1] - min[1] - 2.0 * pad];
+    if pixels[0] == 0 || pixels[1] == 0 || room[1] <= 0.0 {
+        return None;
+    }
+    let ratio = f64::from(pixels[0]) / f64::from(pixels[1]);
+    let height = room[1].min(room[0] / ratio);
+    let width = height * ratio;
+    let top = max[1] - pad;
+    let right = max[0] - pad;
+    Some([[right - width, top - height], [right, top]])
+}
+
 /// The title block: the project at the top, the name of the sheet under
 /// it, and a row with the number, the scale, the date and who drew it.
-fn title_block(layout: &Layout, frame_color: [u8; 3], marks: &mut Vec<Mark>) {
+fn title_block(layout: &Layout, look: Look, marks: &mut Vec<Mark>) {
     let [min, max] = layout.title_block();
     let width = max[0] - min[0];
-    marks.push(rectangle([min, max], FRAME_WIDTH, frame_color));
+    marks.push(rectangle([min, max], FRAME_WIDTH, look.frame));
     let row = min[1] + 9.0;
     let middle = min[1] + 20.5;
+    if let Some(rect) = look
+        .logo
+        .and_then(|pixels| logo_rect([[min[0], middle], max], pixels))
+    {
+        marks.push(Mark::Image {
+            rect,
+            key: LOGO_KEY.into(),
+        });
+    }
     marks.push(line(vec![[min[0], row], [max[0], row]], false, THIN_WIDTH));
     marks.push(line(
         vec![[min[0], middle], [max[0], middle]],
