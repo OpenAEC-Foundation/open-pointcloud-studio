@@ -947,6 +947,22 @@
               "dataType": "Boolean",
               "optional": true
             },
+            "meshTexturePages": {
+              "dataType": "Integer",
+              "optional": true
+            },
+            "meshTextureSha256": {
+              "dataType": "String",
+              "optional": true
+            },
+            "meshTexturePath": {
+              "dataType": "String",
+              "optional": true
+            },
+            "meshTextureHidden": {
+              "dataType": "Boolean",
+              "optional": true
+            },
             "hiddenClasses": {
               "dataType": "Array",
               "optional": true,
