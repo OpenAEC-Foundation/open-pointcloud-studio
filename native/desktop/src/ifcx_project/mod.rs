@@ -9,6 +9,7 @@ pub(crate) mod file;
 mod mesh_file;
 #[cfg(test)]
 mod tests;
+mod texture_file;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -18,8 +19,9 @@ use std::sync::Arc;
 use iced::Task;
 use serde_json::{json, Value};
 
+use crate::mesh_texture_preview::BakedTexture;
 pub use document::SCHEMA_VERSION;
-use document::{ColourFile, Deletions, Document, FaceFile, MeshFile, Scan};
+use document::{ColourFile, Deletions, Document, FaceFile, MeshFile, Scan, TextureFile};
 use file::{Checksums, Colours, Loaded, Masks, Meshes, ReadMeshes, Saved};
 use pointcloud_core::photo_colour::PointColours;
 use pointcloud_core::surfaces::DetectedSurfaces;
@@ -92,6 +94,11 @@ pub struct ProjectTool {
     /// The checksums of the files of faces of the window, worked out once
     /// for each: the faces, what else their file says, and the checksum.
     face_sums: std::cell::RefCell<Vec<(Arc<DetectedSurfaces>, String, String)>>,
+    /// The textures of the project that was opened, until its scans are
+    /// loaded.
+    textures: file::Textures,
+    /// The checksums of the textures of the window, worked out once for each.
+    texture_sums: std::cell::RefCell<Vec<(Arc<BakedTexture>, String)>>,
 }
 
 impl ProjectTool {
@@ -206,17 +213,13 @@ fn photo_colours(entry: &crate::CloudEntry) -> Option<&Arc<PointColours>> {
     entry.colours.as_ref().filter(|colours| !colours.is_empty())
 }
 
-/// Changes that cannot be reconstructed from the referenced scan file.
-fn unrepresented_scan_work(entry: &crate::CloudEntry) -> Option<String> {
-    let name = || display_name(&entry.cloud.path);
-    let mut layers = Vec::new();
-    if generated_mesh(entry).is_some() && entry.texture.is_some() {
-        layers.push("photo texture of the mesh");
-    }
-    (!layers.is_empty()).then(|| format!(
-        "the IFCX project cannot store the following edits to {}: {}. Export the edits you want to keep before removing them from the workspace",
-        name(), layers.join(", ")
-    ))
+/// The photo texture of the mesh that was made of the points of a scan.
+fn mesh_texture(entry: &crate::CloudEntry) -> Option<&Arc<BakedTexture>> {
+    let mesh = generated_mesh(entry)?;
+    entry
+        .texture
+        .as_ref()
+        .filter(|texture| Arc::ptr_eq(&texture.mesh, mesh))
 }
 
 impl Studio {
@@ -450,7 +453,39 @@ impl Studio {
             meshes: self.project_meshes(document),
             colours: self.project_colours(document),
             faces: self.project_faces(document),
+            textures: self.project_textures(document),
         }
+    }
+
+    /// The textures of the meshes of the scans of `document`, as the window
+    /// has them.
+    fn project_textures(&self, document: &Document) -> file::Textures {
+        document
+            .scans
+            .iter()
+            .filter(|scan| scan.texture.is_some())
+            .filter_map(|scan| {
+                let source = camera_views::source_key(&scan.path);
+                let entry = self
+                    .clouds
+                    .iter()
+                    .find(|entry| camera_views::source_key(&entry.cloud.path) == source)?;
+                Some((scan.id.clone(), Arc::clone(mesh_texture(entry)?)))
+            })
+            .collect()
+    }
+
+    /// The checksum of the file of a texture of the window. It is worked out
+    /// once; those of textures that are gone are forgotten.
+    fn texture_sum(&self, texture: &Arc<BakedTexture>) -> String {
+        let mut sums = self.project.texture_sums.borrow_mut();
+        sums.retain(|(known, _)| Arc::strong_count(known) > 1);
+        if let Some((_, sum)) = sums.iter().find(|(known, _)| Arc::ptr_eq(known, texture)) {
+            return sum.clone();
+        }
+        let sum = mesh_file::checksum_written(|mut to| texture_file::write(texture, &mut to));
+        sums.push((Arc::clone(texture), sum.clone()));
+        sum
     }
 
     /// The faces of the scan at `index` as a project keeps them. `id` gives
@@ -677,9 +712,6 @@ impl Studio {
         for entry in &self.clouds {
             let path = &entry.cloud.path;
             let name = display_name(path);
-            if let Some(reason) = unrepresented_scan_work(entry) {
-                return Err(reason);
-            }
             let source = camera_views::source_key(path);
             if !sources.insert(source.clone()) {
                 return Err(format!("{name} is open twice"));
@@ -697,6 +729,10 @@ impl Studio {
                 let (points, sum) = (colours.len(), self.colour_sum(colours));
                 move |scan: &str| ColourFile::of(scan, points, &sum)
             });
+            let texture = mesh_texture(entry).map(|texture| {
+                let (pages, sum) = (u64::from(texture.report.pages), self.texture_sum(texture));
+                move |scan: &str| TextureFile::of(scan, pages, &sum, entry.texture_visible)
+            });
             document.scans.push(match known {
                 Some(scan) => Scan {
                     transform: entry.transform,
@@ -705,6 +741,7 @@ impl Studio {
                     mesh: mesh.map(|named| named(&scan.id)),
                     colours: colours.map(|named| named(&scan.id)),
                     faces: None,
+                    texture: texture.map(|named| named(&scan.id)),
                     ..scan.clone()
                 },
                 None => {
@@ -715,6 +752,7 @@ impl Studio {
                         mesh: mesh.map(|named| named(&id)),
                         colours: colours.map(|named| named(&id)),
                         faces: None,
+                        texture: texture.map(|named| named(&id)),
                         id,
                         slot: slot - 1,
                         path: path.clone(),
@@ -836,9 +874,6 @@ impl Studio {
 
     /// What opening another project would throw away.
     fn unsaved_project_work(&self) -> Option<String> {
-        if let Some(reason) = self.clouds.iter().find_map(unrepresented_scan_work) {
-            return Some(reason);
-        }
         let Some(open) = &self.project.open else {
             if !self.clouds.is_empty() && self.class_visibility != Default::default() {
                 return Some("some classification codes are hidden; save the workspace or show all classes first".into());
@@ -922,6 +957,7 @@ impl Studio {
             meshes,
             colours,
             faces,
+            textures,
         } = loaded;
         let document = &open.document;
         let known = read_known().remove(&open.id).unwrap_or_default();
@@ -1036,6 +1072,7 @@ impl Studio {
         self.project.meshes = meshes;
         self.project.colours = colours;
         self.project.faces = faces;
+        self.project.textures = textures;
         let missing: Vec<PathBuf> = document
             .scans
             .iter()
@@ -1097,8 +1134,18 @@ impl Studio {
                         entry.mesh_from_file = false;
                         entry.mesh_topology = Some(topology);
                         entry.mesh_visible = scan.mesh.as_ref().is_none_or(|named| named.visible);
-                        entry.texture = None;
-                        entry.texture_visible = false;
+                        entry.texture = self.project.textures.remove(&scan.id).map(|texture| {
+                            // Pages wider than this graphics device takes
+                            // are shown narrower.
+                            let most = crate::gpu_viewport::texture_max_page_side();
+                            if texture.pixels.side <= most {
+                                return texture;
+                            }
+                            Arc::new(texture_file::fitted(&texture, most))
+                        });
+                        entry.texture_visible = entry.texture.is_some()
+                            && scan.texture.as_ref().is_some_and(|named| named.visible)
+                            && crate::gpu_viewport::texture_supported() != Some(false);
                     }
                     self.revision += 1;
                 }
@@ -1235,6 +1282,7 @@ impl Studio {
         self.project.meshes.clear();
         self.project.colours.clear();
         self.project.faces.clear();
+        self.project.textures.clear();
     }
 
     /// Whether there is a project to save.

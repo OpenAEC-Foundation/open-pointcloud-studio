@@ -1110,6 +1110,64 @@ fn a_generated_mesh_is_kept_beside_the_project_and_comes_back() {
     assert!(second.clouds[1].mesh.is_none());
     assert_eq!(save(&mut second, &desk.project()), Ok(false));
 
+    // A texture from photos on that mesh is kept as well.
+    let textures = |desk: &Desk| -> Vec<String> {
+        fs::read_dir(desk.folder.path())
+            .unwrap()
+            .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+            .filter(|name| name.ends_with(".texture"))
+            .collect()
+    };
+    let made = Arc::new(texture_file::tests::sample(Arc::clone(&back)));
+    second.clouds[0].texture = Some(Arc::clone(&made));
+    second.clouds[0].texture_visible = true;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    let kept = textures(&desk);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let texture = desk.at(&kept[0]);
+    let good = fs::read(&texture).unwrap();
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    let mut painter = desk.user("painter");
+    open(&mut painter, &desk.project()).unwrap();
+    let shown = painter.clouds[0].texture.clone().expect("a texture");
+    assert!(texture_file::tests::same(&shown, &made));
+    assert!(Arc::ptr_eq(
+        &shown.mesh,
+        painter.clouds[0].mesh.as_ref().unwrap()
+    ));
+    assert!(painter.clouds[0].texture_visible);
+    assert_eq!(save(&mut painter, &desk.project()), Ok(false));
+    // Hidden, it comes back hidden, in the same file.
+    painter.clouds[0].texture_visible = false;
+    assert_eq!(save(&mut painter, &desk.project()), Ok(true));
+    assert_eq!(textures(&desk), kept);
+    let mut viewer = desk.user("viewer");
+    open(&mut viewer, &desk.project()).unwrap();
+    assert!(viewer.clouds[0].texture.is_some() && !viewer.clouds[0].texture_visible);
+    // A texture that is damaged or gone: the project does not open.
+    let mut other = good.clone();
+    let last = other.len() - 1;
+    other[last] ^= 1;
+    for bad in [Some(other), Some(good[..60].to_vec()), None] {
+        match bad {
+            Some(bytes) => fs::write(&texture, bytes).unwrap(),
+            None => fs::remove_file(&texture).unwrap(),
+        }
+        let error = file::open(&desk.project(), Checksums::new()).unwrap_err();
+        assert!(
+            error.contains("the texture of the mesh of scans/hall.xyz"),
+            "{error}"
+        );
+    }
+    // Saving puts it back; without the texture its file goes.
+    viewer.clouds[0].texture_visible = true;
+    assert_eq!(save(&mut viewer, &desk.project()), Ok(true));
+    assert_eq!(fs::read(&texture).unwrap(), good);
+    viewer.clouds[0].texture = None;
+    viewer.clouds[0].texture_visible = false;
+    assert_eq!(save(&mut viewer, &desk.project()), Ok(true));
+    assert!(textures(&desk).is_empty());
+
     // A workspace without a project does not lose its mesh to one.
     let mut third = desk.user("third");
     load(&mut third, &desk.at("scans/hall.xyz"));

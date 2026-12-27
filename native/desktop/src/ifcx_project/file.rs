@@ -15,9 +15,11 @@ use serde_json::{json, Value};
 use super::document::{self, Document};
 use super::faces_file;
 use super::mesh_file;
+use super::texture_file;
 use super::Open;
 use crate::camera_views::SectionBox;
 use crate::ifcx_scans;
+use crate::mesh_texture_preview::BakedTexture;
 use crate::selection::DeletionMask;
 
 /// How often saving starts again when the file keeps changing meanwhile.
@@ -44,6 +46,10 @@ pub type Colours = HashMap<String, Arc<PointColours>>;
 /// The faces detected in scans, by the path of the node of each scan.
 pub type Faces = HashMap<String, faces_file::Kept>;
 
+/// The photo textures of the meshes of scans, by the path of the node of
+/// each scan.
+pub type Textures = HashMap<String, Arc<BakedTexture>>;
+
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub open: Open,
@@ -52,6 +58,7 @@ pub struct Loaded {
     pub meshes: ReadMeshes,
     pub colours: Colours,
     pub faces: Faces,
+    pub textures: Textures,
 }
 
 #[derive(Debug, Clone)]
@@ -171,6 +178,56 @@ fn write_faces(folder: &Path, document: &Document, faces: &Faces) -> Result<(), 
             let file = tempfile::NamedTempFile::new_in(folder)?;
             let mut writer = io::BufWriter::new(file);
             kept.write(&mut writer)?;
+            let file = writer
+                .into_inner()
+                .map_err(io::IntoInnerError::into_error)?;
+            file.as_file().sync_all()?;
+            file.persist(&path).map_err(|error| error.error)?;
+            Ok(())
+        };
+        result().map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The photo texture of the mesh of a scan as the project names it.
+fn read_texture(
+    folder: &Path,
+    named: &document::TextureFile,
+    mesh: Arc<MeshGeometry>,
+) -> Result<BakedTexture, String> {
+    let bytes = fs::read(beside(folder, &named.file)).map_err(|error| error.to_string())?;
+    if mesh_file::checksum_of(&bytes) != named.sha256 {
+        return Err("it is not the file the project was saved with".into());
+    }
+    let texture = texture_file::read(&bytes, mesh)?;
+    if u64::from(texture.report.pages) != named.pages {
+        return Err("it has another number of pages than the project says".into());
+    }
+    Ok(texture)
+}
+
+/// Write the textures the project names beside it. A file is named after its
+/// content, so one that is there already is the same.
+fn write_textures(folder: &Path, document: &Document, textures: &Textures) -> Result<(), String> {
+    for scan in &document.scans {
+        let Some(named) = &scan.texture else {
+            continue;
+        };
+        let path = beside(folder, &named.file);
+        if fs::read(&path).is_ok_and(|bytes| mesh_file::checksum_of(&bytes) == named.sha256) {
+            continue;
+        }
+        let texture = textures.get(&scan.id).ok_or_else(|| {
+            format!(
+                "the texture of the mesh of {} is not at hand",
+                scan.relative
+            )
+        })?;
+        let result = || -> io::Result<()> {
+            let file = tempfile::NamedTempFile::new_in(folder)?;
+            let mut writer = io::BufWriter::new(file);
+            texture_file::write(texture, &mut writer)?;
             let file = writer
                 .into_inner()
                 .map_err(io::IntoInnerError::into_error)?;
@@ -351,6 +408,25 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
             }
         }
     }
+    let mut textures = Textures::new();
+    for scan in &document.scans {
+        let Some(named) = &scan.texture else {
+            continue;
+        };
+        // A mesh that could not be read is among the problems already.
+        let Some((mesh, _)) = meshes.get(&scan.id) else {
+            continue;
+        };
+        match read_texture(folder, named, Arc::clone(mesh)) {
+            Ok(read) => {
+                textures.insert(scan.id.clone(), Arc::new(read));
+            }
+            Err(error) => problems.push(format!(
+                "the texture of the mesh of {} could not be read ({}): {error}",
+                scan.relative, named.file
+            )),
+        }
+    }
     let mut faces = Faces::new();
     for scan in &document.scans {
         if let Some(named) = &scan.faces {
@@ -375,6 +451,7 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
         meshes,
         colours,
         faces,
+        textures,
     })
 }
 
@@ -465,6 +542,7 @@ pub struct Beside {
     pub meshes: Meshes,
     pub colours: Colours,
     pub faces: Faces,
+    pub textures: Textures,
 }
 
 /// Save the project of the window in `path`: into the open project, or as a
@@ -498,6 +576,7 @@ pub fn save(
     write_meshes(folder, &document, &work.meshes)?;
     write_colours(folder, &document, &work.colours)?;
     write_faces(folder, &document, &work.faces)?;
+    write_textures(folder, &document, &work.textures)?;
     // The files beside a project: the deleted points, the mesh, the photo
     // colours and the detected faces of a scan.
     let files = |document: &Document| -> Vec<String> {
@@ -509,7 +588,13 @@ pub fn save(
                 let mesh = scan.mesh.as_ref().map(|named| named.file.clone());
                 let colours = scan.colours.as_ref().map(|named| named.file.clone());
                 let faces = scan.faces.as_ref().map(|named| named.file.clone());
-                deleted.into_iter().chain(mesh).chain(colours).chain(faces)
+                let texture = scan.texture.as_ref().map(|named| named.file.clone());
+                deleted
+                    .into_iter()
+                    .chain(mesh)
+                    .chain(colours)
+                    .chain(faces)
+                    .chain(texture)
             })
             .collect()
     };

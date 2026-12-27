@@ -65,6 +65,40 @@ pub struct Scan {
     pub colours: Option<ColourFile>,
     /// The faces that were detected in it, when there are any.
     pub faces: Option<FaceFile>,
+    /// The photo texture of its mesh, when the mesh has one.
+    pub texture: Option<TextureFile>,
+}
+
+/// The photo texture of the mesh that was made of a scan. It is in a file of
+/// its own beside the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextureFile {
+    /// The pages of the texture.
+    pub pages: u64,
+    /// The SHA-256 of the file.
+    pub sha256: String,
+    /// Where the file is from the folder of the project, with "/".
+    pub file: String,
+    /// Whether the texture is shown.
+    pub visible: bool,
+}
+
+impl TextureFile {
+    /// That of a texture with this checksum, in the file its scan and its
+    /// content name.
+    pub fn of(scan: &str, pages: u64, sha256: &str, visible: bool) -> Self {
+        let name: String = scan
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(32)
+            .collect();
+        Self {
+            pages,
+            file: format!("{name}-{}.texture", &sha256[..sha256.len().min(16)]),
+            sha256: sha256.to_owned(),
+            visible,
+        }
+    }
 }
 
 /// The faces that were detected in a scan. They are in a file of their own
@@ -283,6 +317,14 @@ struct ScanData {
     faces_path: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     faces_hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_texture_pages: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_texture_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mesh_texture_path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mesh_texture_hidden: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_classes: Vec<u8>,
 }
@@ -979,6 +1021,13 @@ fn scan_attributes(scan: &Scan, classes: ClassVisibility) -> Value {
         faces_sha256: scan.faces.as_ref().map(|faces| faces.sha256.clone()),
         faces_path: scan.faces.as_ref().map(|faces| faces.file.clone()),
         faces_hidden: scan.faces.as_ref().is_some_and(|faces| !faces.visible),
+        mesh_texture_pages: scan.texture.as_ref().map(|texture| texture.pages),
+        mesh_texture_sha256: scan.texture.as_ref().map(|texture| texture.sha256.clone()),
+        mesh_texture_path: scan.texture.as_ref().map(|texture| texture.file.clone()),
+        mesh_texture_hidden: scan
+            .texture
+            .as_ref()
+            .is_some_and(|texture| !texture.visible),
         hidden_classes: classes.hidden_codes().collect(),
     })});
     if !scan.transform.is_identity() {
@@ -1369,6 +1418,28 @@ impl Node {
                 ))
             }
         };
+        let texture = match (
+            data.mesh_texture_pages,
+            data.mesh_texture_sha256,
+            data.mesh_texture_path,
+        ) {
+            (None, None, None) => None,
+            (Some(pages), Some(sha256), Some(file)) if mesh.is_some() => {
+                crate::ifcx_scans::check_relative(&file).map_err(|error| error.to_string())?;
+                Some(TextureFile {
+                    pages,
+                    sha256,
+                    file,
+                    visible: !data.mesh_texture_hidden,
+                })
+            }
+            _ => {
+                return Err(format!(
+                    "scan {} has a texture, and the file does not say which or of which mesh",
+                    data.path
+                ))
+            }
+        };
         let mut classes = ClassVisibility::default();
         for code in data.hidden_classes {
             classes.set(code, false);
@@ -1391,6 +1462,7 @@ impl Node {
             mesh,
             colours,
             faces,
+            texture,
         };
         Ok((scan, classes))
     }
