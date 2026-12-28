@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+## 2026.53.0 - 2026-12-28
+
 - `pointcloud-cli` runs the commands of the application from a script, with or without a window: open scans, detect faces, make meshes, drawings and sheets, export, and save it all as a project. An AI assistant connects with `pointcloud-cli connect` and finds every command in the same list.
 - A project keeps how you arranged the window: the open tabs, how the window is split between them and where each of them looks. Opening the project arranges the window the same way, on another computer too.
 - Restarting the application, or opening a project, brings back every tab that was open. Before, a tab could be missing when several of them were ready at the same moment.
