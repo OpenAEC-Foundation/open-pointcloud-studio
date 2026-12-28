@@ -76,7 +76,7 @@ pub fn document_bar<'a, M: 'a>(theme: Theme, content: Element<'a, M>) -> Element
         b: tokens.docbar_bg.b * (1.0 - overlay.a) + overlay.b * overlay.a,
         a: 1.0,
     };
-    let top = blend(Color::from_rgba8(217, 119, 6, 0.15));
+    let top = blend(Color::from_rgba8(240, 140, 10, 0.15));
     let bottom = blend(tokens.border);
     column![
         container(Space::new(Fill, 1))

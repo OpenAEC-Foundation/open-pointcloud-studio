@@ -248,9 +248,9 @@ pub fn menu<'a, M: Clone + 'a>(
             MenuItem::Heading(label) => {
                 list = list.push(
                     container(
-                        text(label.to_uppercase())
+                        text(label.to_string())
                             .size(font::SIZE_LABEL)
-                            .font(fonts::MONO)
+                            .font(fonts::STRONG)
                             .color(c.text_secondary),
                     )
                     .height(24)

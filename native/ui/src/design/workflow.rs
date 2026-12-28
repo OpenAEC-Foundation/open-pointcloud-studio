@@ -202,7 +202,11 @@ pub fn step_bar<'a, M: Clone + 'a>(
             .align_y(Vertical::Center)
             .padding([0, 10]),
             container(bar(
-                if on { c.accent } else { Color::TRANSPARENT },
+                if on {
+                    c.selected_bar
+                } else {
+                    Color::TRANSPARENT
+                },
                 Length::Fill,
                 2.0
             ))

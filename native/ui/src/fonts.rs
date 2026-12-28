@@ -9,8 +9,9 @@ pub const STRONG: Font = Font {
     weight: Weight::Semibold,
     ..BODY
 };
+/// Headings are bold since the house style of December 2026, as on open-aec.com.
 pub const HEADING: Font = Font {
-    weight: Weight::Medium,
+    weight: Weight::Bold,
     ..Font::with_name("Space Grotesk")
 };
 pub const MONO: Font = Font::with_name("JetBrains Mono");

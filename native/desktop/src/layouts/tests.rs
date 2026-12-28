@@ -1029,7 +1029,7 @@ fn the_hint_on_an_empty_sheet_is_a_badge_that_reads_on_the_desk_and_on_the_paper
         let inked = (top_left.x as u32..(top_left.x + badge.width) as u32)
             .filter(|&x| {
                 let [r, g, b] = picture.rgb(x, middle);
-                [r, g, b].iter().all(|channel| *channel > 200)
+                [r, g, b].iter().all(|channel| *channel > 180)
             })
             .count();
         assert!(inked > 10, "{theme:?}: {inked}");

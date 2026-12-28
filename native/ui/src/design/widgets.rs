@@ -164,11 +164,12 @@ pub fn secondary<'a>(look: Look, content: impl text::IntoFragment<'a>) -> text::
         .color(look.color.text_secondary)
 }
 
-/// Mono label: JetBrains Mono, 11 px, uppercase. iced 0.13 has no letter spacing.
+/// Small label: a plain sentence in Inter SemiBold, 11 px. It was mono uppercase
+/// before the house style of December 2026 and keeps its name for the apps.
 pub fn mono_label<'a>(look: Look, content: &str) -> text::Text<'a> {
-    text(content.to_uppercase())
+    text(content.to_string())
         .size(font::SIZE_LABEL)
-        .font(fonts::MONO)
+        .font(fonts::STRONG)
         .color(look.color.text_secondary)
 }
 
@@ -257,7 +258,7 @@ pub fn button_style(
     use iced_button::Status as S;
     let c = look.color;
     let hc = look.high_contrast();
-    let r = radius::MEDIUM;
+    let r = radius::FULL;
     if status == S::Disabled {
         return iced_button::Style {
             background: match kind {
@@ -1308,7 +1309,11 @@ pub fn ribbon_tabs<'a, M: Clone + 'a>(
                 .align_y(Vertical::Center)
                 .padding([0, 12]),
             container(bar(
-                if on { c.accent } else { Color::TRANSPARENT },
+                if on {
+                    c.selected_bar
+                } else {
+                    Color::TRANSPARENT
+                },
                 Length::Fill,
                 2.0
             ))

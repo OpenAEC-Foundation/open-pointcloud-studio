@@ -25,9 +25,9 @@ impl Theme {
             iced::Color::from_rgb8((value >> 16) as u8, (value >> 8) as u8, value as u8)
         };
         match self {
-            Self::Light => [hex(0xFAFAF9), hex(0xFFFFFF), hex(0xD97706), hex(0x36363E)],
-            Self::Forge => [hex(0x36363E), hex(0x44444C), hex(0xD97706), hex(0xFAFAF9)],
-            Self::OpenAec => [hex(0x27272A), hex(0x1C1917), hex(0xD97706), hex(0xFAFAF9)],
+            Self::Light => [hex(0xFAF4EA), hex(0xFFFFFF), hex(0xF08C0A), hex(0x1C1917)],
+            Self::Forge => [hex(0x262220), hex(0x36312D), hex(0xF08C0A), hex(0xEDE4D8)],
+            Self::OpenAec => [hex(0x1C1917), hex(0x171412), hex(0xF08C0A), hex(0xEDE4D8)],
             Self::Blueprint => [hex(0x0F1B2D), hex(0x1A2C45), hex(0x60A5FA), hex(0xE0E7FF)],
             Self::Contrast => [hex(0x000000), hex(0x0A0A0A), hex(0xFFD700), hex(0xFFFFFF)],
         }
@@ -44,8 +44,8 @@ impl Theme {
     /// Brand strong-border token from the pinned Style Book colors.json (light/dark).
     pub fn border_strong(self) -> iced::Color {
         match self {
-            Self::Light => iced::Color::from_rgb8(0xD6, 0xD3, 0xD1),
-            _ => iced::Color::from_rgb8(0x3F, 0x3F, 0x46),
+            Self::Light => iced::Color::from_rgb8(0xE0, 0xCF, 0xB4),
+            _ => iced::Color::from_rgb8(0x5A, 0x52, 0x4B),
         }
     }
     /// Modal.css and themes.css at dfdcd41: 0 4px 16px with a theme-specific color.

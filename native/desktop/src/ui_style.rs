@@ -208,8 +208,8 @@ pub fn scroll(theme: &Theme, status: scrolling::Status) -> scrolling::Style {
     openaec_ui::widgets::scrollable_style(ui_theme::shared_theme(theme), status)
 }
 
-/// The box of a tooltip: the tooltip of the brand, Deep Forge with
-/// Blueprint White, in every theme.
+/// The box of a tooltip: the tooltip of the brand, warm black with
+/// sand text, in every theme.
 #[cfg(test)]
 pub fn tip_style(theme: &Theme) -> container::Style {
     openaec_ui::widgets::tooltip_style(ui_theme::shared_theme(theme))
@@ -1069,9 +1069,9 @@ mod tests {
             let style = tip_style(&theme);
             assert_eq!(
                 style.background,
-                Some(Background::Color(Color::from_rgb8(0x36, 0x36, 0x3E)))
+                Some(Background::Color(Color::from_rgb8(0x1C, 0x19, 0x17)))
             );
-            assert_eq!(style.text_color, Some(Color::from_rgb8(0xFA, 0xFA, 0xF9)));
+            assert_eq!(style.text_color, Some(Color::from_rgb8(0xED, 0xE4, 0xD8)));
             assert_eq!(style.border.radius, 4.0.into());
         }
     }

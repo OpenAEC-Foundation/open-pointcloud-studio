@@ -37,9 +37,9 @@ class ErrorBoundary extends React.Component<
   render() {
     if (this.state.error) {
       return (
-        <div style={{ padding: 40, color: '#f87171', background: '#36363E', minHeight: '100vh', fontFamily: 'monospace' }}>
+        <div style={{ padding: 40, color: '#f87171', background: '#1C1917', minHeight: '100vh', fontFamily: 'monospace' }}>
           <h1 style={{ color: '#f87171' }}>Runtime Error</h1>
-          <pre style={{ whiteSpace: 'pre-wrap', fontSize: 14, color: '#FAFAF9' }}>
+          <pre style={{ whiteSpace: 'pre-wrap', fontSize: 14, color: '#EDE4D8' }}>
             {this.state.error.message}
           </pre>
           <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, color: 'rgba(250, 250, 249, 0.6)', marginTop: 16 }}>
@@ -47,7 +47,7 @@ class ErrorBoundary extends React.Component<
           </pre>
           <button
             onClick={() => this.setState({ error: null })}
-            style={{ marginTop: 20, padding: '8px 16px', background: '#D97706', color: 'white', border: 'none', borderRadius: 4, cursor: 'pointer' }}
+            style={{ marginTop: 20, padding: '8px 16px', background: '#F08C0A', color: '#1C1917', border: 'none', borderRadius: 4, cursor: 'pointer' }}
           >
             Try Again
           </button>

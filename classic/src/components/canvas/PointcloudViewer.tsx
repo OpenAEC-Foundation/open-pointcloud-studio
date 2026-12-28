@@ -361,7 +361,7 @@ const PointcloudViewerInner = () => {
 
     // Scene
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1a1a2e);
+    scene.background = new THREE.Color(0x171412);
     sceneRef.current = scene;
     _viewerScene = scene;
 
@@ -862,7 +862,7 @@ const PointcloudViewerInner = () => {
       ref={containerRef}
       className="absolute inset-0 z-10"
       style={{
-        background: '#1a1a2e',
+        background: '#171412',
         cursor: editMode ? 'crosshair' : 'default',
       }}
       onPointerDown={handlePointerDown}

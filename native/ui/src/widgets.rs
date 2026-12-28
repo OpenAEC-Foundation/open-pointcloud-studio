@@ -313,8 +313,8 @@ pub fn scrollable_style(theme: Theme, status: scrollable::Status) -> scrollable:
 
 pub fn tooltip_style(_theme: Theme) -> container::Style {
     container::Style::default()
-        .background(iced::Color::from_rgb8(0x36, 0x36, 0x3E))
-        .color(iced::Color::from_rgb8(0xFA, 0xFA, 0xF9))
+        .background(iced::Color::from_rgb8(0x1C, 0x19, 0x17))
+        .color(iced::Color::from_rgb8(0xED, 0xE4, 0xD8))
         .border(Border::default().rounded(4))
 }
 
@@ -802,7 +802,7 @@ pub fn ribbon_group<'a, M: 'a>(
         .width(Fill)
         .style(move |_| container::Style::default().background(t.border_subtle));
     let caption = container(
-        text(label.into().to_uppercase())
+        text(label.into())
             .font(fonts::MEDIUM)
             .size(9)
             .color(t.ribbon_group_label),
@@ -1477,20 +1477,16 @@ pub fn surface(theme: Theme) -> container::Style {
 }
 pub fn panel_header<'a, M: 'a>(title: impl Into<String>, theme: Theme) -> Element<'a, M> {
     let t = theme.tokens();
-    let title = container(
-        text(title.into().to_uppercase())
-            .font(fonts::STRONG)
-            .size(11),
-    )
-    .padding([0, 6])
-    .height(metrics::PANEL_TOOLBAR - 1)
-    .width(Fill)
-    .align_y(iced::Alignment::Center)
-    .style(move |_| {
-        container::Style::default()
-            .background(t.bg_lighter)
-            .color(t.accent)
-    });
+    let title = container(text(title.into()).font(fonts::STRONG).size(11))
+        .padding([0, 6])
+        .height(metrics::PANEL_TOOLBAR - 1)
+        .width(Fill)
+        .align_y(iced::Alignment::Center)
+        .style(move |_| {
+            container::Style::default()
+                .background(t.bg_lighter)
+                .color(t.accent)
+        });
     let divider = container(iced::widget::Space::new(Fill, 1))
         .height(1)
         .width(Fill)
@@ -1572,10 +1568,7 @@ pub fn title_action_style(theme: Theme, status: button::Status) -> button::Style
 }
 fn modal_header_background(theme: Theme) -> Background {
     let t = theme.tokens();
-    iced::gradient::Linear::new(iced::Degrees(180.0))
-        .add_stop(0.0, t.dialog_header_bg)
-        .add_stop(1.0, t.dialog_bg)
-        .into()
+    Background::Color(t.dialog_header_bg)
 }
 /// Source Style Book modal chrome with an application-owned form and actions.
 /// The overlay is inert; applications keep their own close and Escape messages.

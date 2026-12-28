@@ -123,10 +123,9 @@ export function Dialog({ open, title, onClose, children, actions }: DialogProps)
 
 /**
  * The update notice for the title bar (issue #33), as `design::update::notice` in
- * openaec-ui: the new version and a compact "Bijwerken" button. The app gets
- * `latest` and `current` from the plugin openaec-update (command `check`), runs
- * its close plan in `onUpdate` and then calls `update_now`, which hands the
- * update to the OpenAEC Installer.
+ * openaec-ui: the new version and a compact "Bijwerken" button. `update_check` of
+ * kit/shared/tauri/openaec_update.rs gives `latest` and `current`; `onUpdate` is
+ * `startUpdate` of openaec-kit/update.ts, which asks about unsaved work first.
  */
 export function UpdateNotice({ latest, current, onUpdate, label = "Bijwerken" }: { latest: string; current: string; onUpdate: () => void; label?: string }) {
   const text = `Versie ${latest} staat klaar`;
