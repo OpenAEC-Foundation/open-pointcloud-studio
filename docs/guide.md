@@ -1283,6 +1283,8 @@ An installed extension runs only when you start it: with a button on its card, a
 
 The **MCP server** checkbox at the bottom right controls external access through the local command bridge. Uncheck it to refuse new external MCP/API commands; check it to allow them again. The choice is saved. It does not cancel jobs already started or block extension runs, which have separate grants. A failed listener appears unchecked and disabled. The checkbox shows bridge availability and permission, not whether an AI client is connected. The AI client still starts `open-pointcloud-studio --mcp`; see [MCP.md](../native/MCP.md).
 
+**Settings → Connect to AI** says what an assistant may do. Choose the folder it opens files from and the folder it saves to; without a choice both are your folder Documents. Under **When Studio is closed** a command starts Studio, works without a window, or does nothing. The page also has a sentence to give to your assistant, which then connects itself. When the OpenAEC launcher is installed, the launcher decides these things for all apps and the page only shows them.
+
 ## Where settings and indexes are stored
 
 Settings are in the folder `open-pointcloud-studio-native`:

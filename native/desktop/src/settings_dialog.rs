@@ -5,7 +5,8 @@
 use iced::widget::{button, column, horizontal_space, row, stack, text};
 use iced::{Element, Fill};
 
-use crate::i18n::{self, tr, Language};
+use crate::command::{self, Choice, WhenClosed};
+use crate::i18n::{self, key, tr, tr_args, Language};
 use crate::ui_style;
 use crate::ui_theme::{UiColors, UiTheme};
 use crate::{Message, Studio};
@@ -18,12 +19,37 @@ pub enum SettingsTab {
     About,
 }
 
-#[derive(Debug, Clone, Copy)]
+/// What happens to a command while the application is closed, as the dialog
+/// lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed(WhenClosed);
+
+impl Closed {
+    const ALL: [Self; 3] = [
+        Self(WhenClosed::Launch),
+        Self(WhenClosed::Headless),
+        Self(WhenClosed::Error),
+    ];
+}
+
+impl std::fmt::Display for Closed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(tr(match self.0 {
+            WhenClosed::Launch => key("Start Studio"),
+            WhenClosed::Headless => key("Work without a window"),
+            WhenClosed::Error => key("Do nothing"),
+        }))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum SettingsAction {
     Open,
     Tab(SettingsTab),
     AllowExternalCommands(bool),
-    AllowMcpLaunch(bool),
+    WhenClosed(Closed),
+    ReadFolder(String),
+    WriteFolder(String),
     Language(Language),
     Theme(UiTheme),
     ThemeMenu(bool),
@@ -44,8 +70,8 @@ pub struct SettingsDialog {
     reset_confirm: bool,
     cad_viewer: String,
     external_commands: bool,
-    saved_mcp_launch: bool,
-    allow_mcp_launch: bool,
+    /// What an assistant may do, and whether the launcher decides that.
+    access: Choice,
 }
 
 /// What the application is: its name and version, what it is built with and
@@ -104,13 +130,17 @@ impl Studio {
                 // The shortcut also arrives while the dialog is open, which
                 // must not forget what Cancel goes back to.
                 if self.settings.is_none() {
-                    let allow_mcp_launch = crate::preferences::mcp_may_open_window(
+                    let mut access = command::access();
+                    let may_start = crate::preferences::mcp_may_open_window(
                         &crate::native_api::discovery_directory(),
                     );
+                    if !may_start && access.settings.when_app_closed == WhenClosed::Launch {
+                        // Chosen before there was more to choose.
+                        access.settings.when_app_closed = WhenClosed::Error;
+                    }
                     self.settings = Some(SettingsDialog {
                         external_commands: self.mcp_enabled,
-                        saved_mcp_launch: allow_mcp_launch,
-                        allow_mcp_launch,
+                        access,
                         tab: SettingsTab::General,
                         language: i18n::choice(),
                         theme: self.ui_theme,
@@ -145,9 +175,19 @@ impl Studio {
                     dialog.external_commands = allow;
                 }
             }
-            SettingsAction::AllowMcpLaunch(allow) => {
+            SettingsAction::WhenClosed(closed) => {
                 if let Some(dialog) = &mut self.settings {
-                    dialog.allow_mcp_launch = allow;
+                    dialog.access.settings.when_app_closed = closed.0;
+                }
+            }
+            SettingsAction::ReadFolder(folder) => {
+                if let Some(dialog) = &mut self.settings {
+                    dialog.access.settings.read_folder = folder;
+                }
+            }
+            SettingsAction::WriteFolder(folder) => {
+                if let Some(dialog) = &mut self.settings {
+                    dialog.access.settings.write_folder = folder;
                 }
             }
             SettingsAction::Language(language) => i18n::set(language),
@@ -169,23 +209,42 @@ impl Studio {
                     self.cad_viewer.refresh();
                     if let Some(dialog) = &mut self.settings {
                         dialog.reset_confirm = false;
-                        dialog.allow_mcp_launch = true;
                         dialog.external_commands = true;
+                        if !dialog.access.launcher {
+                            dialog.access = Choice::default();
+                        }
                     }
                 }
             }
             SettingsAction::Save => {
                 if let Some(dialog) = &self.settings {
-                    if dialog.allow_mcp_launch != dialog.saved_mcp_launch {
-                        if let Err(error) = crate::preferences::set_mcp_may_open_window(
-                            &crate::native_api::discovery_directory(),
-                            dialog.allow_mcp_launch,
-                        ) {
-                            self.status = format!("Could not save settings: {error}");
+                    let enabled = dialog.external_commands;
+                    let mut access = dialog.access.settings.clone();
+                    access.allow = enabled;
+                    for folder in [&access.read_folder, &access.write_folder] {
+                        let folder = folder.trim();
+                        if !folder.is_empty() && !std::path::Path::new(folder).is_dir() {
+                            self.status = tr_args(
+                                "Settings not saved: the folder {folder} does not exist",
+                                &[("folder", &folder)],
+                            );
                             return;
                         }
                     }
-                    let enabled = dialog.external_commands;
+                    // The older server for assistants asks this one thing.
+                    let launch = access.when_app_closed == WhenClosed::Launch;
+                    let kept = command::keep_access(&access).and_then(|()| {
+                        let directory = crate::native_api::discovery_directory();
+                        if crate::preferences::mcp_may_open_window(&directory) == launch {
+                            return Ok(());
+                        }
+                        crate::preferences::set_mcp_may_open_window(&directory, launch)
+                            .map_err(|error| error.to_string())
+                    });
+                    if let Err(error) = kept {
+                        self.status = format!("Could not save settings: {error}");
+                        return;
+                    }
                     self.set_external_commands_enabled(enabled);
                     self.settings = None;
                     i18n::save(i18n::choice());
@@ -296,19 +355,70 @@ impl Studio {
                 .spacing(8)
                 .into()
             }
-            SettingsTab::AiConnection => column![
-                heading("External commands"),
-                ui_style::checkbox(tr("Allow MCP/API commands"), dialog.external_commands)
-                    .on_toggle(|allow| Message::Settings(SettingsAction::AllowExternalCommands(allow))),
-                heading("When Studio is closed"),
-                ui_style::checkbox(tr("Allow MCP to start Studio"), dialog.allow_mcp_launch)
-                    .on_toggle(|allow| Message::Settings(SettingsAction::AllowMcpLaunch(allow))),
-                text(tr("When this is off, open Studio yourself before using an AI client."))
-                    .size(12)
-                    .color(colors.dialog_content_secondary),
-            ]
-            .spacing(12)
-            .into(),
+            SettingsTab::AiConnection => {
+                let note = |note: &'static str| {
+                    text(tr(note))
+                        .size(12)
+                        .color(colors.dialog_content_secondary)
+                };
+                let access = &dialog.access.settings;
+                let allow = if dialog.access.launcher {
+                    access.allow
+                } else {
+                    dialog.external_commands
+                };
+                let mut page = column![heading("External commands")].spacing(12);
+                if dialog.access.launcher {
+                    page = page.push(note(
+                        key("The OpenAEC launcher decides this for all apps. Change it there."),
+                    ));
+                }
+                let mut toggle = ui_style::checkbox(tr("Allow MCP/API commands"), allow);
+                let documents = tr("The folder Documents");
+                let mut read = ui_style::text_input(documents, &access.read_folder);
+                let mut write = ui_style::text_input(documents, &access.write_folder);
+                let closed = Closed(access.when_app_closed);
+                let closed: Element<'static, Message> = if dialog.access.launcher {
+                    text(closed.to_string()).size(12).into()
+                } else {
+                    toggle = toggle.on_toggle(|allow| {
+                        Message::Settings(SettingsAction::AllowExternalCommands(allow))
+                    });
+                    read = read
+                        .on_input(|text| Message::Settings(SettingsAction::ReadFolder(text)));
+                    write = write
+                        .on_input(|text| Message::Settings(SettingsAction::WriteFolder(text)));
+                    ui_style::pick_list(Closed::ALL, Some(closed), move |closed| {
+                        send(SettingsAction::WhenClosed(closed))
+                    })
+                    .width(210)
+                    .into()
+                };
+                let line = |name: &'static str, field: Element<'static, Message>| {
+                    row![label(name), field]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center)
+                };
+                let sentence = tr_args(
+                    "Connect yourself to Open Pointcloud Studio. Run this: {command}",
+                    &[("command", &command::connect_line())],
+                );
+                page.push(toggle)
+                    .push(line(key("Opens from"), read.into()))
+                    .push(line(key("Saves to"), write.into()))
+                    .push(note(
+                        key("An assistant opens and saves files only in these folders."),
+                    ))
+                    .push(line(key("When Studio is closed"), closed))
+                    .push(heading("Connect an assistant"))
+                    .push(note(key("Give your assistant this sentence. It then connects itself.")))
+                    .push(text(sentence.clone()).size(12))
+                    .push(
+                        ui_style::secondary_button(tr("Copy"))
+                            .on_press(Message::CopyText(sentence)),
+                    )
+                    .into()
+            }
             SettingsTab::About => about(colors).into(),
         };
 
@@ -367,12 +477,28 @@ mod tests {
             studio.settings_action(SettingsAction::Tab(SettingsTab::AiConnection));
             studio.settings_action(SettingsAction::AllowExternalCommands(false));
             assert!(studio.mcp_enabled);
-            studio.settings_action(action);
+            studio.settings_action(action.clone());
             assert_eq!(studio.mcp_enabled, matches!(action, SettingsAction::Cancel));
         }
         let _ = studio.update(Message::SetMcpEnabled(true));
         studio.settings_action(SettingsAction::Open);
         assert!(studio.settings.as_ref().unwrap().external_commands);
+
+        // The page draws, also when the launcher decides; a folder that is
+        // not there is not kept.
+        studio.settings_action(SettingsAction::Tab(SettingsTab::AiConnection));
+        assert!(studio.settings_view().is_some());
+        studio.settings_action(SettingsAction::ReadFolder("/no/such/folder".into()));
+        studio.settings_action(SettingsAction::Save);
+        assert!(studio.settings.is_some());
+        assert!(
+            studio.status.contains("/no/such/folder"),
+            "{}",
+            studio.status
+        );
+        studio.settings.as_mut().unwrap().access.launcher = true;
+        assert!(studio.settings_view().is_some());
+        studio.settings_action(SettingsAction::Cancel);
     }
 
     #[test]

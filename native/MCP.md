@@ -21,8 +21,8 @@ pointcloud-cli serve
   application is closed. The document moves along when the application opens or
   closes.
 - An assistant gets two tools, `pointcloud_command_search` and
-  `pointcloud_command_run`, and stays inside the folders the person chose. The
-  choice is in `agents.json` in the settings folder `OpenAEC/pointcloud`, or in
+  `pointcloud_command_run`, and stays inside the folders the person chose under
+  **Settings → Connect to AI**. The choice is in `agents.json` in the settings folder `OpenAEC/pointcloud`, or in
   the OpenAEC launcher when that is there.
 - `edit.undo` takes back every change of the project without a window. In the
   window it takes back what the button Undo does.
@@ -51,8 +51,8 @@ To require a window that the user has opened, configure the stdio client with
 that need a window and explicit `start_instance` requests ask the user to
 open Studio. The same client can continue once a window is available.
 Starting Studio is allowed by default. To require a running window for all local
-MCP clients, clear **Settings → Connect to AI → Allow MCP to start Studio**
-and save. Even an already connected client using `--when-closed launch` must
+MCP clients, choose **Do nothing** under **Settings → Connect to AI → When
+Studio is closed** and save. Even an already connected client using `--when-closed launch` must
 then wait for you to open Studio. The per-client `error` option still works
 when this setting allows startup. **Allow MCP/API commands** in the same dialog
 controls external access to the open window, just like the status bar switch.
