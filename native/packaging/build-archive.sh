@@ -42,7 +42,9 @@ cp "$binary" "$out_dir/$package/"
 # The command line is the application itself, started under another name.
 case "$target" in
     windows-*)
-        printf '@"%%~dp0%s.exe" --cli %%*\r\n' "$BINARY_NAME" > "$out_dir/$package/pointcloud-cli.cmd"
+        # A copy: Windows has no links that an archive can hold, and it keeps
+        # the signature.
+        cp "$binary" "$out_dir/$package/pointcloud-cli.exe"
         ;;
     *) ln -s "$BINARY_NAME" "$out_dir/$package/pointcloud-cli" ;;
 esac

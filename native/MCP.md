@@ -4,8 +4,10 @@
 
 `pointcloud-cli` is the way in that every OpenAEC tool has. It has one list of
 commands with lasting names such as `scan.open` and `face.detect`; the command
-line, an assistant and other programs use that same list. On macOS, and in an
-AppImage, start the application itself with `--cli` in front.
+line, an assistant and other programs use that same list. On macOS it
+lies in the application, in `Contents/MacOS`. An AppImage is one file: start
+that with `--cli` in front, and connect an assistant to it with the arguments
+`--cli mcp`.
 
 ```sh
 pointcloud-cli commands --search "floor plan"

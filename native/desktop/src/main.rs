@@ -4299,6 +4299,10 @@ impl Studio {
     }
 
     fn queue_preferences_save(&mut self) -> Task<Message> {
+        if self.project.alone {
+            // The settings are those of the person and their window.
+            return Task::none();
+        }
         self.settings_dirty = true;
         self.settings_revision = self.settings_revision.wrapping_add(1);
         let revision = self.settings_revision;
@@ -4312,6 +4316,9 @@ impl Studio {
     }
 
     fn flush_pending_preferences(&mut self) -> std::io::Result<()> {
+        if self.project.alone {
+            return Ok(());
+        }
         if self.settings_dirty {
             preferences::save(&self.preferences())?;
             self.settings_dirty = false;

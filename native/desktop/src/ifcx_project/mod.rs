@@ -107,6 +107,8 @@ pub struct ProjectTool {
     /// A project was read and is still to be put in the window, which waits
     /// for its scans when it has any.
     opening: bool,
+    /// The scan that was the active one at that moment.
+    active_then: Option<PathBuf>,
     /// The workspace was left while its project was being saved.
     left: bool,
     /// There is no window: a script may save a project it has yet to fill.
@@ -1246,6 +1248,17 @@ impl Studio {
             return Task::none();
         }
         self.project.opening = false;
+        // Scans are read side by side, and the first to be ready is another
+        // one every time. What names a scan by its place needs one order.
+        let order: Vec<PathBuf> = match (&self.project.taking_back, &self.project.open) {
+            (Some(document), _) => &document.scans[..],
+            (None, Some(open)) => &open.document.scans[..],
+            (None, None) => &[],
+        }
+        .iter()
+        .map(|scan| camera_views::source_key(&scan.path))
+        .collect();
+        self.order_clouds(&order);
         if let Some(document) = self.project.taking_back.clone() {
             if let Err(error) = self.restore_project_faces() {
                 self.status = error;
@@ -1259,6 +1272,13 @@ impl Studio {
                 if open.document.section == document.section {
                     open.section = shown;
                 }
+            }
+            if let Some(then) = self.project.active_then.take() {
+                let then = camera_views::source_key(&then);
+                self.active = self
+                    .clouds
+                    .iter()
+                    .position(|entry| camera_views::source_key(&entry.cloud.path) == then);
             }
             self.revision += 1;
             return self.schedule_detail();
@@ -1296,6 +1316,39 @@ impl Studio {
         self.status = tr_args("Project opened: {name}", &[("name", &name)]);
         let layout = self.restore_project_layout();
         Task::batch([layout, self.schedule_detail()])
+    }
+
+    /// Put the scans in the order of the project; others stay behind them.
+    fn order_clouds(&mut self, order: &[PathBuf]) {
+        let place = |entry: &crate::CloudEntry| {
+            let source = camera_views::source_key(&entry.cloud.path);
+            order
+                .iter()
+                .position(|known| *known == source)
+                .unwrap_or(order.len())
+        };
+        if self.clouds.iter().map(place).is_sorted() {
+            return;
+        }
+        let known = |studio: &Self, index: usize| {
+            let entry = studio.clouds.get(index)?;
+            Some(Arc::clone(&entry.load_identity))
+        };
+        let active = self.active.and_then(|index| known(self, index));
+        let station = self
+            .walk_station
+            .and_then(|(index, station)| Some((known(self, index)?, station)));
+        self.clouds.sort_by_key(place);
+        let at = |studio: &Self, identity: &Arc<pointcloud_core::PointCloud>| {
+            studio
+                .clouds
+                .iter()
+                .position(|entry| Arc::ptr_eq(&entry.load_identity, identity))
+        };
+        self.active = active.and_then(|identity| at(self, &identity));
+        self.walk_station =
+            station.and_then(|(identity, station)| Some((at(self, &identity)?, station)));
+        self.revision += 1;
     }
 
     /// Arrange the window as the project says, when it does.
@@ -1422,7 +1475,7 @@ impl Studio {
         self.project.taking_back = None;
         self.project.opening = false;
         // The answer of a save that is under way is no longer about this.
-        self.project.left = std::mem::take(&mut self.project.pending);
+        self.project.left |= std::mem::take(&mut self.project.pending);
     }
 
     /// The file of the open project.

@@ -17,10 +17,25 @@ pub enum Touch {
     Changes,
     /// A file it writes; the document stays as it is.
     Writes,
+    /// The document, and a file it writes.
+    Both,
     /// The window alone, so it needs the open application.
     Screen,
 }
-use Touch::{Changes, Reads, Screen, Writes};
+use Touch::{Both, Changes, Reads, Screen, Writes};
+
+impl Touch {
+    /// Whether the change it makes can be taken back.
+    pub fn changes(self) -> bool {
+        matches!(self, Changes | Both)
+    }
+}
+
+/// Whether the `path` of a command is a file that it writes. Making a mesh
+/// writes one for some of its methods.
+pub fn writes(id: &str, touch: Touch) -> bool {
+    matches!(touch, Writes | Both) || matches!(id, "mesh.make" | "registration.export")
+}
 
 /// The name of a command, the tool that carries it out, what it touches and
 /// other words for it.
@@ -217,7 +232,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "mesh.exportTextured",
         "texture_mesh",
-        Writes,
+        Both,
         "obj photo material uv image",
     ),
     (
@@ -570,7 +585,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "building.download",
         "bag3d",
-        Writes,
+        Both,
         "3d bag netherlands register houses",
     ),
     ("building.cancel", "cancel_bag3d", Screen, "stop download"),
@@ -809,10 +824,10 @@ pub fn commands() -> &'static [Command] {
             if let Some(fields) = command.params["properties"].as_object_mut() {
                 fields.remove("wait_seconds");
             }
-            if *touch == Writes {
+            if writes(id, *touch) {
                 command.params["properties"]["overwrite"] = overwrite.clone();
             }
-            command.changes = matches!(touch, Changes | Writes);
+            command.changes = !matches!(touch, Reads | Screen);
             command.needs_app = *touch == Screen;
             commands.push(command.keywords(&words.split(' ').collect::<Vec<_>>()));
         }

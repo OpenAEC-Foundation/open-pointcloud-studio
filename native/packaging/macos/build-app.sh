@@ -43,6 +43,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/$BINARY_NAME"
 chmod 755 "$app/Contents/MacOS/$BINARY_NAME"
+# Under this name the program is its command line.
+ln -s "$BINARY_NAME" "$app/Contents/MacOS/pointcloud-cli"
 cp "$cad_binary" "$app/Contents/MacOS/$CAD_BINARY_NAME"
 chmod 755 "$app/Contents/MacOS/$CAD_BINARY_NAME"
 fill_template "$here/Info.plist.in" "$app/Contents/Info.plist" "VERSION=$number"

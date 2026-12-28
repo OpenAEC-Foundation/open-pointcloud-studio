@@ -3,6 +3,7 @@
 //! shared with the window and not copied.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use iced::Task;
@@ -17,6 +18,7 @@ struct Moment {
     beside: Beside,
     /// The file of the project, for a moment that takes that along.
     open: Option<Open>,
+    active: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -75,7 +77,12 @@ impl Studio {
         let (document, _) = self.project_document()?;
         let beside = self.project_beside(&document);
         let open = self.project.open.clone().filter(|_| with_file);
+        let active = self
+            .active
+            .and_then(|index| self.clouds.get(index))
+            .map(|entry| entry.cloud.path.clone());
         Ok(ProjectState(Arc::new(Moment {
+            active,
             document,
             beside,
             open,
@@ -99,6 +106,7 @@ impl Studio {
             document,
             beside,
             open,
+            active,
         } = &*state.0;
         let now = self
             .project_document()
@@ -181,6 +189,7 @@ impl Studio {
         }
         self.project.waiting.clone_from(&document.scans);
         self.project.taking_back = Some(document.clone());
+        self.project.active_then.clone_from(active);
         if document.scans.is_empty() {
             self.project.taking_back = None;
             self.restore_project_section(document.section);

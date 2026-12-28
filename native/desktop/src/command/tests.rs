@@ -99,6 +99,30 @@ fn a_project_is_made_changed_and_saved_without_a_window() {
     let mut third = headless(within(folder.path()), Some(project.to_str().unwrap())).unwrap();
     assert!(hidden(third.as_mut()) && third.front().chosen);
 
+    // What was made again has another identifier, and what followed is still
+    // about it; what was taken back stays so.
+    run(host, "file.open", json!({"path": project, "discard": true}));
+    run(host, "scan.translate", json!({"offset": [5.0, 0.0, 0.0]}));
+    run(host, "scan.setActive", json!({"index": 1}));
+    run(host, "edit.undo", json!({}));
+    let camera = json!({"name": "Hall"});
+    let view = run(host, "view.save", camera);
+    let guid = view["view"]["guid"].clone();
+    let kept = host.kept();
+    let mut other = headless(within(folder.path()), None).unwrap();
+    other
+        .execute(openaec_command::link::CONTINUE, &kept[0])
+        .unwrap();
+    let seen = run(other.as_mut(), "document.inspect", json!({}));
+    assert_eq!(
+        seen["scans"],
+        run(host, "document.inspect", json!({}))["scans"],
+        "{guid}"
+    );
+    // Work that cannot be told again is not taken for handed over.
+    let refused = other.execute(openaec_command::link::CONTINUE, &Value::Null);
+    assert!(refused.is_err());
+
     // Another project does not go over unsaved work.
     let refused = host.execute("file.new", &json!({})).unwrap_err();
     assert!(refused.contains("discard"), "{refused}");
@@ -127,6 +151,21 @@ fn a_session_stays_inside_its_folders_and_off_the_screen() {
         "scan.open",
         json!({"path": folder.path().join("hall.xyz")}),
     );
+    let project = folder.path().join("other.ifcx");
+    let error = host
+        .execute("scan.open", &json!({"path": project}))
+        .unwrap_err();
+    assert!(error.contains("file.open"), "{error}");
+    // Never over a scan that is open, and a mesh only over a file with a yes.
+    let open = folder.path().join("hall.xyz");
+    let over = json!({"path": open, "overwrite": true});
+    assert!(host.execute("scan.export", &over).is_err());
+    let theirs = folder.path().join("theirs.obj");
+    fs::write(&theirs, "theirs").unwrap();
+    let mesh = json!({"path": theirs, "mode": "terrain"});
+    let error = host.execute("mesh.make", &mesh).unwrap_err();
+    assert!(error.contains("exists already"), "{error}");
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
     let copy = folder.path().join("copy.xyz");
     run(host.as_mut(), "scan.export", json!({"path": copy}));
     assert!(fs::read_to_string(&copy).unwrap().lines().count() >= 4);
