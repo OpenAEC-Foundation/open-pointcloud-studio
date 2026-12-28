@@ -1981,6 +1981,8 @@ impl RibbonTab {
 enum Message {
     SyncWindowChrome(u8),
     ApiRequest(native_api::ApiRequest),
+    /// Put a text on the clipboard.
+    CopyText(String),
     /// What a command from outside asks (`command`).
     Command(command::Ask),
     Feedback(feedback::Action),
@@ -6864,6 +6866,14 @@ impl Studio {
             }
             Message::SetMcpEnabled(enabled) => {
                 self.set_external_commands_enabled(enabled);
+                let choice = command::access();
+                let access = command::Settings {
+                    allow: enabled,
+                    ..choice.settings
+                };
+                if let Err(error) = command::keep_access(&access) {
+                    self.status = format!("Could not save settings: {error}");
+                }
                 return self.queue_preferences_save();
             }
             Message::ApiRequest(request) => {
@@ -7267,6 +7277,7 @@ impl Studio {
                 self.status = "Cancelling imports…".into();
             }
             Message::Settings(action) => self.settings_action(action),
+            Message::CopyText(text) => return iced::clipboard::write(text),
             Message::CadViewer(action) => return self.update_cad_viewer(action),
             Message::CancelImport(id) => {
                 if let Some(job) = self.imports.get(&id) {

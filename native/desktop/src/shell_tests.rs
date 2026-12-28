@@ -807,6 +807,21 @@ fn export_display_popover_review() {
 }
 
 #[test]
+#[ignore = "draw the Connect to AI page for a look, in the folder OPS_REVIEW"]
+fn export_connect_page_review() {
+    use crate::settings_dialog::{SettingsAction, SettingsTab};
+    let folder = std::path::PathBuf::from(std::env::var_os("OPS_REVIEW").unwrap());
+    let mut studio = Studio::default();
+    studio.settings_action(SettingsAction::Open);
+    studio.settings_action(SettingsAction::Tab(SettingsTab::AiConnection));
+    for (theme, name) in [(UiTheme::Light, "light"), (UiTheme::Forge, "forge")] {
+        studio.ui_theme = theme;
+        crate::test_render::render_window(&studio, iced::Size::new(1280.0, 760.0))
+            .save_png(&folder.join(format!("connect-{name}.png")));
+    }
+}
+
+#[test]
 #[ignore = "regenerate File task-page review images on demand"]
 fn export_file_task_pages_review() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../design");

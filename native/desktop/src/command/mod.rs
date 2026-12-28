@@ -13,7 +13,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openaec_command::cli::Tool;
-use openaec_command::link::{Choice, Request, Server};
+pub use openaec_command::link::{Choice, Settings, WhenClosed};
+use openaec_command::link::{Request, Server};
 use openaec_command::{Folders, Front, Host};
 use session::Session;
 
@@ -40,16 +41,43 @@ pub fn asked(program: Option<&OsStr>, first: Option<&OsStr>) -> bool {
     named || first.is_some_and(|first| first == "--cli" || first == "mcp")
 }
 
-/// Be the command line; the answer is the exit status.
-pub fn main(args: impl IntoIterator<Item = String>) -> i32 {
-    let tool = Tool {
+fn tool() -> Tool {
+    Tool {
         app: APP,
         name: "Open Pointcloud Studio",
         version: env!("CARGO_PKG_VERSION"),
         commands: list::commands().to_vec(),
         headless,
         program: &["open-pointcloud-studio"],
-    };
+    }
+}
+
+/// What an assistant runs to connect itself to this application.
+pub fn connect_line() -> String {
+    let (program, args) = openaec_command::cli::registration(&tool());
+    openaec_command::cli::registration_texts(&format!("openaec-{APP}"), &program, &args).0
+}
+
+/// What the person chose about assistants, or the launcher when it decides.
+/// Tests keep off the settings of whoever runs them.
+pub fn access() -> Choice {
+    match openaec_command::settings_dir(APP) {
+        Some(dir) if !cfg!(test) => Choice::now(&dir),
+        _ => Choice::default(),
+    }
+}
+
+/// Keep the choice of the person. The one of the launcher is only its own.
+pub fn keep_access(settings: &Settings) -> Result<(), String> {
+    match openaec_command::settings_dir(APP) {
+        Some(dir) if !cfg!(test) && !Choice::now(&dir).launcher => settings.save(&dir),
+        _ => Ok(()),
+    }
+}
+
+/// Be the command line; the answer is the exit status.
+pub fn main(args: impl IntoIterator<Item = String>) -> i32 {
+    let tool = tool();
     let status = openaec_command::cli::main(&tool, args);
     #[cfg(not(test))]
     crate::camera_views::leave_own_directory();
