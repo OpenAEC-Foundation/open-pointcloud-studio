@@ -4,6 +4,7 @@
 # application does not end up in it.
 *
 !native
+!openaec
 !LICENSE.md
 native/**/target
 native/design

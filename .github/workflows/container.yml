@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'native/server/**'
+      - 'openaec/**'
       - 'deploy/**'
       - 'native/Cargo.lock'
       - 'native/tools/third-party-notices.py'

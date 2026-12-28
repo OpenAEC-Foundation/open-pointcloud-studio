@@ -345,9 +345,19 @@ pub fn open(path: &Path, mut checksums: Checksums) -> Result<Loaded, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let folder = path.parent().ok_or("the project has no folder")?;
     let (text, _) = read(&path)?;
-    let document = Document::read(&parse(&text)?, folder)?;
-    if document.scans.is_empty() {
-        return Err("this IFCX file holds no scans of Open Pointcloud Studio".into());
+    let content = parse(&text)?;
+    let document = Document::read(&content, folder)?;
+    // A file of another program is a project without scans: saving puts them
+    // in it, and leaves the rest. One of the wizard has a place of its own.
+    let of_wizard = content["data"].as_array().is_some_and(|nodes| {
+        nodes.iter().any(|node| {
+            node["attributes"]
+                .get("openaec::pointcloud::survey")
+                .is_some()
+        })
+    });
+    if document.scans.is_empty() && of_wizard {
+        return Err("this is a project of Pointcloud to Drawing; open it in that wizard".into());
     }
     let root = ifcx_scans::directory(&path).map_err(|error| error.to_string())?;
     let mut problems = Vec::new();

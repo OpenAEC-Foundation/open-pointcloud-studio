@@ -1,5 +1,35 @@
 # MCP server
 
+## The command line, and two tools for every command
+
+`pointcloud-cli` is the way in that every OpenAEC tool has. It has one list of
+commands with lasting names such as `scan.open` and `face.detect`; the command
+line, an assistant and other programs use that same list. On macOS it
+lies in the application, in `Contents/MacOS`. An AppImage is one file: start
+that with `--cli` in front, and connect an assistant to it with the arguments
+`--cli mcp`.
+
+```sh
+pointcloud-cli commands --search "floor plan"
+pointcloud-cli run --cmd 'scan.open={"path": "/scans/hall.e57"}' --out /scans/survey.ifcx
+pointcloud-cli connect claude
+pointcloud-cli serve
+```
+
+- `run` works on a file of its own, without a window and without a screen.
+- `send`, `mcp` and `serve` work in the open window, or without one while the
+  application is closed. The document moves along when the application opens or
+  closes.
+- An assistant gets two tools, `pointcloud_command_search` and
+  `pointcloud_command_run`, and stays inside the folders the person chose. The
+  choice is in `agents.json` in the settings folder `OpenAEC/pointcloud`, or in
+  the OpenAEC launcher when that is there.
+- `edit.undo` takes back every change of the project without a window. In the
+  window it takes back what the button Undo does.
+- Commands about the screen, such as `camera.zoomAll`, need the open window.
+
+## The tools for each command of the window
+
 `open-pointcloud-studio --mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io)
 server on standard input and output. Its tools drive a running window of the
 application through the local [command API](API.md): they open scans, move

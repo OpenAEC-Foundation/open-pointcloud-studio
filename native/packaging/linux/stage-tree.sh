@@ -29,6 +29,8 @@ here=$packaging_dir/linux
 umask 022
 
 install -Dm755 "$binary" "$root/usr/bin/$BINARY_NAME"
+# Under this name the program is its command line.
+ln -s "$BINARY_NAME" "$root/usr/bin/pointcloud-cli"
 install -Dm755 "$cad_binary" "$root/usr/lib/$BINARY_NAME/$CAD_BINARY_NAME"
 install -Dm644 "$here/$APP_ID.desktop" "$root/usr/share/applications/$APP_ID.desktop"
 install -Dm644 "$here/$APP_ID.mime.xml" "$root/usr/share/mime/packages/$APP_ID.xml"

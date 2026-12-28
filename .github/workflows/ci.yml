@@ -65,6 +65,24 @@ jobs:
         run: cargo clippy -p pointcloud-core --no-default-features --all-targets --locked -- -D warnings
       - name: Build native desktop application
         run: cargo build --release --locked -p open-pointcloud-studio-native
+      # The check that every OpenAEC tool runs: the list of commands, the
+      # command line, the MCP server and the API without a screen, the file,
+      # and the document that moves along when the application opens.
+      - name: Check the commands
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          mkdir -p target/cli
+          cp target/release/open-pointcloud-studio target/cli/pointcloud-cli
+          cp target/release/open-pointcloud-studio target/cli/
+          sudo apt-get install -y xvfb mesa-vulkan-drivers libxkbcommon-x11-0
+          # In two parts: together they also look for the updater of a Tauri
+          # application, which is not what this one has.
+          area='measure.set={"mode": "area", "points": [[0, 0, 0], [4, 0, 0], [4, 3, 0]]}'
+          file=../openaec/everything.ifcx
+          python3 ../openaec/check/check_tool.py target/cli/pointcloud-cli --commands-only \
+            --file "$file" --change "$area" --app target/cli/open-pointcloud-studio
+          python3 ../openaec/check/check_tool.py target/cli/pointcloud-cli --ifcx-only \
+            --file "$file" --change "$area"
       - uses: actions/upload-artifact@v4
         with:
           name: open-pointcloud-studio-${{ matrix.artifact }}

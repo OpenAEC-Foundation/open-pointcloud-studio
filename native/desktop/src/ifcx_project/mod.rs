@@ -7,8 +7,10 @@ pub(crate) mod document;
 mod faces_file;
 pub(crate) mod file;
 mod mesh_file;
+mod state;
 #[cfg(test)]
 mod tests;
+pub(crate) use state::ProjectState;
 mod texture_file;
 mod workspace;
 
@@ -99,6 +101,18 @@ pub struct ProjectTool {
     /// The textures of the project that was opened, until its scans are
     /// loaded.
     textures: file::Textures,
+    /// The project as it was at a moment that is being put back, while its
+    /// scans are read; it goes before what the file says.
+    taking_back: Option<Document>,
+    /// A project was read and is still to be put in the window, which waits
+    /// for its scans when it has any.
+    opening: bool,
+    /// The scan that was the active one at that moment.
+    active_then: Option<PathBuf>,
+    /// The workspace was left while its project was being saved.
+    left: bool,
+    /// There is no window: a script may save a project it has yet to fill.
+    pub(crate) alone: bool,
     /// The layout of the window as it was when that of the project was put
     /// back or saved: while it is the same, the project keeps what it has.
     layout_shown: Option<Option<workspace::WorkspaceData>>,
@@ -293,7 +307,12 @@ impl Studio {
             }
             ProjectAction::Saved(result, mut notes, job) => {
                 self.project.pending = false;
+                let current = !std::mem::take(&mut self.project.left);
                 let answer = match result {
+                    Ok(saved) if !current => {
+                        // A new workspace was started meanwhile.
+                        json!({"state": "complete", "operation": "save_project", "written": saved.written})
+                    }
                     Ok(saved) => {
                         let Saved {
                             open,
@@ -320,10 +339,7 @@ impl Studio {
                         if was.is_none_or(|was| was.document.workspace != open.document.workspace) {
                             self.project.layout_shown = Some(open.document.workspace.clone());
                         }
-                        // A new workspace may have been started meanwhile.
-                        if !self.clouds.is_empty() {
-                            self.project.open = Some(open);
-                        }
+                        self.project.open = Some(open);
                         json!({"state": "complete", "operation": "save_project", "written": written,
                                "notes": notes, "project": self.project.value()})
                     }
@@ -437,6 +453,7 @@ impl Studio {
         };
         let beside = self.project_beside(&document);
         self.project.pending = true;
+        self.project.left = false;
         self.status = tr_args("Saving project {name}…", &[("name", &display_name(&path))]);
         let section = self.project_section();
         let open = self.project.open.clone();
@@ -686,7 +703,10 @@ impl Studio {
         if self.project.pending {
             return Err("another project is being opened or saved".into());
         }
-        if self.clouds.is_empty() {
+        let filled = !self.clouds.is_empty()
+            || self.project.alone
+            || matches!(&self.project.open, Some(open) if open.document.scans.is_empty());
+        if !filled {
             return Err("open a scan first".into());
         }
         if !self.imports.is_empty() {
@@ -996,11 +1016,9 @@ impl Studio {
                     )
                 });
         };
-        let same = self.project_document().is_ok_and(|(mut document, _)| {
-            // How the window is arranged is no work to lose.
-            document.workspace.clone_from(&open.document.workspace);
-            document == open.document
-        });
+        let same = self
+            .project_document()
+            .is_ok_and(|(document, _)| state::same_work(&open.document, &document));
         (!same).then(|| {
             format!(
                 "{} has changes; save it or start a new workspace first",
@@ -1132,6 +1150,7 @@ impl Studio {
             &[("name", &display_name(&open.path))],
         );
         self.project.waiting = document.scans.clone();
+        self.project.opening = true;
         self.project.checksums = checksums;
         self.project.masks = masks;
         self.project.meshes = meshes;
@@ -1156,7 +1175,7 @@ impl Studio {
     /// Give the scans of the project their place once they are loaded, and
     /// then the section box and the measurement.
     pub(crate) fn settle_project(&mut self) -> Task<Message> {
-        if self.project.waiting.is_empty() {
+        if self.project.waiting.is_empty() && !self.project.opening {
             return Task::none();
         }
         let waiting = std::mem::take(&mut self.project.waiting);
@@ -1228,6 +1247,42 @@ impl Studio {
         if !self.project.waiting.is_empty() {
             return Task::none();
         }
+        self.project.opening = false;
+        // Scans are read side by side, and the first to be ready is another
+        // one every time. What names a scan by its place needs one order.
+        let order: Vec<PathBuf> = match (&self.project.taking_back, &self.project.open) {
+            (Some(document), _) => &document.scans[..],
+            (None, Some(open)) => &open.document.scans[..],
+            (None, None) => &[],
+        }
+        .iter()
+        .map(|scan| camera_views::source_key(&scan.path))
+        .collect();
+        self.order_clouds(&order);
+        if let Some(document) = self.project.taking_back.clone() {
+            if let Err(error) = self.restore_project_faces() {
+                self.status = error;
+            }
+            self.project.taking_back = None;
+            self.restore_project_section(document.section);
+            self.class_visibility = document.classes;
+            self.measure.current = document.measurement;
+            let shown = self.project_section();
+            if let Some(open) = &mut self.project.open {
+                if open.document.section == document.section {
+                    open.section = shown;
+                }
+            }
+            if let Some(then) = self.project.active_then.take() {
+                let then = camera_views::source_key(&then);
+                self.active = self
+                    .clouds
+                    .iter()
+                    .position(|entry| camera_views::source_key(&entry.cloud.path) == then);
+            }
+            self.revision += 1;
+            return self.schedule_detail();
+        }
         let Some((section, measurement, classes, name)) = self.project.open.as_ref().map(|open| {
             (
                 open.document.section,
@@ -1261,6 +1316,39 @@ impl Studio {
         self.status = tr_args("Project opened: {name}", &[("name", &name)]);
         let layout = self.restore_project_layout();
         Task::batch([layout, self.schedule_detail()])
+    }
+
+    /// Put the scans in the order of the project; others stay behind them.
+    fn order_clouds(&mut self, order: &[PathBuf]) {
+        let place = |entry: &crate::CloudEntry| {
+            let source = camera_views::source_key(&entry.cloud.path);
+            order
+                .iter()
+                .position(|known| *known == source)
+                .unwrap_or(order.len())
+        };
+        if self.clouds.iter().map(place).is_sorted() {
+            return;
+        }
+        let known = |studio: &Self, index: usize| {
+            let entry = studio.clouds.get(index)?;
+            Some(Arc::clone(&entry.load_identity))
+        };
+        let active = self.active.and_then(|index| known(self, index));
+        let station = self
+            .walk_station
+            .and_then(|(index, station)| Some((known(self, index)?, station)));
+        self.clouds.sort_by_key(place);
+        let at = |studio: &Self, identity: &Arc<pointcloud_core::PointCloud>| {
+            studio
+                .clouds
+                .iter()
+                .position(|entry| Arc::ptr_eq(&entry.load_identity, identity))
+        };
+        self.active = active.and_then(|identity| at(self, &identity));
+        self.walk_station =
+            station.and_then(|(identity, station)| Some((at(self, &identity)?, station)));
+        self.revision += 1;
     }
 
     /// Arrange the window as the project says, when it does.
@@ -1304,12 +1392,11 @@ impl Studio {
         if faces.is_empty() {
             return Ok(());
         }
-        let scans = self
-            .project
-            .open
-            .as_ref()
-            .map(|open| open.document.scans.clone())
-            .unwrap_or_default();
+        let scans = match (&self.project.taking_back, &self.project.open) {
+            (Some(document), _) => document.scans.clone(),
+            (None, Some(open)) => open.document.scans.clone(),
+            (None, None) => Vec::new(),
+        };
         let at = |id: &String| {
             let scan = scans.iter().find(|scan| scan.id == *id)?;
             let source = camera_views::source_key(&scan.path);
@@ -1385,6 +1472,15 @@ impl Studio {
         self.project.faces.clear();
         self.project.textures.clear();
         self.project.layout_shown = None;
+        self.project.taking_back = None;
+        self.project.opening = false;
+        // The answer of a save that is under way is no longer about this.
+        self.project.left |= std::mem::take(&mut self.project.pending);
+    }
+
+    /// The file of the open project.
+    pub(crate) fn project_path(&self) -> Option<PathBuf> {
+        self.project.open.as_ref().map(|open| open.path.clone())
     }
 
     /// Whether there is a project to save.

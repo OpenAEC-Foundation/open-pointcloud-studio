@@ -39,6 +39,15 @@ mkdir -p "$out_dir"
 rm -rf "${out_dir:?}/$package"
 mkdir "$out_dir/$package"
 cp "$binary" "$out_dir/$package/"
+# The command line is the application itself, started under another name.
+case "$target" in
+    windows-*)
+        # A copy: Windows has no links that an archive can hold, and it keeps
+        # the signature.
+        cp "$binary" "$out_dir/$package/pointcloud-cli.exe"
+        ;;
+    *) ln -s "$BINARY_NAME" "$out_dir/$package/pointcloud-cli" ;;
+esac
 # A binary downloaded from another job has lost its executable bit.
 install -m755 "$cad_binary" "$out_dir/$package/$cad_name"
 copy_licences "$out_dir/$package" "$number"
