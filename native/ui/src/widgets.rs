@@ -1477,20 +1477,16 @@ pub fn surface(theme: Theme) -> container::Style {
 }
 pub fn panel_header<'a, M: 'a>(title: impl Into<String>, theme: Theme) -> Element<'a, M> {
     let t = theme.tokens();
-    let title = container(
-        text(title.into())
-            .font(fonts::STRONG)
-            .size(11),
-    )
-    .padding([0, 6])
-    .height(metrics::PANEL_TOOLBAR - 1)
-    .width(Fill)
-    .align_y(iced::Alignment::Center)
-    .style(move |_| {
-        container::Style::default()
-            .background(t.bg_lighter)
-            .color(t.accent)
-    });
+    let title = container(text(title.into()).font(fonts::STRONG).size(11))
+        .padding([0, 6])
+        .height(metrics::PANEL_TOOLBAR - 1)
+        .width(Fill)
+        .align_y(iced::Alignment::Center)
+        .style(move |_| {
+            container::Style::default()
+                .background(t.bg_lighter)
+                .color(t.accent)
+        });
     let divider = container(iced::widget::Space::new(Fill, 1))
         .height(1)
         .width(Fill)

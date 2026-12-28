@@ -972,7 +972,13 @@ mod tests {
         ),
         (
             "--theme-accent-tint",
-            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
+            [
+                "#B45309",
+                "#FFB547",
+                "#FFB547",
+                "rgba(96, 165, 250, 0.85)",
+                "#FFD700",
+            ],
         ),
         (
             "--theme-hover",
@@ -1150,7 +1156,13 @@ mod tests {
         ),
         (
             "--theme-ribbon-group-label",
-            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
+            [
+                "#B45309",
+                "#FFB547",
+                "#FFB547",
+                "rgba(96, 165, 250, 0.85)",
+                "#FFD700",
+            ],
         ),
         (
             "--theme-status-bg",
@@ -1206,7 +1218,13 @@ mod tests {
         ),
         (
             "--theme-backstage-item-shortcut-hover",
-            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
+            [
+                "#B45309",
+                "#FFB547",
+                "#FFB547",
+                "rgba(96, 165, 250, 0.85)",
+                "#FFD700",
+            ],
         ),
         (
             "--theme-dialog-overlay",
