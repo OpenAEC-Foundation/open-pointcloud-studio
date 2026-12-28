@@ -313,8 +313,8 @@ pub fn scrollable_style(theme: Theme, status: scrollable::Status) -> scrollable:
 
 pub fn tooltip_style(_theme: Theme) -> container::Style {
     container::Style::default()
-        .background(iced::Color::from_rgb8(0x36, 0x36, 0x3E))
-        .color(iced::Color::from_rgb8(0xFA, 0xFA, 0xF9))
+        .background(iced::Color::from_rgb8(0x1C, 0x19, 0x17))
+        .color(iced::Color::from_rgb8(0xED, 0xE4, 0xD8))
         .border(Border::default().rounded(4))
 }
 

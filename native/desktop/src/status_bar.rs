@@ -627,10 +627,7 @@ mod tests {
             let [r, g, b, _] = colors.status_border.into_rgba8();
             assert_eq!(above, [r, g, b], "{}", theme.key());
         }
-        // Light keeps the bar dark, as the style book does.
-        assert_eq!(
-            UiTheme::Light.colors().status_bg,
-            iced::Color::from_rgb8(0x36, 0x36, 0x3E)
-        );
+        // Light has a white bar, as the style book does.
+        assert_eq!(UiTheme::Light.colors().status_bg, iced::Color::WHITE);
     }
 }

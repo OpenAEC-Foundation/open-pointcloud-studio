@@ -438,8 +438,8 @@ fn document_band_matches_style_book_edges() {
     // Tauri DocumentBar.css at dfdcd41: a 30 px band with an amber 15%
     // top rule and the theme border over its own document background.
     for (theme, top, bottom) in [
-        (UiTheme::Light, [241, 226, 208], [222, 222, 222]),
-        (UiTheme::Forge, [72, 57, 47], [89, 64, 42]),
+        (UiTheme::Light, [243, 220, 188], [230, 214, 190]),
+        (UiTheme::Forge, [73, 54, 32], [92, 64, 30]),
     ] {
         studio.ui_theme = theme;
         let picture = crate::test_render::render_window(&studio, iced::Size::new(1200.0, 700.0));
@@ -961,7 +961,7 @@ fn open_theme_menu_paints_its_swatch_above_the_form() {
     let closed = crate::test_render::render_window(&studio, iced::Size::new(1280.0, 800.0));
     studio.settings_action(crate::settings_dialog::SettingsAction::ThemeMenu(true));
     let open = crate::test_render::render_window(&studio, iced::Size::new(1280.0, 800.0));
-    let accent = iced::Color::from_rgb8(0xD9, 0x77, 0x06);
+    let accent = iced::Color::from_rgb8(0xF0, 0x8C, 0x0A);
     assert!(!closed.is(752, 260, accent));
     assert!(open.is(752, 260, accent));
 }
@@ -1169,11 +1169,11 @@ fn the_window_is_drawn_in_the_tokens_of_each_theme() {
         studio.ui_theme = theme;
         let colors = theme.colors();
         let picture = crate::test_render::render_window(&studio, size);
-        // The scene: white in Light, Night Build in the dark themes.
+        // The scene: white in Light, warm black in the dark themes.
         let scene = if theme == UiTheme::Light {
             iced::Color::WHITE
         } else {
-            iced::Color::from_rgb8(0x2A, 0x2A, 0x32)
+            iced::Color::from_rgb8(0x17, 0x14, 0x12)
         };
         assert_eq!(colors.dom.scene, scene);
         assert!(

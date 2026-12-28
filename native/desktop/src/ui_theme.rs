@@ -564,7 +564,7 @@ const FORGE: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::FORGE.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::FORGE.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::FORGE.btn_secondary_hover_border,
-    border_strong: hex(0x4F4741),
+    border_strong: hex(0x5A524B),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
@@ -655,7 +655,7 @@ const OPENAEC: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::OPENAEC.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::OPENAEC.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::OPENAEC.btn_secondary_hover_border,
-    border_strong: hex(0x4F4741),
+    border_strong: hex(0x5A524B),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
@@ -746,7 +746,7 @@ const BLUEPRINT: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::BLUEPRINT.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::BLUEPRINT.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::BLUEPRINT.btn_secondary_hover_border,
-    border_strong: hex(0x4F4741),
+    border_strong: hex(0x5A524B),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
@@ -837,7 +837,7 @@ const CONTRAST: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::CONTRAST.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::CONTRAST.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::CONTRAST.btn_secondary_hover_border,
-    border_strong: hex(0x4F4741),
+    border_strong: hex(0x5A524B),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
@@ -1593,7 +1593,7 @@ mod tests {
             let [strong, success, warning, info] = if theme == UiTheme::Light {
                 ["#E0CFB4", "#16A34A", "#F59E0B", "#2563EB"]
             } else {
-                ["#4F4741", "#4ADE80", "#FBBF24", "#60A5FA"]
+                ["#5A524B", "#4ADE80", "#FBBF24", "#60A5FA"]
             };
             assert_eq!(colors.border_strong, css_color(strong));
             assert_eq!(colors.success, css_color(success));
