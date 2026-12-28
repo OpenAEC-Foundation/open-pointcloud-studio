@@ -20,6 +20,7 @@ mod cloud_centroid;
 #[cfg(test)]
 mod cloud_parity;
 mod cloud_transform;
+mod command;
 mod display_sampling;
 mod document_panes;
 mod drawing;
@@ -809,6 +810,15 @@ fn configure_wayland_presentation() {
 }
 
 fn main() -> iced::Result {
+    {
+        let mut given = std::env::args_os();
+        let (program, first) = (given.next(), std::env::args_os().nth(1));
+        if command::asked(program.as_deref(), first.as_deref()) {
+            i18n::set(i18n::load());
+            let given = given.map(|argument| argument.to_string_lossy().into_owned());
+            std::process::exit(command::main(given));
+        }
+    }
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     i18n::set(i18n::load());
@@ -1385,6 +1395,21 @@ fn main() -> iced::Result {
         } else {
             iced::Subscription::none()
         };
+        let commands = if let Some(receiver) = &studio.command_receiver {
+            let receiver = Arc::clone(receiver);
+            let stream = iced::stream::channel(32, move |mut output| async move {
+                loop {
+                    let ask = receiver.lock().await.recv().await;
+                    let Some(ask) = ask else { break };
+                    if output.send(Message::Command(ask)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            iced::Subscription::run_with_id("commands", stream)
+        } else {
+            iced::Subscription::none()
+        };
         // Files the system hands over are opened like files dropped on
         // the window.
         let opened = if let Some(receiver) = &studio.opened_files {
@@ -1410,7 +1435,9 @@ fn main() -> iced::Result {
         };
         let memory = iced::time::every(Duration::from_secs(2)).map(|_| Message::MemoryTick);
         let shutdown = managed::shutdown().map(|()| Message::ManagedShutdown);
-        iced::Subscription::batch([keyboard, api, opened, walking, clock, memory, shutdown])
+        iced::Subscription::batch([
+            keyboard, api, commands, opened, walking, clock, memory, shutdown,
+        ])
     })
     .default_font(fonts::REGULAR)
     .theme(|studio: &Studio, _| studio.ui_theme.iced())
@@ -1424,6 +1451,9 @@ fn main() -> iced::Result {
             handle.set_enabled(studio.mcp_enabled);
             studio.api_handle = Some(handle);
         }
+        let (asks, asked) = tokio::sync::mpsc::unbounded_channel();
+        studio.command_window = command::Window::open(asks);
+        studio.command_receiver = Some(Arc::new(tokio::sync::Mutex::new(asked)));
         // This runs on the main thread after the event loop was made and
         // before it starts, which is when the hand-over must be in place.
         #[cfg(target_os = "macos")]
@@ -1951,6 +1981,8 @@ impl RibbonTab {
 enum Message {
     SyncWindowChrome(u8),
     ApiRequest(native_api::ApiRequest),
+    /// What a command from outside asks (`command`).
+    Command(command::Ask),
     Feedback(feedback::Action),
     SetMcpEnabled(bool),
     ApiScreenshot(screenshot::Step),
@@ -2305,6 +2337,10 @@ enum Message {
 }
 
 struct Studio {
+    /// What commands from outside ask, and the way they come in.
+    command_receiver:
+        Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<command::Ask>>>>,
+    command_window: Option<command::Window>,
     api_receiver:
         Option<Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<native_api::Delivery>>>>,
     api_handle: Option<native_api::ApiHandle>,
@@ -3118,6 +3154,8 @@ impl Default for Studio {
         let extension_host = extensions::Host::load(&extensions);
         Self {
             api_receiver: None,
+            command_receiver: None,
+            command_window: None,
             api_handle: None,
             mcp_enabled: settings.mcp_enabled,
             feedback: feedback::Feedback::default(),
@@ -6707,6 +6745,10 @@ impl Studio {
                 }
             }
             self.memory_usage.refresh();
+            let project = self.project_path();
+            if let Some(window) = &mut self.command_window {
+                window.tell(project.as_deref());
+            }
             let restore = self.settle_document_restore();
             let save = self.queue_document_layout();
             return Task::batch([restore, save]);
@@ -6827,6 +6869,7 @@ impl Studio {
                 }
                 return self.handle_api(request);
             }
+            Message::Command(ask) => return self.answer_command(ask),
             Message::ApiScreenshot(step) => return self.screenshot_step(step),
             Message::ApiExported(id, section_only, result) => {
                 if section_only {

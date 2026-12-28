@@ -11,6 +11,9 @@ path = "src/main.rs"
 [dependencies]
 ifcx-save = { git = "https://github.com/OpenAEC-Foundation/ifcx.git", rev = "01dae1601bf079c662327ef90f6f48d9389174ec" }
 openaec-huisstijl = { git = "https://github.com/OpenAEC-Foundation/openaec-installer", rev = "5deb70520c9caa737cb83919e704f7e1f37c8858" }
+# The command line, the server for assistants and the local API that every
+# OpenAEC tool has; a copy of the shared code, see openaec/GIDS.md.
+openaec-command = { path = "../../openaec/crates/openaec-command" }
 pointcloud-core = { path = "../core" }
 openaec-ui = { path = "../ui", features = ["gpu-renderer"] }
 # "web-colors" lays a colour with alpha over what lies under it as CSS does,
@@ -19,7 +22,10 @@ iced = { version = "0.13.1", features = ["advanced", "canvas", "image", "svg", "
 iced_wgpu = "0.13.5"
 bytemuck = { version = "1", features = ["derive"] }
 rfd = "0.15"
-tokio = { version = "1", features = ["rt", "sync", "signal"] }
+# Runs the tasks of the application where there is no window. The version is
+# the one iced brings in.
+iced_runtime = "0.13"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "signal"] }
 tiny_http = "0.12"
 uuid = { version = "1", features = ["v4"] }
 open = "5.3"
@@ -61,9 +67,6 @@ iced_tiny_skia = "0.13"
 # The pixels the software renderer draws into. The version is the one
 # iced brings in.
 tiny-skia = "0.11"
-# Tests look whether a task holds work; iced keeps that part of its runtime
-# to itself. The version is the one iced brings in.
-iced_runtime = "0.13"
 # Tests hold the tools of the cloud API to the command line and to the
 # window's own jobs.
 open-pointcloud-studio-api = { path = "../server" }

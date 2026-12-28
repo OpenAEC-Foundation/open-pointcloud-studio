@@ -313,6 +313,34 @@ pub fn save(views: &[SavedView]) -> io::Result<()> {
     save_to(&path, views)
 }
 
+/// The folder of a session without a window. The person may have the window
+/// open as well, which keeps its views in one file as a whole: two that write
+/// it would lose those of each other.
+#[cfg(not(test))]
+static OWN_DIRECTORY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep the views of this process apart from those of the window.
+#[cfg(not(test))]
+pub(crate) fn use_own_directory() -> std::io::Result<()> {
+    if OWN_DIRECTORY.get().is_none() {
+        let folder = tempfile::Builder::new()
+            .prefix("open-pointcloud-session-")
+            .tempdir()?;
+        if OWN_DIRECTORY.set(folder.path().to_path_buf()).is_ok() {
+            // It goes at the end of the process, with `leave_own_directory`.
+            std::mem::forget(folder);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+pub(crate) fn leave_own_directory() {
+    if let Some(own) = OWN_DIRECTORY.get() {
+        let _ = std::fs::remove_dir_all(own);
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_DIRECTORY: std::cell::RefCell<Option<PathBuf>> =
@@ -335,6 +363,9 @@ pub(crate) fn directory() -> Option<PathBuf> {
 /// beside them.
 #[cfg(not(test))]
 pub(crate) fn directory() -> Option<PathBuf> {
+    if let Some(own) = OWN_DIRECTORY.get() {
+        return Some(own.clone());
+    }
     crate::preferences::config_directory()
 }
 

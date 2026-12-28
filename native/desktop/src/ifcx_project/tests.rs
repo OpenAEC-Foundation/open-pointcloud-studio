@@ -1469,3 +1469,26 @@ fn the_window_layout_is_kept_in_the_project_and_comes_back() {
         .workspace
         .is_some());
 }
+
+#[test]
+fn a_file_of_another_program_opens_empty_and_keeps_what_it_has() {
+    let desk = Desk::new();
+    let text = include_str!("shared.ifcx");
+    fs::write(desk.project(), text).unwrap();
+    let mut studio = desk.user("first");
+    open(&mut studio, &desk.project()).unwrap();
+    assert!(studio.clouds.is_empty());
+    assert_eq!(save(&mut studio, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+    load(&mut studio, &desk.at("roof.xyz"));
+    assert_eq!(save(&mut studio, &desk.project()), Ok(true));
+    let saved = desk.text();
+    for kept in ["9007199254740993123", "of a newer version", "roof.xyz"] {
+        assert!(saved.contains(kept), "{kept} is gone");
+    }
+    // A project of the wizard is opened there.
+    let wizard = r#"{"header":{"ifcxVersion":"ifcx_alpha"},"imports":[],"schemas":{},"data":[{"path":"a","attributes":{"openaec::pointcloud::survey":{}}}]}"#;
+    fs::write(desk.at("wizard.ifcx"), wizard).unwrap();
+    let error = file::open(&desk.at("wizard.ifcx"), Checksums::new()).unwrap_err();
+    assert!(error.contains("Pointcloud to Drawing"), "{error}");
+}

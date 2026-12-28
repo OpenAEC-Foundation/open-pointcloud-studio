@@ -22,14 +22,14 @@ use std::thread;
 use serde_json::{json, Value};
 
 // The tests of the window hold what it reports against what a wait looks at.
-#[cfg(test)]
 pub(crate) use tools::busy;
 // The commands an extension may declare it calls.
 pub(crate) use tools::command_names;
 // The tests hold the arguments of the cloud API to those of these tools.
 pub use instances::StartPolicy;
-#[cfg(test)]
 pub(crate) use tools::find as find_tool;
+#[cfg(test)]
+pub(crate) use tools::tools as all_tools;
 use tools::{CallError, Link, Outcome};
 
 /// Protocol versions this server speaks, newest first.
@@ -52,6 +52,47 @@ const INTERNAL_ERROR: i64 = -32603;
 const INSTRUCTIONS: &str = "These tools drive a running Open Pointcloud Studio window, a point-cloud viewer and editor, through its local command API. The first tool call uses the most recently started window, or, by default, starts one when none runs; list_instances and select_instance choose another. Positions are scene coordinates in the units of the scans (normally metres), angles are radians and screen positions are viewport pixels from the top-left corner. Call wait_until_idle after open and before screenshot or export_bcf. Exports, selections, picks, meshes, face detections and merges answer with a job_id: pass wait_seconds or call wait_for_job. screenshot returns the 3D viewport as an image, or the drawing while drawing_view shows it.";
 
 type Failure = (i64, String);
+
+/// Where the commands of `crate::command` go: the application itself.
+pub(crate) trait CommandLink {
+    fn exec(&mut self, command: &Value) -> Result<Value, String>;
+}
+
+struct Direct<'a>(&'a mut (dyn CommandLink + Send));
+
+impl Link for Direct<'_> {
+    fn exec(&mut self, command: &Value) -> Result<Value, String> {
+        self.0.exec(command)
+    }
+    fn list_instances(&mut self) -> Value {
+        Value::Null
+    }
+    fn select_instance(&mut self, _: Option<u32>, _: Option<u16>) -> Result<Value, String> {
+        Err("there is one document here".into())
+    }
+    fn start_instance(&mut self, _: &[PathBuf]) -> Result<Value, String> {
+        Err("there is one document here".into())
+    }
+}
+
+/// Carry out a tool in the application itself and give its answer; one that
+/// failed is an error.
+pub(crate) fn call_tool_with(
+    name: &str,
+    arguments: &Value,
+    link: &mut (dyn CommandLink + Send),
+) -> Result<Value, String> {
+    match tools::call(name, Some(arguments), &mut Direct(link), &|| false) {
+        Ok(outcome) if outcome.is_error => Err(outcome.structured["error"]
+            .as_str()
+            .or_else(|| outcome.structured["job"]["error"].as_str())
+            .unwrap_or("it did not work")
+            .to_owned()),
+        Ok(outcome) => Ok(outcome.structured),
+        Err(CallError::InvalidArguments(error)) => Err(error),
+        Err(CallError::UnknownTool) => Err(format!("there is no tool {name}")),
+    }
+}
 
 /// Run the server on standard input and output until the input ends, and
 /// return the exit code of the process.

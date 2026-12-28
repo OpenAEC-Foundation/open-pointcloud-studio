@@ -14,6 +14,9 @@ ARG CARGO_JOBS
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 WORKDIR /source
 COPY native ./native
+# The manifest of the desktop application, a member of the workspace, names
+# these crates.
+COPY openaec ./openaec
 # The notices are written without the network, after the build: they name
 # only the crates the build downloaded for this target.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

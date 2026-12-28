@@ -1,0 +1,77 @@
+{
+  "data": [
+    {
+      "attributes": {
+        "openaec::pointcloud::measurement": {
+          "finished": true,
+          "mode": "distance",
+          "points": [
+            [
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              4.2,
+              0.0,
+              0.0
+            ]
+          ]
+        }
+      },
+      "children": {},
+      "path": "open-pointcloud-studio-scans"
+    }
+  ],
+  "header": {
+    "author": "Open Pointcloud Studio",
+    "dataVersion": "1.0.0",
+    "id": "2c269d04-9cf2-4d69-a3bf-049bfb031770",
+    "ifcxVersion": "ifcx_alpha",
+    "timestamp": "2026-12-28T09:11:27Z"
+  },
+  "imports": [
+    {
+      "uri": "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/v2026.52.1/openaec.ifcx"
+    }
+  ],
+  "schemas": {
+    "openaec::pointcloud::measurement": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "finished": {
+              "dataType": "Boolean"
+            },
+            "mode": {
+              "dataType": "Enum",
+              "enumRestrictions": {
+                "options": [
+                  "distance",
+                  "area"
+                ]
+              }
+            },
+            "points": {
+              "arrayRestrictions": {
+                "value": {
+                  "arrayRestrictions": {
+                    "max": 3,
+                    "min": 3,
+                    "value": {
+                      "dataType": "Real",
+                      "quantityKind": "Length"
+                    }
+                  },
+                  "dataType": "Array"
+                }
+              },
+              "dataType": "Array"
+            }
+          }
+        }
+      }
+    }
+  }
+}
