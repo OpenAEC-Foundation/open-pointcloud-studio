@@ -17,6 +17,8 @@ section its version and date.
 
 ## Unreleased
 
+## 2026.52.3 - 2026-12-28
+
 - A project keeps the texture from photos on a mesh you made of a scan: saving writes it in a file beside the project, and opening the project shows the mesh with its texture again. Before, a project with a textured mesh could not be saved.
 - A project keeps the faces you detected in a scan: saving writes them in a file beside the project, and opening the project puts the same faces back on the scan, shown or hidden as they were. Before, a project with detected faces could not be saved.
 - A project keeps the colours you gave a scan from its photos: saving writes them in a file beside the project, and opening the project gives the same points the same colours. Before, a project with such colours could not be saved.
