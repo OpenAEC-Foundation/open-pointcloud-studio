@@ -546,8 +546,42 @@ pub struct Beside {
 }
 
 /// Save the project of the window in `path`: into the open project, or as a
-/// new file beside its scans.
+/// new file beside its scans. When someone else arranged their window
+/// meanwhile, the file keeps theirs: how a window is arranged never keeps
+/// the work itself from being saved.
 pub fn save(
+    path: &Path,
+    document: Document,
+    section: Option<SectionBox>,
+    was: Option<Open>,
+    checksums: Checksums,
+    work: &Beside,
+) -> Result<Saved, String> {
+    let before = was.as_ref().and_then(|was| was.document.workspace.clone());
+    let arranged = document.workspace != before;
+    let mut plain = document.clone();
+    let first = save_all(
+        path,
+        document,
+        section,
+        was.clone(),
+        checksums.clone(),
+        work,
+    );
+    match first {
+        Err(error) if arranged && was.is_some() && error.contains(document::WORKSPACE) => {
+            plain.workspace = before;
+            let mut saved = save_all(path, plain, section, was, checksums, work)?;
+            saved
+                .notes
+                .push("the window layout that the file has was kept".into());
+            Ok(saved)
+        }
+        answer => answer,
+    }
+}
+
+fn save_all(
     path: &Path,
     mut document: Document,
     section: Option<SectionBox>,

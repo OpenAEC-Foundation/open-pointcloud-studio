@@ -17,6 +17,8 @@ pub(crate) struct Persistence {
     revision: u64,
     saving: bool,
     blocked: bool,
+    /// Whether the layout that is being put back is that of a project.
+    project: bool,
     pub error: Option<String>,
 }
 struct Restore {
@@ -95,6 +97,21 @@ impl Persistence {
         let Some(state) = self.boot.take() else {
             return Vec::new();
         };
+        self.project = false;
+        self.put_back(state, targets)
+    }
+
+    /// Put back the layout of a project of which the scans are open.
+    pub fn start_project(&mut self, state: store::State) {
+        self.project = true;
+        self.put_back(state, BTreeMap::new());
+    }
+
+    fn put_back(
+        &mut self,
+        state: store::State,
+        targets: BTreeMap<u64, super::layout::Placement>,
+    ) -> Vec<PathBuf> {
         let active = state
             .workspace
             .pane(state.workspace.active_pane)
@@ -130,8 +147,15 @@ impl Persistence {
         paths
     }
     fn fail(&mut self, error: impl std::fmt::Display) {
-        self.blocked = true;
         self.restore = None;
+        if self.project {
+            // The project keeps its layout, and the window its own.
+            self.error = Some(format!(
+                "The window layout of the project was not put back: {error}"
+            ));
+            return;
+        }
+        self.blocked = true;
         self.error = Some(format!("Saved layout was kept: {error}"));
     }
     pub fn restoring(&self) -> bool {
@@ -439,7 +463,9 @@ fn validate_documents(state: &store::State) -> std::io::Result<()> {
     Ok(())
 }
 fn state_for(studio: &Studio) -> Option<store::State> {
-    let documents = studio.documents.as_ref()?;
+    Some(state_of(studio, studio.documents.as_ref()?))
+}
+fn state_of(studio: &Studio, documents: &Runtime) -> store::State {
     let mut workspace = documents.workspace.clone();
     let ephemeral: Vec<_> = workspace
         .panes()
@@ -461,7 +487,7 @@ fn state_for(studio: &Studio) -> Option<store::State> {
                 .map(|look| (key.clone(), look))
         })
         .collect::<BTreeMap<_, _>>();
-    Some(store::State {
+    store::State {
         version: 1,
         workspace,
         looks,
@@ -489,7 +515,7 @@ fn state_for(studio: &Studio) -> Option<store::State> {
             max: studio.section_max_percent,
             rotation: studio.section_rotation,
         }),
-    })
+    }
 }
 fn prepare_look(studio: &mut Studio, tab: &TabId, look: Option<&store::Look>) {
     match (tab, look) {
@@ -541,6 +567,37 @@ pub(super) fn walking(camera: &store::Walking) -> crate::station_photos::WalkVie
 }
 
 impl Studio {
+    /// The layout of the window as it is now.
+    pub(crate) fn window_layout(&self) -> store::State {
+        match &self.documents {
+            Some(documents) => state_of(self, documents),
+            None => state_of(self, &Runtime::new(self)),
+        }
+    }
+
+    /// Give the window the layout of a project of which the scans are open,
+    /// in place of the tabs and the windows it has.
+    pub(crate) fn take_window_layout(&mut self, state: store::State) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if let Some(mut documents) = self.documents.take() {
+            for (window, native) in documents.native_windows.drain() {
+                if window != 0 {
+                    tasks.push(iced::window::close(native));
+                }
+            }
+            for snapshot in documents.snapshots.values_mut() {
+                if let Some(photos) = &mut snapshot.photos {
+                    photos.suspend(false);
+                }
+            }
+        }
+        for tab in self.tabs.open().to_vec() {
+            tasks.push(self.close_tab(&tab));
+        }
+        self.document_persistence.start_project(state);
+        Task::batch(tasks)
+    }
+
     pub(crate) fn open_with_document_layout(&mut self, files: Vec<PathBuf>) -> Task<Message> {
         if let Some(error) = &self.document_persistence.error {
             self.status = error.clone();
@@ -554,8 +611,13 @@ impl Studio {
     }
     pub(crate) fn settle_document_restore(&mut self) -> Task<Message> {
         let mut persistence = std::mem::take(&mut self.document_persistence);
+        let project = persistence.project && persistence.restoring();
         let task = persistence.step(self);
+        let done = project && !persistence.restoring();
         self.document_persistence = persistence;
+        if done {
+            self.project_layout_shown();
+        }
         task
     }
     pub(crate) fn queue_document_layout(&mut self) -> Task<Message> {

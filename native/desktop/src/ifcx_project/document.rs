@@ -23,6 +23,8 @@ use crate::selection::ClassVisibility;
 use crate::sheet_dialog::SheetKind;
 use crate::ColorMode;
 
+use super::workspace::WorkspaceData;
+
 /// The release of the shared schema that files name in `imports`.
 pub const SCHEMA_VERSION: &str = "2026.52.1";
 /// Where the releases of the shared schema are.
@@ -42,6 +44,7 @@ const DRAWING: &str = "openaec::pointcloud::drawing";
 const SHEET: &str = "openaec::pointcloud::sheet";
 const SECTION: &str = "openaec::pointcloud::section";
 const MEASUREMENT: &str = "openaec::pointcloud::measurement";
+pub(super) const WORKSPACE: &str = "openaec::pointcloud::workspace";
 
 /// A scan of the project. Its points stay in its own file.
 #[derive(Debug, Clone, PartialEq)]
@@ -230,6 +233,8 @@ pub struct Document {
     pub sheets: Vec<Layout>,
     pub section: Option<SectionBox>,
     pub measurement: Option<Measurement>,
+    /// The tabs of the window, how it is split and where each tab looks.
+    pub workspace: Option<WorkspaceData>,
 }
 
 fn none<T>(value: &Option<T>) -> bool {
@@ -1136,6 +1141,9 @@ impl Document {
                 }),
             );
         }
+        if let Some(workspace) = &self.workspace {
+            own.insert(WORKSPACE.into(), value(workspace));
+        }
         if !children.is_empty() || !own.is_empty() {
             let mut root = json!({"path": ROOT, "children": children});
             if !own.is_empty() {
@@ -1184,6 +1192,10 @@ impl Document {
                     })
                 })
                 .transpose()?;
+            document.workspace = root.get::<WorkspaceData>(WORKSPACE)?;
+            if let Some(workspace) = &document.workspace {
+                workspace.check()?;
+            }
             for (slot, path) in &root.children {
                 let Some(slot) = slot
                     .strip_prefix("scan-")

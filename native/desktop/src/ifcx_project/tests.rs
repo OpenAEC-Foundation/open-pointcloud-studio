@@ -1370,3 +1370,100 @@ fn the_local_api_saves_and_opens_a_project_as_a_job() {
     let answer = send(&mut studio, json!({"command": "job", "id": job}));
     assert_eq!(answer["job"]["state"], "failed");
 }
+
+/// Put the window layout of the project back, as the ticks of the window do.
+fn settle_layout(studio: &mut Studio) {
+    for _ in 0..20 {
+        if !studio.document_persistence.restoring() {
+            break;
+        }
+        let _ = studio.settle_document_restore();
+    }
+    assert!(
+        !studio.document_persistence.restoring(),
+        "{}",
+        studio.status
+    );
+}
+
+/// Close a tab as its cross does.
+fn close_tab(studio: &mut Studio, tab: &TabId) {
+    let close = crate::view_tabs::TabAction::Close(tab.clone());
+    let _ = studio.update(Message::Tabs(close));
+}
+
+/// The tabs of each part of the window.
+fn parts(studio: &Studio) -> Vec<Vec<String>> {
+    let layout = studio.window_layout();
+    let panes = layout.workspace.panes();
+    panes.into_iter().map(|pane| pane.tabs.clone()).collect()
+}
+
+#[test]
+fn the_window_layout_is_kept_in_the_project_and_comes_back() {
+    use crate::document_panes::{layout::Side, Action};
+    let desk = Desk::new();
+    let mut first = desk.user("first");
+    load(&mut first, &desk.at("scans/hall.xyz"));
+    // Only the 3D model: there is no layout to keep.
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let workspace = "openaec::pointcloud::workspace";
+    assert!(!desk.text().contains(workspace));
+
+    let source = camera_views::source_key(&first.clouds[0].cloud.path);
+    let views = ["Entrance", "Roof"].map(|name| {
+        let view = SavedView::camera(source.clone(), name, 0.3, 0.2, 2.0, [5.0, -4.0]);
+        let tab = TabId::View(view.guid.clone());
+        first.views.list.push(view);
+        tab
+    });
+    for tab in &views {
+        let _ = first.show_tab(tab).unwrap();
+    }
+    let _ = first.update(Message::Documents(Action::SplitCurrent(Side::Right)));
+    let arranged = parts(&first);
+    assert_eq!(arranged.len(), 2, "{arranged:?}");
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    assert!(desk.text().contains(workspace));
+    assert!(!desk.text().contains(desk.folder.path().to_str().unwrap()));
+    assert_eq!(save(&mut first, &desk.project()), Ok(false));
+
+    // Another user gets the same tabs in the same parts, and a save without
+    // a change changes no byte.
+    let text = desk.text();
+    let mut second = desk.user("second");
+    open(&mut second, &desk.project()).unwrap();
+    // A save before the layout is back does not lose it.
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    settle_layout(&mut second);
+    assert_eq!(parts(&second), arranged);
+    assert_eq!(save(&mut second, &desk.project()), Ok(false));
+    assert_eq!(desk.text(), text);
+
+    // Both arrange their window, and one changes the project as well: the
+    // work of both is saved, with the layout of the first to save.
+    close_tab(&mut first, &views[0]);
+    assert_eq!(save(&mut first, &desk.project()), Ok(true));
+    let kept = parts(&first);
+    close_tab(&mut second, &views[1]);
+    second.clouds[0].visible = false;
+    assert_eq!(save(&mut second, &desk.project()), Ok(true));
+    let mut third = desk.user("third");
+    open(&mut third, &desk.project()).unwrap();
+    settle_layout(&mut third);
+    assert!(!third.clouds[0].visible);
+    assert_eq!(parts(&third), kept);
+
+    // How the window is arranged does not keep another project from being
+    // opened.
+    close_tab(&mut third, &views[1]);
+    assert_eq!(third.unsaved_project_work(), None);
+    // With only the model open the project keeps no layout.
+    assert_eq!(save(&mut third, &desk.project()), Ok(true));
+    assert!(!file::open(&desk.project(), Checksums::new())
+        .unwrap()
+        .open
+        .document
+        .workspace
+        .is_some());
+}
