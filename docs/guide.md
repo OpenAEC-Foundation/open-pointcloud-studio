@@ -102,6 +102,8 @@ Open a project like a scan: with **Import point cloud**, by dropping it on the w
 - When someone else changed the file after it was opened, saving puts both changes in it; open the project again to see theirs. When both changed the same place, nothing is written and the message names that place.
 - What other software keeps in the file stays as it is, to the last digit.
 
+A project also keeps how you arranged the window: the open tabs of views, drawings, sheets, photos and stations, how the window is split between them, and where each of them looks. Opening the project arranges the window the same way. A tab in a window of its own comes back in the main window, because another computer has other screens, and a DXF or DWG file you opened to look at is left out. When a colleague saved their own layout meanwhile, the project keeps theirs and your other changes are saved as usual.
+
 The **Workspace** page of the File view shows the open project, the release of the [OpenAEC schema](https://github.com/OpenAEC-Foundation/ifcx-schema) its file names and the one this version writes. Projects of the Pointcloud to Drawing wizard are still files of their own.
 
 ### Open part of an online COPC survey

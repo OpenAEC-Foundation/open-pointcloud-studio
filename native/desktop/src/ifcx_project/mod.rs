@@ -10,6 +10,7 @@ mod mesh_file;
 #[cfg(test)]
 mod tests;
 mod texture_file;
+mod workspace;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +32,7 @@ use crate::camera_views::{self, SavedView, SectionBox};
 use crate::i18n::{key, tr, tr_args};
 use crate::layouts::Layout;
 use crate::saved_drawings::{self, SavedDrawing};
+use crate::view_tabs::TabId;
 use crate::{display_name, Message, Studio};
 
 /// The extension of a project.
@@ -97,6 +99,9 @@ pub struct ProjectTool {
     /// The textures of the project that was opened, until its scans are
     /// loaded.
     textures: file::Textures,
+    /// The layout of the window as it was when that of the project was put
+    /// back or saved: while it is the same, the project keeps what it has.
+    layout_shown: Option<Option<workspace::WorkspaceData>>,
     /// The checksums of the textures of the window, worked out once for each.
     texture_sums: std::cell::RefCell<Vec<(Arc<BakedTexture>, String)>>,
 }
@@ -311,6 +316,10 @@ impl Studio {
                         }
                         remember(&open.id, &open.document);
                         self.project.checksums = checksums;
+                        let was = self.project.open.as_ref();
+                        if was.is_none_or(|was| was.document.workspace != open.document.workspace) {
+                            self.project.layout_shown = Some(open.document.workspace.clone());
+                        }
                         // A new workspace may have been started meanwhile.
                         if !self.clouds.is_empty() {
                             self.project.open = Some(open);
@@ -869,7 +878,61 @@ impl Studio {
         };
         document.classes = self.class_visibility;
         document.measurement = self.measure.current.clone();
+        document.workspace = self.project_layout(&document, was);
         Ok((document, notes))
+    }
+
+    /// The layout of the window as `document` keeps it.
+    fn window_layout_of(&self, document: &Document) -> Option<workspace::WorkspaceData> {
+        workspace::WorkspaceData::of(
+            &self.window_layout(),
+            |path| {
+                let source = camera_views::source_key(path);
+                document
+                    .scans
+                    .iter()
+                    .find(|scan| camera_views::source_key(&scan.path) == source)
+                    .map(|scan| scan.id.clone())
+            },
+            |guid| {
+                document.views.iter().any(|view| view.guid == guid)
+                    || document.drawings.iter().any(|drawing| drawing.guid == guid)
+                    || document.sheets.iter().any(|sheet| sheet.guid == guid)
+            },
+        )
+    }
+
+    /// The layout a save of `document` writes: that of the project while the
+    /// window still shows it, or is still putting it back.
+    fn project_layout(
+        &self,
+        document: &Document,
+        was: &Document,
+    ) -> Option<workspace::WorkspaceData> {
+        if self.project.open.is_some() && self.project.layout_shown.is_none() {
+            return was.workspace.clone();
+        }
+        let now = self.window_layout_of(document);
+        let same = match (&now, &self.project.layout_shown) {
+            (Some(now), Some(Some(shown))) => now.same(shown),
+            (None, Some(None)) => true,
+            _ => false,
+        };
+        if same {
+            was.workspace.clone()
+        } else {
+            now
+        }
+    }
+
+    /// The window has the layout of the project now, as far as it can.
+    pub(crate) fn project_layout_shown(&mut self) {
+        let shown = self
+            .project
+            .open
+            .as_ref()
+            .map(|open| self.window_layout_of(&open.document));
+        self.project.layout_shown = shown;
     }
 
     /// What opening another project would throw away.
@@ -933,9 +996,11 @@ impl Studio {
                     )
                 });
         };
-        let same = self
-            .project_document()
-            .is_ok_and(|(document, _)| document == open.document);
+        let same = self.project_document().is_ok_and(|(mut document, _)| {
+            // How the window is arranged is no work to lose.
+            document.workspace.clone_from(&open.document.workspace);
+            document == open.document
+        });
         (!same).then(|| {
             format!(
                 "{} has changes; save it or start a new workspace first",
@@ -1081,6 +1146,7 @@ impl Studio {
             .map(|(scan, _)| scan.path.clone())
             .collect();
         self.project.open = Some(open);
+        self.project.layout_shown = None;
         for path in missing {
             tasks.push(self.load(path));
         }
@@ -1193,7 +1259,42 @@ impl Studio {
         self.frame_new_scene();
         self.revision += 1;
         self.status = tr_args("Project opened: {name}", &[("name", &name)]);
-        self.schedule_detail()
+        let layout = self.restore_project_layout();
+        Task::batch([layout, self.schedule_detail()])
+    }
+
+    /// Arrange the window as the project says, when it does.
+    fn restore_project_layout(&mut self) -> Task<Message> {
+        let state = self.project.open.as_ref().and_then(|open| {
+            let workspace = open.document.workspace.as_ref()?;
+            Some(workspace.state(
+                |id| {
+                    let scan = open.document.scans.iter().find(|scan| scan.id == id)?;
+                    let source = camera_views::source_key(&scan.path);
+                    self.clouds
+                        .iter()
+                        .map(|entry| &entry.cloud.path)
+                        .find(|path| camera_views::source_key(path) == source)
+                        .cloned()
+                },
+                // The photos of a scan are read after the scan.
+                |tab| {
+                    matches!(tab, TabId::Photo(_) | TabId::StationPhoto(_)) || self.tab_exists(tab)
+                },
+            ))
+        });
+        match state {
+            Some(Ok(state)) => self.take_window_layout(state),
+            Some(Err(error)) => {
+                self.status = error;
+                self.project_layout_shown();
+                Task::none()
+            }
+            None => {
+                self.project_layout_shown();
+                Task::none()
+            }
+        }
     }
 
     /// Give the scans the faces the project kept for them, once every scan
@@ -1283,6 +1384,7 @@ impl Studio {
         self.project.colours.clear();
         self.project.faces.clear();
         self.project.textures.clear();
+        self.project.layout_shown = None;
     }
 
     /// Whether there is a project to save.

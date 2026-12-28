@@ -163,6 +163,26 @@ pub struct Workspace {
     pub active_pane: u64,
     next_id: u64,
 }
+impl Workspace {
+    /// The layout of these windows, as a file holds it. It still has to be
+    /// validated.
+    pub fn of(windows: Vec<Window>, active_pane: u64) -> Self {
+        let mut workspace = Self {
+            windows,
+            active_pane,
+            next_id: 0,
+        };
+        let panes = workspace.panes().into_iter().map(|pane| pane.id);
+        let last = workspace
+            .windows
+            .iter()
+            .map(|window| window.id)
+            .chain(panes)
+            .max();
+        workspace.next_id = last.unwrap_or(1).saturating_add(1);
+        workspace
+    }
+}
 impl Default for Workspace {
     fn default() -> Self {
         Self {
