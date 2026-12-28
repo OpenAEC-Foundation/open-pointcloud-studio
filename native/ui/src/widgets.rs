@@ -802,7 +802,7 @@ pub fn ribbon_group<'a, M: 'a>(
         .width(Fill)
         .style(move |_| container::Style::default().background(t.border_subtle));
     let caption = container(
-        text(label.into().to_uppercase())
+        text(label.into())
             .font(fonts::MEDIUM)
             .size(9)
             .color(t.ribbon_group_label),
@@ -1478,7 +1478,7 @@ pub fn surface(theme: Theme) -> container::Style {
 pub fn panel_header<'a, M: 'a>(title: impl Into<String>, theme: Theme) -> Element<'a, M> {
     let t = theme.tokens();
     let title = container(
-        text(title.into().to_uppercase())
+        text(title.into())
             .font(fonts::STRONG)
             .size(11),
     )
@@ -1572,10 +1572,7 @@ pub fn title_action_style(theme: Theme, status: button::Status) -> button::Style
 }
 fn modal_header_background(theme: Theme) -> Background {
     let t = theme.tokens();
-    iced::gradient::Linear::new(iced::Degrees(180.0))
-        .add_stop(0.0, t.dialog_header_bg)
-        .add_stop(1.0, t.dialog_bg)
-        .into()
+    Background::Color(t.dialog_header_bg)
 }
 /// Source Style Book modal chrome with an application-owned form and actions.
 /// The overlay is inert; applications keep their own close and Escape messages.

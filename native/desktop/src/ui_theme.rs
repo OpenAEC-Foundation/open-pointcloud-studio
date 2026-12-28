@@ -311,14 +311,14 @@ pub struct DomainColors {
 
 const DOM_LIGHT: DomainColors = DomainColors {
     scene: hex(0xFFFFFF),
-    scene_text: hex(0x36363E),
-    scene_muted: hex(0x71717A),
-    scene_label: hex(0x36363E),
-    scene_placeholder_icon: rgba(217, 119, 6, 0.25),
-    scene_placeholder_heading: rgba(54, 54, 62, 0.4),
-    scene_placeholder_text: rgba(54, 54, 62, 0.3),
-    scene_badge_bg: hex(0x36363E),
-    scene_badge_text: hex(0xFAFAF9),
+    scene_text: hex(0x1C1917),
+    scene_muted: hex(0x5C534B),
+    scene_label: hex(0x1C1917),
+    scene_placeholder_icon: rgba(240, 140, 10, 0.25),
+    scene_placeholder_heading: rgba(28, 25, 23, 0.4),
+    scene_placeholder_text: rgba(28, 25, 23, 0.3),
+    scene_badge_bg: hex(0x1C1917),
+    scene_badge_text: hex(0xEDE4D8),
     paper: hex(0xFFFFFF),
     desk: hex(0x52525B),
     crop: hex(0x2563EB),
@@ -328,23 +328,23 @@ const DOM_LIGHT: DomainColors = DomainColors {
     axis_x: hex(0xDC2626),
     axis_y: hex(0x16A34A),
     axis_z: hex(0x2563EB),
-    chart_1: hex(0xD97706),
+    chart_1: hex(0xF08C0A),
     chart_2: hex(0xF59E0B),
-    chart_3: hex(0xEA580C),
+    chart_3: hex(0xB45309),
     chart_neutral: hex(0xA1A1AA),
     chart_neutral_light: hex(0xD6D3D1),
 };
 
 const DOM_DARK: DomainColors = DomainColors {
-    scene: hex(0x2A2A32),
-    scene_text: hex(0xFAFAF9),
-    scene_muted: hex(0xA1A1AA),
-    scene_label: hex(0xF59E0B),
-    scene_placeholder_icon: rgba(217, 119, 6, 0.2),
-    scene_placeholder_heading: rgba(250, 250, 249, 0.3),
-    scene_placeholder_text: rgba(250, 250, 249, 0.25),
-    scene_badge_bg: hex(0x36363E),
-    scene_badge_text: hex(0xFAFAF9),
+    scene: hex(0x171412),
+    scene_text: hex(0xEDE4D8),
+    scene_muted: hex(0xABA298),
+    scene_label: hex(0xFFB547),
+    scene_placeholder_icon: rgba(240, 140, 10, 0.2),
+    scene_placeholder_heading: rgba(237, 228, 216, 0.3),
+    scene_placeholder_text: rgba(237, 228, 216, 0.25),
+    scene_badge_bg: hex(0x1C1917),
+    scene_badge_text: hex(0xEDE4D8),
     paper: hex(0xFFFFFF),
     desk: hex(0x52525B),
     crop: hex(0x2563EB),
@@ -354,9 +354,9 @@ const DOM_DARK: DomainColors = DomainColors {
     axis_x: hex(0xF87171),
     axis_y: hex(0x4ADE80),
     axis_z: hex(0x60A5FA),
-    chart_1: hex(0xD97706),
+    chart_1: hex(0xF08C0A),
     chart_2: hex(0xF59E0B),
-    chart_3: hex(0xEA580C),
+    chart_3: hex(0xB45309),
     chart_neutral: hex(0xA1A1AA),
     chart_neutral_light: hex(0x3F3F46),
 };
@@ -473,12 +473,12 @@ const LIGHT: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::LIGHT.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::LIGHT.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::LIGHT.btn_secondary_hover_border,
-    border_strong: hex(0xD6D3D1),
+    border_strong: hex(0xE0CFB4),
     success: hex(0x16A34A),
     warning: hex(0xF59E0B),
     info: hex(0x2563EB),
-    tooltip_bg: hex(0x36363E),
-    tooltip_text: hex(0xFAFAF9),
+    tooltip_bg: hex(0x1C1917),
+    tooltip_text: hex(0xEDE4D8),
     dom: DOM_LIGHT,
 };
 
@@ -564,12 +564,12 @@ const FORGE: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::FORGE.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::FORGE.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::FORGE.btn_secondary_hover_border,
-    border_strong: hex(0x3F3F46),
+    border_strong: hex(0x4F4741),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
-    tooltip_bg: hex(0x36363E),
-    tooltip_text: hex(0xFAFAF9),
+    tooltip_bg: hex(0x1C1917),
+    tooltip_text: hex(0xEDE4D8),
     dom: DOM_DARK,
 };
 
@@ -655,12 +655,12 @@ const OPENAEC: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::OPENAEC.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::OPENAEC.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::OPENAEC.btn_secondary_hover_border,
-    border_strong: hex(0x3F3F46),
+    border_strong: hex(0x4F4741),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
-    tooltip_bg: hex(0x36363E),
-    tooltip_text: hex(0xFAFAF9),
+    tooltip_bg: hex(0x1C1917),
+    tooltip_text: hex(0xEDE4D8),
     dom: DOM_DARK,
 };
 
@@ -746,12 +746,12 @@ const BLUEPRINT: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::BLUEPRINT.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::BLUEPRINT.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::BLUEPRINT.btn_secondary_hover_border,
-    border_strong: hex(0x3F3F46),
+    border_strong: hex(0x4F4741),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
-    tooltip_bg: hex(0x36363E),
-    tooltip_text: hex(0xFAFAF9),
+    tooltip_bg: hex(0x1C1917),
+    tooltip_text: hex(0xEDE4D8),
     dom: DOM_DARK,
 };
 
@@ -837,12 +837,12 @@ const CONTRAST: UiColors = UiColors {
     btn_secondary_text: openaec_ui::tokens::CONTRAST.btn_secondary_text,
     btn_secondary_hover_bg: openaec_ui::tokens::CONTRAST.btn_secondary_hover_bg,
     btn_secondary_hover_border: openaec_ui::tokens::CONTRAST.btn_secondary_hover_border,
-    border_strong: hex(0x3F3F46),
+    border_strong: hex(0x4F4741),
     success: hex(0x4ADE80),
     warning: hex(0xFBBF24),
     info: hex(0x60A5FA),
-    tooltip_bg: hex(0x36363E),
-    tooltip_text: hex(0xFAFAF9),
+    tooltip_bg: hex(0x1C1917),
+    tooltip_text: hex(0xEDE4D8),
     dom: DOM_DARK,
 };
 
@@ -880,26 +880,26 @@ mod tests {
     const TEMPLATE: [(&str, [&str; 5]); 80] = [
         (
             "--theme-bg",
-            ["#FAFAF9", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#FAF4EA", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-bg-lighter",
-            ["#FFFFFF", "#44444C", "#36363E", "#1A2C45", "#0A0A0A"],
+            ["#FFFFFF", "#36312D", "#262220", "#1A2C45", "#0A0A0A"],
         ),
         (
             "--theme-docbar-bg",
-            ["#F5F5F4", "#2E2E36", "#1C1917", "#0A1320", "#000000"],
+            ["#F3EADB", "#2B2724", "#171412", "#0A1320", "#000000"],
         ),
         (
             "--theme-surface",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#FFFFFF", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-border",
             [
-                "rgba(54, 54, 62, 0.12)",
-                "rgba(217, 119, 6, 0.25)",
-                "rgba(217, 119, 6, 0.2)",
+                "#E6D6BE",
+                "rgba(240, 140, 10, 0.25)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.20)",
                 "#FFD700",
             ],
@@ -907,23 +907,23 @@ mod tests {
         (
             "--theme-border-subtle",
             [
-                "rgba(54, 54, 62, 0.06)",
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.15)",
+                "#EFE4D3",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.15)",
                 "rgba(96, 165, 250, 0.12)",
                 "rgba(255, 215, 0, 0.5)",
             ],
         ),
         (
             "--theme-text",
-            ["#36363E", "#FAFAF9", "#FAFAF9", "#E0E7FF", "#FFFFFF"],
+            ["#1C1917", "#EDE4D8", "#EDE4D8", "#E0E7FF", "#FFFFFF"],
         ),
         (
             "--theme-text-secondary",
             [
-                "rgba(54, 54, 62, 0.65)",
-                "rgba(250, 250, 249, 0.6)",
-                "rgba(250, 250, 249, 0.6)",
+                "#5C534B",
+                "rgba(237, 228, 216, 0.6)",
+                "rgba(237, 228, 216, 0.6)",
                 "rgba(224, 231, 255, 0.65)",
                 "#FFFFFF",
             ],
@@ -931,9 +931,9 @@ mod tests {
         (
             "--theme-text-muted",
             [
-                "rgba(54, 54, 62, 0.5)",
-                "rgba(250, 250, 249, 0.5)",
-                "rgba(250, 250, 249, 0.5)",
+                "#675D53",
+                "rgba(237, 228, 216, 0.5)",
+                "rgba(237, 228, 216, 0.5)",
                 "rgba(224, 231, 255, 0.50)",
                 "#E5E5E5",
             ],
@@ -941,51 +941,45 @@ mod tests {
         (
             "--theme-text-faint",
             [
-                "rgba(54, 54, 62, 0.35)",
-                "rgba(250, 250, 249, 0.4)",
-                "rgba(250, 250, 249, 0.4)",
+                "rgba(28, 25, 23, 0.35)",
+                "rgba(237, 228, 216, 0.4)",
+                "rgba(237, 228, 216, 0.4)",
                 "rgba(224, 231, 255, 0.35)",
                 "#C0C0C0",
             ],
         ),
         (
             "--theme-accent",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-accent-hover",
-            ["#EA580C", "#EA580C", "#EA580C", "#93C5FD", "#FFFF00"],
+            ["#FF9F1C", "#FF9F1C", "#FF9F1C", "#93C5FD", "#FFFF00"],
         ),
         (
             "--theme-accent-text",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#1C1917", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-accent-soft",
             [
-                "rgba(217, 119, 6, 0.08)",
-                "rgba(217, 119, 6, 0.08)",
-                "rgba(217, 119, 6, 0.05)",
+                "rgba(240, 140, 10, 0.08)",
+                "rgba(240, 140, 10, 0.08)",
+                "rgba(240, 140, 10, 0.05)",
                 "rgba(96, 165, 250, 0.08)",
                 "rgba(255, 215, 0, 0.15)",
             ],
         ),
         (
             "--theme-accent-tint",
-            [
-                "rgba(217, 119, 6, 0.85)",
-                "rgba(217, 119, 6, 0.8)",
-                "rgba(217, 119, 6, 0.8)",
-                "rgba(96, 165, 250, 0.85)",
-                "#FFD700",
-            ],
+            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
         ),
         (
             "--theme-hover",
             [
-                "rgba(217, 119, 6, 0.08)",
-                "rgba(217, 119, 6, 0.10)",
-                "rgba(217, 119, 6, 0.1)",
+                "rgba(240, 140, 10, 0.08)",
+                "rgba(240, 140, 10, 0.10)",
+                "rgba(240, 140, 10, 0.1)",
                 "rgba(96, 165, 250, 0.10)",
                 "rgba(255, 215, 0, 0.20)",
             ],
@@ -993,20 +987,20 @@ mod tests {
         (
             "--theme-hover-strong",
             [
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.18)",
-                "rgba(217, 119, 6, 0.15)",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.18)",
+                "rgba(240, 140, 10, 0.15)",
                 "rgba(96, 165, 250, 0.18)",
                 "rgba(255, 215, 0, 0.35)",
             ],
         ),
         (
             "--theme-active",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-focus-color",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-danger-color",
@@ -1048,26 +1042,26 @@ mod tests {
         ),
         (
             "--theme-file-tab-bg",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-file-tab-hover",
-            ["#EA580C", "#EA580C", "#EA580C", "#93C5FD", "#FFFF00"],
+            ["#FF9F1C", "#FF9F1C", "#FF9F1C", "#93C5FD", "#FFFF00"],
         ),
         (
             "--theme-file-tab-text",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#1C1917", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-content-bg",
-            ["#FFFFFF", "#FAFAF9", "#1C1917", "#0A1320", "#000000"],
+            ["#FFFFFF", "#FAF4EA", "#171412", "#0A1320", "#000000"],
         ),
         (
             "--theme-placeholder-icon",
             [
-                "rgba(217, 119, 6, 0.25)",
-                "rgba(217, 119, 6, 0.2)",
-                "rgba(217, 119, 6, 0.2)",
+                "rgba(240, 140, 10, 0.25)",
+                "rgba(240, 140, 10, 0.2)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.25)",
                 "#FFD700",
             ],
@@ -1075,9 +1069,9 @@ mod tests {
         (
             "--theme-placeholder-heading",
             [
-                "rgba(54, 54, 62, 0.4)",
-                "rgba(54, 54, 62, 0.3)",
-                "rgba(250, 250, 249, 0.3)",
+                "rgba(28, 25, 23, 0.4)",
+                "rgba(38, 34, 32, 0.3)",
+                "rgba(237, 228, 216, 0.3)",
                 "rgba(224, 231, 255, 0.35)",
                 "#FFFFFF",
             ],
@@ -1085,9 +1079,9 @@ mod tests {
         (
             "--theme-placeholder-text",
             [
-                "rgba(54, 54, 62, 0.3)",
-                "rgba(54, 54, 62, 0.25)",
-                "rgba(250, 250, 249, 0.25)",
+                "rgba(28, 25, 23, 0.3)",
+                "rgba(38, 34, 32, 0.25)",
+                "rgba(237, 228, 216, 0.25)",
                 "rgba(224, 231, 255, 0.30)",
                 "#E5E5E5",
             ],
@@ -1095,9 +1089,9 @@ mod tests {
         (
             "--theme-ribbon-btn-hover",
             [
-                "rgba(217, 119, 6, 0.10)",
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.15)",
+                "rgba(240, 140, 10, 0.10)",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.15)",
                 "rgba(96, 165, 250, 0.12)",
                 "rgba(255, 215, 0, 0.25)",
             ],
@@ -1105,9 +1099,9 @@ mod tests {
         (
             "--theme-ribbon-btn-hover-border",
             [
-                "rgba(217, 119, 6, 0.25)",
-                "rgba(217, 119, 6, 0.30)",
-                "rgba(217, 119, 6, 0.30)",
+                "rgba(240, 140, 10, 0.25)",
+                "rgba(240, 140, 10, 0.30)",
+                "rgba(240, 140, 10, 0.30)",
                 "rgba(96, 165, 250, 0.30)",
                 "#FFD700",
             ],
@@ -1115,9 +1109,9 @@ mod tests {
         (
             "--theme-ribbon-btn-active-bg",
             [
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.20)",
-                "rgba(217, 119, 6, 0.20)",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.20)",
+                "rgba(240, 140, 10, 0.20)",
                 "rgba(96, 165, 250, 0.18)",
                 "rgba(255, 215, 0, 0.40)",
             ],
@@ -1125,63 +1119,57 @@ mod tests {
         (
             "--theme-ribbon-btn-active-border",
             [
-                "rgba(217, 119, 6, 0.35)",
-                "rgba(217, 119, 6, 0.40)",
-                "rgba(217, 119, 6, 0.40)",
+                "rgba(240, 140, 10, 0.35)",
+                "rgba(240, 140, 10, 0.40)",
+                "rgba(240, 140, 10, 0.40)",
                 "rgba(96, 165, 250, 0.40)",
                 "#FFD700",
             ],
         ),
         (
             "--theme-ribbon-btn-active-text",
-            ["#D97706", "#D97706", "#D97706", "#93C5FD", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#93C5FD", "#FFD700"],
         ),
         (
             "--theme-ribbon-icon-active",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-ribbon-text-hover",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-ribbon-group-separator",
             [
-                "rgba(54, 54, 62, 0.12)",
-                "rgba(250, 250, 249, 0.15)",
-                "rgba(217, 119, 6, 0.25)",
+                "#E6D6BE",
+                "rgba(237, 228, 216, 0.15)",
+                "rgba(240, 140, 10, 0.25)",
                 "rgba(96, 165, 250, 0.18)",
                 "#FFFFFF",
             ],
         ),
         (
             "--theme-ribbon-group-label",
-            [
-                "rgba(217, 119, 6, 0.8)",
-                "rgba(217, 119, 6, 0.8)",
-                "rgba(217, 119, 6, 0.8)",
-                "rgba(96, 165, 250, 0.85)",
-                "#FFD700",
-            ],
+            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
         ),
         (
             "--theme-status-bg",
-            ["#36363E", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#FFFFFF", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-status-border",
-            ["#27272A", "#27272A", "#1C1917", "#0A1320", "#FFD700"],
+            ["#E6D6BE", "#1C1917", "#171412", "#0A1320", "#FFD700"],
         ),
         (
             "--theme-status-text",
-            ["#A1A1AA", "#A1A1AA", "#A1A1AA", "#9CA3AF", "#FFFFFF"],
+            ["#5C534B", "#ABA298", "#ABA298", "#9CA3AF", "#FFFFFF"],
         ),
         (
             "--theme-status-text-label",
             [
-                "rgba(161, 161, 170, 0.7)",
-                "rgba(161, 161, 170, 0.7)",
-                "rgba(161, 161, 170, 0.7)",
+                "#675D53",
+                "rgba(171, 162, 152, 0.7)",
+                "rgba(171, 162, 152, 0.7)",
                 "rgba(156, 163, 175, 0.7)",
                 "#FFFFFF",
             ],
@@ -1189,9 +1177,9 @@ mod tests {
         (
             "--theme-status-hover",
             [
-                "rgba(250, 250, 249, 0.1)",
-                "rgba(250, 250, 249, 0.1)",
-                "rgba(250, 250, 249, 0.1)",
+                "#F7EEDF",
+                "rgba(237, 228, 216, 0.1)",
+                "rgba(237, 228, 216, 0.1)",
                 "rgba(224, 231, 255, 0.10)",
                 "rgba(255, 215, 0, 0.25)",
             ],
@@ -1199,9 +1187,9 @@ mod tests {
         (
             "--theme-status-separator",
             [
-                "rgba(250, 250, 249, 0.15)",
-                "rgba(250, 250, 249, 0.15)",
-                "rgba(250, 250, 249, 0.15)",
+                "#E6D6BE",
+                "rgba(237, 228, 216, 0.15)",
+                "rgba(237, 228, 216, 0.15)",
                 "rgba(224, 231, 255, 0.15)",
                 "#FFD700",
             ],
@@ -1209,22 +1197,16 @@ mod tests {
         (
             "--theme-backstage-item-shortcut",
             [
-                "rgba(54, 54, 62, 0.5)",
-                "rgba(250, 250, 249, 0.5)",
-                "rgba(250, 250, 249, 0.5)",
+                "#675D53",
+                "rgba(237, 228, 216, 0.5)",
+                "rgba(237, 228, 216, 0.5)",
                 "rgba(224, 231, 255, 0.50)",
                 "#FFFFFF",
             ],
         ),
         (
             "--theme-backstage-item-shortcut-hover",
-            [
-                "rgba(217, 119, 6, 0.85)",
-                "rgba(217, 119, 6, 0.7)",
-                "rgba(217, 119, 6, 0.7)",
-                "rgba(96, 165, 250, 0.85)",
-                "#FFD700",
-            ],
+            ["#B45309", "#FFB547", "#FFB547", "rgba(96, 165, 250, 0.85)", "#FFD700"],
         ),
         (
             "--theme-dialog-overlay",
@@ -1238,90 +1220,90 @@ mod tests {
         ),
         (
             "--theme-dialog-bg",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#FFFFFF", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-dialog-border",
             [
-                "rgba(54, 54, 62, 0.12)",
-                "rgba(217, 119, 6, 0.2)",
-                "rgba(217, 119, 6, 0.2)",
+                "#E6D6BE",
+                "rgba(240, 140, 10, 0.2)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.20)",
                 "#FFD700",
             ],
         ),
         (
             "--theme-dialog-header-bg",
-            ["#F5F5F4", "#44444C", "#36363E", "#1A2C45", "#0A0A0A"],
+            ["#FAF4EA", "#36312D", "#262220", "#1A2C45", "#0A0A0A"],
         ),
         (
             "--theme-dialog-header-text",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-dialog-sidebar-bg",
-            ["#F5F5F4", "#44444C", "#36363E", "#1A2C45", "#0A0A0A"],
+            ["#FAF4EA", "#36312D", "#262220", "#1A2C45", "#0A0A0A"],
         ),
         (
             "--theme-dialog-sidebar-border",
             [
-                "rgba(54, 54, 62, 0.10)",
-                "rgba(217, 119, 6, 0.2)",
-                "rgba(217, 119, 6, 0.2)",
+                "#EFE4D3",
+                "rgba(240, 140, 10, 0.2)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.20)",
                 "#FFD700",
             ],
         ),
         (
             "--theme-dialog-tab-text",
-            ["#36363E", "#FAFAF9", "#FAFAF9", "#E0E7FF", "#FFFFFF"],
+            ["#1C1917", "#EDE4D8", "#EDE4D8", "#E0E7FF", "#FFFFFF"],
         ),
         (
             "--theme-dialog-tab-hover",
             [
-                "rgba(217, 119, 6, 0.08)",
-                "rgba(217, 119, 6, 0.1)",
-                "rgba(217, 119, 6, 0.1)",
+                "rgba(240, 140, 10, 0.08)",
+                "rgba(240, 140, 10, 0.1)",
+                "rgba(240, 140, 10, 0.1)",
                 "rgba(96, 165, 250, 0.10)",
                 "rgba(255, 215, 0, 0.20)",
             ],
         ),
         (
             "--theme-dialog-tab-hover-text",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-dialog-tab-active-bg",
             [
-                "rgba(217, 119, 6, 0.12)",
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.15)",
+                "rgba(240, 140, 10, 0.12)",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.15)",
                 "rgba(96, 165, 250, 0.15)",
                 "rgba(255, 215, 0, 0.30)",
             ],
         ),
         (
             "--theme-dialog-tab-active-text",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#B45309", "#FFB547", "#FFB547", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-dialog-tab-active-accent",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-dialog-content-bg",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#FFFFFF", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-dialog-content-text",
-            ["#36363E", "#FAFAF9", "#FAFAF9", "#E0E7FF", "#FFFFFF"],
+            ["#1C1917", "#EDE4D8", "#EDE4D8", "#E0E7FF", "#FFFFFF"],
         ),
         (
             "--theme-dialog-content-secondary",
             [
-                "rgba(54, 54, 62, 0.65)",
-                "rgba(250, 250, 249, 0.6)",
-                "rgba(250, 250, 249, 0.6)",
+                "#5C534B",
+                "rgba(237, 228, 216, 0.6)",
+                "rgba(237, 228, 216, 0.6)",
                 "rgba(224, 231, 255, 0.65)",
                 "#E5E5E5",
             ],
@@ -1329,9 +1311,9 @@ mod tests {
         (
             "--theme-dialog-input-bg",
             [
-                "#FAFAF9",
-                "rgba(217, 119, 6, 0.05)",
-                "rgba(217, 119, 6, 0.05)",
+                "#FFFFFF",
+                "rgba(240, 140, 10, 0.05)",
+                "rgba(240, 140, 10, 0.05)",
                 "rgba(96, 165, 250, 0.05)",
                 "#0A0A0A",
             ],
@@ -1339,79 +1321,79 @@ mod tests {
         (
             "--theme-dialog-input-border",
             [
-                "rgba(54, 54, 62, 0.15)",
-                "rgba(217, 119, 6, 0.2)",
-                "rgba(217, 119, 6, 0.2)",
+                "rgba(28, 25, 23, 0.15)",
+                "rgba(240, 140, 10, 0.2)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.20)",
                 "#FFD700",
             ],
         ),
         (
             "--theme-dialog-input-text",
-            ["#36363E", "#FAFAF9", "#FAFAF9", "#E0E7FF", "#FFFFFF"],
+            ["#1C1917", "#EDE4D8", "#EDE4D8", "#E0E7FF", "#FFFFFF"],
         ),
         (
             "--theme-dialog-btn-bg",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-dialog-btn-text",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#1C1917", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-dialog-btn-hover",
-            ["#EA580C", "#EA580C", "#EA580C", "#93C5FD", "#FFFF00"],
+            ["#FF9F1C", "#FF9F1C", "#FF9F1C", "#93C5FD", "#FFFF00"],
         ),
         (
             "--theme-dialog-section-border",
             [
-                "rgba(54, 54, 62, 0.10)",
-                "rgba(217, 119, 6, 0.15)",
-                "rgba(217, 119, 6, 0.15)",
+                "#EFE4D3",
+                "rgba(240, 140, 10, 0.15)",
+                "rgba(240, 140, 10, 0.15)",
                 "rgba(96, 165, 250, 0.15)",
                 "#FFD700",
             ],
         ),
         (
             "--theme-btn-primary-bg",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-btn-primary-text",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#1C1917", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-btn-primary-border",
-            ["#D97706", "#D97706", "#D97706", "#60A5FA", "#FFD700"],
+            ["#F08C0A", "#F08C0A", "#F08C0A", "#60A5FA", "#FFD700"],
         ),
         (
             "--theme-btn-primary-hover-bg",
-            ["#EA580C", "#EA580C", "#EA580C", "#93C5FD", "#FFFF00"],
+            ["#FF9F1C", "#FF9F1C", "#FF9F1C", "#93C5FD", "#FFFF00"],
         ),
         (
             "--theme-btn-primary-hover-text",
-            ["#FFFFFF", "#36363E", "#27272A", "#0F1B2D", "#000000"],
+            ["#1C1917", "#262220", "#1C1917", "#0F1B2D", "#000000"],
         ),
         (
             "--theme-btn-secondary-bg",
             [
-                "#F5F5F4",
-                "rgba(217, 119, 6, 0.1)",
-                "rgba(217, 119, 6, 0.1)",
+                "#FFFFFF",
+                "rgba(240, 140, 10, 0.1)",
+                "rgba(240, 140, 10, 0.1)",
                 "rgba(96, 165, 250, 0.10)",
                 "#000000",
             ],
         ),
         (
             "--theme-btn-secondary-text",
-            ["#36363E", "#FAFAF9", "#FAFAF9", "#E0E7FF", "#FFFFFF"],
+            ["#1C1917", "#EDE4D8", "#EDE4D8", "#E0E7FF", "#FFFFFF"],
         ),
         (
             "--theme-btn-secondary-hover-bg",
             [
-                "rgba(217, 119, 6, 0.10)",
-                "rgba(217, 119, 6, 0.2)",
-                "rgba(217, 119, 6, 0.2)",
+                "rgba(240, 140, 10, 0.10)",
+                "rgba(240, 140, 10, 0.2)",
+                "rgba(240, 140, 10, 0.2)",
                 "rgba(96, 165, 250, 0.20)",
                 "rgba(255, 215, 0, 0.25)",
             ],
@@ -1419,9 +1401,9 @@ mod tests {
         (
             "--theme-btn-secondary-hover-border",
             [
-                "rgba(217, 119, 6, 0.30)",
-                "rgba(217, 119, 6, 0.3)",
-                "rgba(217, 119, 6, 0.3)",
+                "rgba(240, 140, 10, 0.30)",
+                "rgba(240, 140, 10, 0.3)",
+                "rgba(240, 140, 10, 0.3)",
                 "rgba(96, 165, 250, 0.30)",
                 "#FFD700",
             ],
@@ -1609,16 +1591,16 @@ mod tests {
         for theme in UiTheme::ALL {
             let colors = theme.colors();
             let [strong, success, warning, info] = if theme == UiTheme::Light {
-                ["#D6D3D1", "#16A34A", "#F59E0B", "#2563EB"]
+                ["#E0CFB4", "#16A34A", "#F59E0B", "#2563EB"]
             } else {
-                ["#3F3F46", "#4ADE80", "#FBBF24", "#60A5FA"]
+                ["#4F4741", "#4ADE80", "#FBBF24", "#60A5FA"]
             };
             assert_eq!(colors.border_strong, css_color(strong));
             assert_eq!(colors.success, css_color(success));
             assert_eq!(colors.warning, css_color(warning));
             assert_eq!(colors.info, css_color(info));
-            assert_eq!(colors.tooltip_bg, css_color("#36363E"));
-            assert_eq!(colors.tooltip_text, css_color("#FAFAF9"));
+            assert_eq!(colors.tooltip_bg, css_color("#1C1917"));
+            assert_eq!(colors.tooltip_text, css_color("#EDE4D8"));
         }
     }
 
@@ -1627,9 +1609,9 @@ mod tests {
         for theme in UiTheme::ALL {
             let dom = theme.colors().dom;
             let (scene, text, label) = if theme == UiTheme::Light {
-                ("#FFFFFF", "#36363E", "#36363E")
+                ("#FFFFFF", "#1C1917", "#1C1917")
             } else {
-                ("#2A2A32", "#FAFAF9", "#F59E0B")
+                ("#171412", "#EDE4D8", "#FFB547")
             };
             assert_eq!(dom.scene, css_color(scene), "{}", theme.key());
             assert_eq!(dom.scene_text, css_color(text), "{}", theme.key());
@@ -1637,7 +1619,7 @@ mod tests {
             // The paper is white and lies on the same grey in every theme.
             assert_eq!(dom.paper, Color::WHITE);
             assert_eq!(dom.desk, css_color("#52525B"));
-            assert_eq!(dom.scene_badge_bg, css_color("#36363E"));
+            assert_eq!(dom.scene_badge_bg, css_color("#1C1917"));
         }
     }
 
@@ -1656,9 +1638,10 @@ mod tests {
             assert_eq!(super::colors(&theme.iced()).text, colors.text);
             // The theme choice shows the shell, the accent and the text.
             let swatches = theme.swatches();
-            assert_eq!(swatches[0], colors.bg);
-            assert_eq!(swatches[2], colors.accent);
-            assert_eq!(swatches[3], colors.text);
+            // As 8-bit colours: a swatch is divided, a token is written out.
+            assert_eq!(swatches[0].into_rgba8(), colors.bg.into_rgba8());
+            assert_eq!(swatches[2].into_rgba8(), colors.accent.into_rgba8());
+            assert_eq!(swatches[3].into_rgba8(), colors.text.into_rgba8());
         }
         assert_eq!(super::colors(&Theme::Dark).bg, LIGHT.bg);
     }

@@ -29,7 +29,7 @@ Het pakket is TypeScript-bron (`src/`), zonder eigen build. Een app met Vite of 
 | Basis | `OpenAECProvider`, `Icon`, `applyDisplay` (thema, werkruimte, statusbalk, tekstgrootte) |
 | Bediening | `Button`, `IconButton`, `TextField`, `NumberInput`, `NumberField`, `TextArea`, `Select`, `Checkbox`, `Radio`, `Switch`, `Slider`, `Progress` |
 | Labels en tegels | `Status`, `Chip`, `Pill`, `Tile`, `ChoiceTiles`, `RecentList`, `InfoCard`, `FigureTile` |
-| Meldingen | `Banner`, `Toast`, `Menu`, `Dialog`, `UpdateNotice` (bijwerken via de OpenAEC Installer, met de plugin `openaec-update`), `FeedbackDialog` en `sendFeedback` (naar Open Feedback Studio, die een issue opent in de repo van de app) |
+| Meldingen | `Banner`, `Toast`, `Menu`, `Dialog`, `UpdateNotice` (bijwerken, met `kit/shared/tauri/openaec_update.rs`), `FeedbackDialog` en `sendFeedback` (naar Open Feedback Studio, die een issue opent in de repo van de app) |
 | Schil | `Tabs`, `DocumentTabs`, `Panel`, `PropertyRow`, `Table`, `StatusBar`, `Sidebar`, `Steps`, `ActionBar`, `EmptyState`, `Heading`, `MonoLabel` |
 
 ## Getalinvoer met eigen pijltjes

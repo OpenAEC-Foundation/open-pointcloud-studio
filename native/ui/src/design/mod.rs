@@ -73,9 +73,9 @@ mod tests {
             WorkspaceSetting::Dark,
             StatusbarSetting::Dark,
         );
-        assert_eq!(hex(look.color.workspace), "#26262D");
+        assert_eq!(hex(look.color.workspace), "#171412");
         assert_eq!(hex(look.workspace_accent_text), hex(DARK.color.accent_text));
-        assert_eq!(hex(look.color.statusbar), "#2A2A32");
+        assert_eq!(hex(look.color.statusbar), "#1C1917");
         let hc = Look::new(
             ThemeId::HighContrastDark,
             WorkspaceSetting::Light,
