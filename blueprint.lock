@@ -1,4 +1,4 @@
-c9e172da59b323154bbe9a1bb66f213216f86f5f
+fa263eb212e3464c8433562af2a1b194b156896e
 # Blueprint object ID, upstream path, repository path
 8833efaec54840ed0deec7d8f37aed7e80822e6b LICENSE classic/public/blueprint/LICENSE.txt
 7cf1ebe27b3d5f9c5aa2a6fd6d7358bb58c41aa8 web/fonts classic/public/blueprint/fonts
@@ -14,4 +14,4 @@ b7aaca8de1fe458399e17311d35d543a1fa2f984 crates/openaec-ui/assets/fonts/Inter-Re
 dff66cc50702c75abd025dcf49f62a4dcc2d72de crates/openaec-ui/assets/fonts/JetBrainsMono-Regular.ttf native/ui/assets/fonts/JetBrainsMono-Regular.ttf
 f8eb245d1ec7fd02d77f5a9b55ef6afc4c9ed1c1 crates/openaec-ui/assets/fonts/SpaceGrotesk-Bold.ttf native/ui/assets/fonts/SpaceGrotesk-Bold.ttf
 341b633572a9af2c4440fa8060f83d08bca70a7f crates/openaec-ui/assets/fonts/SpaceGrotesk-Medium.ttf native/ui/assets/fonts/SpaceGrotesk-Medium.ttf
-f0c2866ec79338fb5e24ffafbe8ebd4df049a547 crates/openaec-ui/src/tokens.rs native/ui/src/tokens.rs
+2ef4b81dd8dd34022d7729ae3da9aba460d479d3 crates/openaec-ui/src/tokens.rs native/ui/src/tokens.rs
