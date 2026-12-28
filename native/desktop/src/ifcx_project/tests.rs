@@ -1418,11 +1418,13 @@ fn the_window_layout_is_kept_in_the_project_and_comes_back() {
         tab
     });
     for tab in &views {
-        let _ = first.show_tab(tab).unwrap();
+        let show = crate::view_tabs::TabAction::Show(tab.clone());
+        let _ = first.update(Message::Tabs(show));
     }
     let _ = first.update(Message::Documents(Action::SplitCurrent(Side::Right)));
     let arranged = parts(&first);
     assert_eq!(arranged.len(), 2, "{arranged:?}");
+    assert_eq!(arranged.concat().len(), 3, "{arranged:?}");
     assert_eq!(save(&mut first, &desk.project()), Ok(true));
     assert!(desk.text().contains(workspace));
     assert!(!desk.text().contains(desk.folder.path().to_str().unwrap()));

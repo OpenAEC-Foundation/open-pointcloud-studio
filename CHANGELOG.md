@@ -18,6 +18,7 @@ section its version and date.
 ## Unreleased
 
 - A project keeps how you arranged the window: the open tabs, how the window is split between them and where each of them looks. Opening the project arranges the window the same way, on another computer too.
+- Restarting the application, or opening a project, brings back every tab that was open. Before, a tab could be missing when several of them were ready at the same moment.
 
 ## 2026.52.3 - 2026-12-28
 

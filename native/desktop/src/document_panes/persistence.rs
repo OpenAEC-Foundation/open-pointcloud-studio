@@ -268,6 +268,12 @@ impl Persistence {
                         studio.photos.blend = *blend;
                     }
                 }
+                // Several documents can be ready within one step, and the tabs
+                // follow only the one shown at its end: one that is not among
+                // them would be taken for closed.
+                if tab != TabId::Model {
+                    studio.tabs.add(tab.clone());
+                }
                 let mut snapshot = Snapshot::capture(tab, studio);
                 if let Some(look) = restore.state.looks.get(&key) {
                     snapshot.apply_stored(look);
