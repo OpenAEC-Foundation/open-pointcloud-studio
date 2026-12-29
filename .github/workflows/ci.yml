@@ -83,6 +83,9 @@ jobs:
             --file "$file" --change "$area" --app target/cli/open-pointcloud-studio
           python3 ../openaec/check/check_tool.py target/cli/pointcloud-cli --ifcx-only \
             --file "$file" --change "$area"
+      - name: Check headless scan export with run and serve
+        if: matrix.platform == 'ubuntu-22.04'
+        run: python3 packaging/check-headless-export.py target/cli/pointcloud-cli
       - uses: actions/upload-artifact@v4
         with:
           name: open-pointcloud-studio-${{ matrix.artifact }}
