@@ -129,8 +129,7 @@ jobs:
           echo "API_KEY=$key" >> "$GITHUB_ENV"
           docker run -d --name api --read-only --tmpfs /work:uid=10001,gid=10001 --cpus 2 --memory 1g \
             -e "OPENAEC_API_SLEUTELS=$(printf %s "$key" | sha256sum | cut -d' ' -f1)" \
-            -e "OPENAEC_API_MAX_LICHAAM_MIB=$LIMIT_MIB" \
-            -e OPENAEC_API_MAX_UITKOMST_MIB=32 -e OPENAEC_API_MAX_TEKENPUNTEN=100000 \
+            --env-file deploy/cloud-api/supercloud.env \
             -p 127.0.0.1:8080:8080 "$IMAGE"
       - name: Wait until the container is healthy
         run: |
