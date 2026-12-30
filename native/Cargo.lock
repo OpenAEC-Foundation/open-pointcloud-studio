@@ -3220,6 +3220,7 @@ dependencies = [
  "pointcloud-core",
  "rayon",
  "reqwest",
+ "resvg",
  "rfd",
  "serde",
  "serde_json",
