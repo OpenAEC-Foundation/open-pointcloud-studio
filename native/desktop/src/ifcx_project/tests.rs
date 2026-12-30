@@ -70,6 +70,7 @@ fn save(studio: &mut Studio, path: &Path) -> Result<bool, String> {
         studio.project.open.clone(),
         studio.project.checksums.clone(),
         &beside,
+        false,
     );
     let answer = result
         .as_ref()
@@ -1300,7 +1301,7 @@ fn refused_window_saves_keep_the_active_project_job_pending() {
             let task = studio.api_open_project(desk.project(), send);
             (receive.recv().unwrap(), task)
         } else {
-            studio.api_save_project(None)
+            studio.api_save_project(None, false)
         };
         let job = reply["job_id"].as_str().unwrap();
         for action in [
@@ -1313,7 +1314,10 @@ fn refused_window_saves_keep_the_active_project_job_pending() {
                 "a refused save released the active project job"
             );
             assert_eq!(studio.api_jobs[job]["state"], "running");
-            assert_eq!(studio.api_save_project(Some(other.clone())).0["ok"], false);
+            assert_eq!(
+                studio.api_save_project(Some(other.clone()), false).0["ok"],
+                false
+            );
         }
         let messages =
             crate::import_api_tests::task_messages(task, |m| matches!(m, Message::Project(_)));

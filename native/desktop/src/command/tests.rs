@@ -6,6 +6,39 @@ use serde_json::{json, Value};
 
 use super::*;
 
+#[test]
+fn replacing_a_project_only_changes_the_destination_after_a_successful_save() {
+    let folder = scans();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    let source = folder.path().join("hall.xyz");
+    run(host, "scan.open", json!({"path": source}));
+
+    let subdir = folder.path().join("elsewhere");
+    fs::create_dir(&subdir).unwrap();
+    for dir in [subdir.as_path(), folder.path()] {
+        let target = dir.join("copy.ifcx");
+        let neighbour = dir.join("copy.ifcx-before");
+        fs::write(&target, b"previous contents").unwrap();
+        fs::write(&neighbour, b"unrelated file").unwrap();
+        assert!(host.execute("file.save", &json!({"path": target})).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"previous contents");
+
+        let saved = host.execute("file.save", &json!({"path": target, "overwrite": true}));
+        if dir == subdir {
+            // Projects can only refer to scans in or below their own folder.
+            assert!(saved.unwrap_err().contains("outside the folder"));
+            assert_eq!(fs::read(&target).unwrap(), b"previous contents");
+        } else {
+            saved.unwrap();
+            run(host, "file.open", json!({"path": target}));
+            assert_eq!(count(host), 1);
+        }
+        assert_eq!(fs::read(&neighbour).unwrap(), b"unrelated file");
+    }
+}
+
 fn scans() -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     fs::write(

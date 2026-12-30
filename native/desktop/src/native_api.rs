@@ -49,6 +49,9 @@ pub enum ApiCommand {
     /// Saves the open project, or a new one at `path`.
     SaveProject {
         path: Option<PathBuf>,
+        /// Only the command session may authorise replacing another project.
+        #[serde(skip)]
+        overwrite: bool,
     },
     CancelImport {
         id: u64,

@@ -514,8 +514,15 @@ pub(crate) fn keep_definitions(ours: &mut Value, base: &Value) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Create,
+    UpdateOpen,
+    Replace,
+}
+
 /// Write a file in one step, so that it is never half there.
-pub(crate) fn write(path: &Path, text: &str, bom: bool, replace: bool) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str, bom: bool, mode: WriteMode) -> Result<(), String> {
     let result = || -> io::Result<()> {
         let folder = ifcx_scans::directory(path)?;
         #[cfg_attr(not(unix), allow(unused_mut))]
@@ -532,14 +539,27 @@ pub(crate) fn write(path: &Path, text: &str, bom: bool, replace: bool) -> Result
         }
         file.write_all(text.as_bytes())?;
         file.as_file().sync_all()?;
-        if replace {
-            // A link to the file stays a link.
-            let place = fs::canonicalize(path)?;
-            #[cfg(unix)]
-            fs::set_permissions(file.path(), fs::metadata(&place)?.permissions())?;
-            file.persist(place).map_err(|error| error.error)?;
-        } else {
-            file.persist_noclobber(path).map_err(|error| error.error)?;
+        match mode {
+            WriteMode::Create => {
+                file.persist_noclobber(path).map_err(|error| error.error)?;
+            }
+            WriteMode::UpdateOpen | WriteMode::Replace => {
+                // Keep a link to the open file. Save As already resolved its destination.
+                let place = if mode == WriteMode::UpdateOpen {
+                    fs::canonicalize(path)?
+                } else {
+                    path.to_owned()
+                };
+                #[cfg(unix)]
+                match fs::symlink_metadata(&place) {
+                    Ok(meta) if meta.is_file() => {
+                        fs::set_permissions(file.path(), meta.permissions())?
+                    }
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+                file.persist(place).map_err(|error| error.error)?;
+            }
         }
         Ok(())
     };
@@ -566,6 +586,7 @@ pub fn save(
     was: Option<Open>,
     checksums: Checksums,
     work: &Beside,
+    overwrite: bool,
 ) -> Result<Saved, String> {
     let before = was.as_ref().and_then(|was| was.document.workspace.clone());
     let arranged = document.workspace != before;
@@ -577,11 +598,12 @@ pub fn save(
         was.clone(),
         checksums.clone(),
         work,
+        overwrite,
     );
     match first {
         Err(error) if arranged && was.is_some() && error.contains(document::WORKSPACE) => {
             plain.workspace = before;
-            let mut saved = save_all(path, plain, section, was, checksums, work)?;
+            let mut saved = save_all(path, plain, section, was, checksums, work, overwrite)?;
             saved
                 .notes
                 .push("the window layout that the file has was kept".into());
@@ -598,6 +620,7 @@ fn save_all(
     was: Option<Open>,
     mut checksums: Checksums,
     work: &Beside,
+    overwrite: bool,
 ) -> Result<Saved, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     let same = |other: &Path| {
@@ -605,7 +628,7 @@ fn save_all(
             || matches!((fs::canonicalize(other), fs::canonicalize(&path)), (Ok(a), Ok(b)) if a == b)
     };
     let own = was.as_ref().is_some_and(|was| same(&was.path));
-    if !own && path.exists() {
+    if !own && !overwrite && path.exists() {
         return Err(format!(
             "{} exists already; open it to change it, or choose another name",
             path.display()
@@ -659,6 +682,11 @@ fn save_all(
         ));
     }
 
+    let copy_mode = if overwrite {
+        WriteMode::Replace
+    } else {
+        WriteMode::Create
+    };
     let (text, ours, seen, written) = match &was {
         Some(was) if own => {
             let same = document.write(&was.base["header"], &was.base["imports"])?;
@@ -697,7 +725,7 @@ fn save_all(
             let text =
                 ifcx_save::save_copy(&was.text, &was.base, &ours).map_err(|e| e.to_string())?;
             Document::read(&parse(&text)?, path.parent().unwrap_or(&path))?;
-            write(&path, &text, false, false)?;
+            write(&path, &text, false, copy_mode)?;
             (text.clone(), ours, text, true)
         }
         None => {
@@ -708,7 +736,7 @@ fn save_all(
             let text = ifcx_save::save_copy(&empty.to_string(), &empty, &ours)
                 .map_err(|e| e.to_string())?;
             Document::read(&parse(&text)?, path.parent().unwrap_or(&path))?;
-            write(&path, &text, false, false)?;
+            write(&path, &text, false, copy_mode)?;
             (text.clone(), ours, text, true)
         }
     };
@@ -747,7 +775,7 @@ fn update(path: &Path, was: &Open, ours: &Value) -> Result<bool, String> {
             continue;
         }
         if text != current {
-            write(path, &text, bom, true)?;
+            write(path, &text, bom, WriteMode::UpdateOpen)?;
         }
         return Ok(current != was.text);
     }

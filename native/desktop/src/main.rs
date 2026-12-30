@@ -4532,7 +4532,7 @@ impl Studio {
                     );
                 }
             }
-            ApiCommand::SaveProject { path } => self.api_save_project(path),
+            ApiCommand::SaveProject { path, overwrite } => self.api_save_project(path, overwrite),
             ApiCommand::CancelImport { id } => {
                 if !self.imports.contains_key(&id) {
                     (

@@ -245,7 +245,7 @@ impl Studio {
     pub(crate) fn update_project(&mut self, action: ProjectAction) -> Task<Message> {
         match action {
             ProjectAction::Save => match self.project.open.as_ref().map(|open| open.path.clone()) {
-                Some(path) => self.save_project(path, None),
+                Some(path) => self.save_project(path, None, false),
                 None => self.update_project(ProjectAction::SaveAs),
             },
             ProjectAction::SaveAs => {
@@ -284,7 +284,7 @@ impl Studio {
                     name.push(".ifcx");
                     path = name.into();
                 }
-                self.save_project(path, None)
+                self.save_project(path, None, false)
             }
             ProjectAction::Opened(result, job) => {
                 self.project.pending = false;
@@ -424,7 +424,11 @@ impl Studio {
         self.open_project(path, Some(job))
     }
 
-    pub(crate) fn api_save_project(&mut self, path: Option<PathBuf>) -> (Value, Task<Message>) {
+    pub(crate) fn api_save_project(
+        &mut self,
+        path: Option<PathBuf>,
+        overwrite: bool,
+    ) -> (Value, Task<Message>) {
         let refuse = |error: &str| (json!({"ok": false, "error": error}), Task::none());
         let path = match path.or_else(|| self.project.open.as_ref().map(|open| open.path.clone())) {
             Some(path) if path.is_absolute() && is_project(&path) => path,
@@ -435,14 +439,19 @@ impl Studio {
             return refuse(&error);
         }
         let job = self.record_api_job(json!({"state": "running", "operation": "save_project"}));
-        let task = self.save_project(path.clone(), Some(job.clone()));
+        let task = self.save_project(path.clone(), Some(job.clone()), overwrite);
         (
             json!({"ok": true, "accepted": true, "path": path, "job_id": job}),
             task,
         )
     }
 
-    fn save_project(&mut self, path: PathBuf, job: Option<String>) -> Task<Message> {
+    fn save_project(
+        &mut self,
+        path: PathBuf,
+        job: Option<String>,
+        overwrite: bool,
+    ) -> Task<Message> {
         let (document, notes) = match self.project_document() {
             Ok(found) => found,
             Err(error) => {
@@ -461,7 +470,10 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    file::save(&path, document, section, open, checksums, &beside).map(Box::new)
+                    file::save(
+                        &path, document, section, open, checksums, &beside, overwrite,
+                    )
+                    .map(Box::new)
                 })
                 .await
                 .map_err(|error| error.to_string())?
