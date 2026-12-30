@@ -19,10 +19,12 @@ pub enum Touch {
     Writes,
     /// The document, and a file it writes.
     Both,
+    /// Temporary session state that is not part of the saved document.
+    Transient,
     /// The window alone, so it needs the open application.
     Screen,
 }
-use Touch::{Both, Changes, Reads, Screen, Writes};
+use Touch::{Both, Changes, Reads, Screen, Transient, Writes};
 
 impl Touch {
     /// Whether the change it makes can be taken back.
@@ -244,13 +246,13 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "mesh.setSurfaceSettings",
         "set_surface_settings",
-        Screen,
+        Transient,
         "options 3d surface",
     ),
     (
         "mesh.setClosedSettings",
         "set_closed_mesh_settings",
-        Screen,
+        Transient,
         "options watertight voxel",
     ),
     ("mesh.cancel", "cancel_mesh", Screen, "stop"),
@@ -827,7 +829,7 @@ pub fn commands() -> &'static [Command] {
             if writes(id, *touch) {
                 command.params["properties"]["overwrite"] = overwrite.clone();
             }
-            command.changes = !matches!(touch, Reads | Screen);
+            command.changes = !matches!(touch, Reads | Screen | Transient);
             command.needs_app = *touch == Screen;
             commands.push(command.keywords(&words.split(' ').collect::<Vec<_>>()));
         }
