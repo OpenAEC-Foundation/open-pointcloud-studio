@@ -791,6 +791,14 @@ jobs:
           # Artifacts do not keep the executable bit.
           chmod +x "$appimage"
           APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --list-scans "$RUNNER_TEMP/smoke/scans" | grep 'grid\.ply'
+      - name: Check the MCP registration written by the AppImage
+        run: |
+          appimage="$GITHUB_WORKSPACE/packages/open-pointcloud-studio_${NUMBER}_${ARCH}.AppImage"
+          profile=$(mktemp -d)
+          HOME="$profile" XDG_CONFIG_HOME="$profile/.config" APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --cli connect cursor
+          jq -e --arg app "$appimage" \
+            '.mcpServers["openaec-pointcloud"] == {command: $app, args: ["--cli", "mcp"]}' \
+            "$profile/.cursor/mcp.json"
       - name: Smoke-test the mounted AppImage
         run: bash native/packaging/smoke-test.sh "packages/open-pointcloud-studio_${NUMBER}_${ARCH}.AppImage" "$NUMBER"
       - name: Check the Open CAD Studio of the AppImage

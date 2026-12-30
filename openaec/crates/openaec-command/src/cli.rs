@@ -361,7 +361,7 @@ fn in_image(program: &std::path::Path, folder: Option<PathBuf>, image: Option<Pa
 pub fn registration(tool: &Tool) -> (String, Vec<String>) {
     // An AppImage is one file; the programs in it are only there while it runs.
     if let Some(image) = app_image() {
-        return (image.display().to_string(), vec!["--mcp".into()]);
+        return (image.display().to_string(), vec!["--cli".into(), "mcp".into()]);
     }
     let name = format!("{}-cli{}", tool.app, std::env::consts::EXE_SUFFIX);
     let program = std::env::current_exe().ok().and_then(|here| here.parent().map(|folder| folder.join(&name)));
@@ -373,7 +373,7 @@ pub fn registration(tool: &Tool) -> (String, Vec<String>) {
 fn call_line(program: &str, args: &[String]) -> String {
     let quoted = if program.contains(' ') { format!("\"{program}\"") } else { program.to_string() };
     // An AppImage is one file: its command line is behind a word of its own.
-    if args.first().is_some_and(|a| a == "--mcp") { format!("{quoted} --cli") } else { quoted }
+    if args.first().is_some_and(|a| a == "--cli") { format!("{quoted} --cli") } else { quoted }
 }
 
 fn connected(tool: &Tool, client: &str, server: &str, cli: &str) -> String {
