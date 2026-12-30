@@ -31,6 +31,8 @@ uuid = { version = "1", features = ["v4"] }
 open = "5.3"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
+# Use the same SVG renderer as iced for logos on paper and in the PDF.
+resvg = "0.42"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 sha2 = "0.10"
