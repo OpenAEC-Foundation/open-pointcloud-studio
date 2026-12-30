@@ -19,10 +19,12 @@ pub enum Touch {
     Writes,
     /// The document, and a file it writes.
     Both,
+    /// Temporary session state that is not part of the saved document.
+    Transient,
     /// The window alone, so it needs the open application.
     Screen,
 }
-use Touch::{Both, Changes, Reads, Screen, Writes};
+use Touch::{Both, Changes, Reads, Screen, Transient, Writes};
 
 impl Touch {
     /// Whether the change it makes can be taken back.
@@ -130,7 +132,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "selection.box",
         "select_world",
-        Screen,
+        Transient,
         "select points inside region",
     ),
     (
@@ -142,7 +144,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "selection.clear",
         "clear_selection",
-        Screen,
+        Transient,
         "deselect none",
     ),
     (
@@ -751,8 +753,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
 
 /// The tools that are no command: what they do has one of the names every
 /// OpenAEC tool gives it, or is about choosing a window, which the command
-/// line does by itself. Deleting the selected points goes with the selection,
-/// which only the window has.
+/// line does by itself. Deleting selected points has its own command name.
 #[cfg(test)]
 pub const OTHERS: &[&str] = &[
     "status",
@@ -827,7 +828,7 @@ pub fn commands() -> &'static [Command] {
             if writes(id, *touch) {
                 command.params["properties"]["overwrite"] = overwrite.clone();
             }
-            command.changes = !matches!(touch, Reads | Screen);
+            command.changes = !matches!(touch, Reads | Screen | Transient);
             command.needs_app = *touch == Screen;
             commands.push(command.keywords(&words.split(' ').collect::<Vec<_>>()));
         }
