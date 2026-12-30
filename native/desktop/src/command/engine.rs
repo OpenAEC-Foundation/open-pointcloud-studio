@@ -237,10 +237,33 @@ impl Studio {
         let shown: Vec<_> = self.clouds.iter().filter(|entry| entry.visible).collect();
         let total: usize = shown.iter().map(|entry| entry.cloud.points.len()).sum();
         let step = total.div_ceil(MOST).max(1);
+        let filter = self.mesh_filter();
         let mut points = Vec::new();
         for entry in shown {
-            for point in entry.cloud.points.iter().step_by(step) {
-                points.push((entry.transform.xyz(point.xyz), point.rgb));
+            let cloud = &entry.cloud;
+            // Keep the first visible point of each group. A regular thinning
+            // can delete precisely the points a fixed stride would visit.
+            for (group, ordinals) in cloud
+                .points
+                .chunks(step)
+                .zip(cloud.point_ordinals.chunks(step))
+            {
+                let candidate = group.iter().zip(ordinals).find_map(|(&point, &ordinal)| {
+                    let record = pointcloud_core::IndexedPoint { point, ordinal };
+                    if !entry.record_visible(record) {
+                        return None;
+                    }
+                    let record = entry.transform.record(record);
+                    filter.accepts(&record.point).then_some(record)
+                });
+                if let Some(record) = candidate {
+                    let point = entry
+                        .colours
+                        .as_ref()
+                        .map_or(record, |colours| colours.paint(record))
+                        .point;
+                    points.push((point.xyz, point.rgb));
+                }
             }
         }
         let mut low = [f64::INFINITY; 2];

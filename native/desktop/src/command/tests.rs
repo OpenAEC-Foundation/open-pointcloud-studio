@@ -131,6 +131,38 @@ fn a_project_is_made_changed_and_saved_without_a_window() {
 }
 
 #[test]
+fn the_plan_preview_reflects_thinning_undo_and_section_clipping() {
+    let folder = scans();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    run(
+        host,
+        "scan.open",
+        json!({"path": folder.path().join("hall.xyz")}),
+    );
+    let preview = |host: &mut dyn Host| {
+        run(host, "document.preview", json!({}))["svg"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let original = preview(host);
+    assert_eq!(original.matches("<circle").count(), 4);
+    run(host, "scan.thin", json!({"percent": 50}));
+    assert_eq!(preview(host).matches("<circle").count(), 2);
+    run(host, "edit.undo", json!({}));
+    assert_eq!(preview(host), original);
+    run(host, "scan.translate", json!({"offset": [50.0, 0.0, 0.0]}));
+    run(
+        host,
+        "section.set",
+        json!({"min": [50.0, 0.0, 0.0], "max": [51.0, 1.0, 1.0]}),
+    );
+    assert_eq!(preview(host).matches("<circle").count(), 1);
+}
+
+#[test]
 fn a_session_stays_inside_its_folders_and_off_the_screen() {
     let (folder, other) = (scans(), scans());
     crate::camera_views::use_test_directory(&folder.path().join("settings"));
