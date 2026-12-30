@@ -232,25 +232,24 @@ impl Session {
         if !self.window {
             link::free(APP, &path)?;
         }
-        // The application writes over no other file. One that is to be
-        // replaced stands aside until the new one is there.
-        let aside = (path.exists() && !own.is_some_and(|own| same_file(&own, &path)))
-            .then(|| path.with_extension("ifcx-before"));
-        if let Some(aside) = &aside {
-            std::fs::rename(&path, aside)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        }
+        let started = self.ask(|reply| Ask::SaveProject {
+            path: path.clone(),
+            overwrite,
+            reply,
+        })?;
+        let job = started["job_id"].as_str().ok_or_else(|| {
+            started["error"]
+                .as_str()
+                .unwrap_or("the save did not start")
+                .to_owned()
+        })?;
         let saved = self.tool(
-            "save_project",
-            json!({"path": path, "wait_seconds": PATIENCE.as_secs()}),
-        );
-        if let Some(aside) = &aside {
-            let _ = match &saved {
-                Ok(_) => std::fs::remove_file(aside),
-                Err(_) => std::fs::rename(aside, &path),
-            };
+            "wait_for_job",
+            json!({"id": job, "timeout_seconds": PATIENCE.as_secs()}),
+        )?;
+        if saved["job"]["state"] != "complete" {
+            return Err("the save did not finish in time".into());
         }
-        let saved = saved?;
         self.settle()?;
         self.saved = Some(self.done.len());
         let mut answer = json!({"path": path});

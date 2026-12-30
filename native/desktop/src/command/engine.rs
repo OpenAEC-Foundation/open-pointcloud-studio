@@ -21,6 +21,12 @@ use crate::{Message, Studio};
 pub enum Ask {
     /// A command of the local API, answered as the API does.
     Api(Value, Sender<Value>),
+    /// Save to a destination checked by the command session.
+    SaveProject {
+        path: PathBuf,
+        overwrite: bool,
+        reply: Sender<Value>,
+    },
     /// The file of the open project, and whether it has unsaved changes.
     Front(Sender<(Option<PathBuf>, bool)>),
     /// An empty project.
@@ -191,6 +197,17 @@ impl Studio {
                 }
                 Task::none()
             }
+            Ask::SaveProject {
+                path,
+                overwrite,
+                reply,
+            } => self.update(Message::ApiRequest(crate::native_api::ApiRequest {
+                command: ApiCommand::SaveProject {
+                    path: Some(path),
+                    overwrite,
+                },
+                reply,
+            })),
             Ask::Front(reply) => {
                 let _ = reply.send((self.project_path(), self.project_unsaved()));
                 Task::none()

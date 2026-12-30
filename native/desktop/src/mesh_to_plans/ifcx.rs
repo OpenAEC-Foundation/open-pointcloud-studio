@@ -784,7 +784,7 @@ pub(crate) fn save(path: &Path, project: &MeshToPlansProject) -> Result<(), Stri
             if path.exists() {
                 update(path, &was, &ours)?;
             } else {
-                file::write(path, &text, false, false)?;
+                file::write(path, &text, false, file::WriteMode::Create)?;
             }
             Seen { text, base: ours }
         }
@@ -801,7 +801,7 @@ pub(crate) fn save(path: &Path, project: &MeshToPlansProject) -> Result<(), Stri
             let text = ifcx_save::save_copy(&empty.to_string(), &empty, &ours)
                 .map_err(|error| error.to_string())?;
             project_of(&file::parse(&text)?, folder)?;
-            file::write(path, &text, false, false)?;
+            file::write(path, &text, false, file::WriteMode::Create)?;
             Seen { text, base: ours }
         }
     };
@@ -823,7 +823,7 @@ fn update(path: &Path, was: &Seen, ours: &Value) -> Result<(), String> {
             continue;
         }
         if text != current {
-            file::write(path, &text, bom, true)?;
+            file::write(path, &text, bom, file::WriteMode::UpdateOpen)?;
         }
         return Ok(());
     }
