@@ -207,3 +207,41 @@ fn a_session_stays_inside_its_folders_and_off_the_screen() {
         (&json!(false), &Value::Null)
     );
 }
+
+#[test]
+fn select_export_and_clear_world_points_without_a_window() {
+    let folder = scans();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    run(
+        host,
+        "scan.open",
+        json!({"path": folder.path().join("hall.xyz")}),
+    );
+    run(
+        host,
+        "selection.box",
+        json!({"min": [0, 0, 0], "max": [12, 0, 0]}),
+    );
+    assert_eq!(
+        run(host, "document.inspect", json!({}))["scans"][0]["selected"],
+        2
+    );
+
+    let selected = folder.path().join("selected.xyz");
+    run(host, "scan.exportSelection", json!({"path": selected}));
+    let cloud = pointcloud_core::open(&selected, 10).unwrap();
+    let positions: Vec<_> = cloud.points.iter().map(|point| point.xyz).collect();
+    assert_eq!(positions, vec![[0.0, 0.0, 0.0], [12.0, 0.0, 0.0]]);
+
+    run(host, "selection.clear", json!({}));
+    assert_eq!(
+        run(host, "document.inspect", json!({}))["scans"][0]["selected"],
+        0
+    );
+    let error = host
+        .execute("selection.pick", &json!({"pointer": [0, 0]}))
+        .unwrap_err();
+    assert!(error.contains("needs the open app"), "{error}");
+}
