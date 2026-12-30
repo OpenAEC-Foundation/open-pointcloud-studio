@@ -606,7 +606,9 @@ fn renamed(value: Value, names: &HashMap<String, String>) -> Value {
 fn plain(mut answer: Value) -> Value {
     if let Some(fields) = answer.as_object_mut() {
         fields.remove("ok");
-        fields.remove("timed_out");
+        if fields.get("timed_out") == Some(&Value::Bool(false)) {
+            fields.remove("timed_out");
+        }
         if fields.is_empty() {
             return Value::Null;
         }

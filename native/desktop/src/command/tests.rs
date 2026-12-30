@@ -167,7 +167,24 @@ fn a_session_stays_inside_its_folders_and_off_the_screen() {
     assert!(error.contains("exists already"), "{error}");
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs");
     let copy = folder.path().join("copy.xyz");
-    run(host.as_mut(), "scan.export", json!({"path": copy}));
+    let exported = run(host.as_mut(), "scan.export", json!({"path": copy}));
+    let job = json!({"id": exported["job_id"].as_str().unwrap()});
+    for command in ["job.get", "job.wait"] {
+        let reply = run(host.as_mut(), command, job.clone());
+        assert_eq!(reply["job"]["state"], "complete");
+        assert_eq!(reply["job"]["points"], 4);
+        let error = host
+            .execute(command, &json!({"id": "missing"}))
+            .unwrap_err();
+        assert!(error.contains("unknown or expired job ID"), "{error}");
+    }
+    let idle = run(
+        host.as_mut(),
+        "job.waitUntilIdle",
+        json!({"timeout_seconds": 5}),
+    );
+    assert_eq!(idle["idle"], true);
+    assert_eq!(idle["busy"], json!([]));
     assert!(fs::read_to_string(&copy).unwrap().lines().count() >= 4);
     // A file that is there stays, unless the caller says otherwise.
     assert!(host.execute("scan.export", &json!({"path": copy})).is_err());
