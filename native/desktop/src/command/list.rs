@@ -286,7 +286,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "face.setSettings",
         "set_face_settings",
-        Screen,
+        Transient,
         "options tolerance",
     ),
     ("face.cancel", "cancel_detect_faces", Screen, "stop"),

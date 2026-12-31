@@ -42,3 +42,37 @@ fn configure_meshing_before_exporting_a_surface_without_a_window() {
     );
     assert!(mesh.lines().any(|line| line.starts_with("f ")));
 }
+
+#[test]
+fn detect_faces_with_the_session_settings_without_a_window() {
+    let folder = tempfile::tempdir().unwrap();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    let source = folder.path().join("floor.xyz");
+    let mut grid = String::new();
+    for y in 0..=60 {
+        for x in 0..=60 {
+            writeln!(grid, "{} {} 0", f64::from(x) / 40.0, f64::from(y) / 40.0).unwrap();
+        }
+    }
+    fs::write(&source, grid).unwrap();
+    run(host, "scan.open", json!({"path": source}));
+    run(
+        host,
+        "face.setSettings",
+        json!({"min_area": 0.5, "cylinders": false}),
+    );
+    run(
+        host,
+        "face.setSettings",
+        json!({"distance_tolerance": 0.015}),
+    );
+    run(host, "face.detect", json!({}));
+    let listed = run(host, "face.list", json!({}));
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["faces"][0]["class"], "floor");
+    assert_eq!(listed["settings"]["min_area"], 0.5);
+    assert_eq!(listed["settings"]["distance_tolerance"], 0.015);
+    assert_eq!(listed["settings"]["cylinders"], false);
+}
