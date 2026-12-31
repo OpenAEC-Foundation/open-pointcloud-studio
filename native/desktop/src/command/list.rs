@@ -369,7 +369,7 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "registration.refine",
         "registration_refine",
-        Screen,
+        Transient,
         "icp align precise",
     ),
     (

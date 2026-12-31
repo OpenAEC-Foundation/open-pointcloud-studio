@@ -33,6 +33,47 @@ fn count(host: &mut dyn Host) -> usize {
 }
 
 #[test]
+fn refine_without_a_window_preserves_the_two_source_layers() {
+    use std::fmt::Write;
+
+    let folder = tempfile::tempdir().unwrap();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    let offset = [0.035, -0.025, 0.045];
+    for (name, [dx, dy, dz]) in [("fixed.xyz", [0.0; 3]), ("moving.xyz", offset)] {
+        let path = folder.path().join(name);
+        let mut points = String::new();
+        for i in 0..21 {
+            for j in 0..21 {
+                let (a, b) = (f64::from(i) / 10.0, f64::from(j) / 10.0);
+                for [x, y, z] in [[a, b, 0.0], [a, 0.0, b], [0.0, a, b]] {
+                    writeln!(points, "{} {} {}", x + dx, y + dy, z + dz).unwrap();
+                }
+            }
+        }
+        fs::write(&path, points).unwrap();
+        run(host, "scan.open", json!({"path": path}));
+    }
+    run(host, "registration.setup", json!({"fixed": 0, "moving": 1}));
+    let refined = run(host, "registration.refine", json!({}));
+    let result = &refined["job"]["result"];
+    assert_eq!(refined["job"]["state"], "complete");
+    assert!(result["matched"].as_u64().unwrap() > 0);
+    assert!(result["rms"].as_f64().unwrap() < 0.0001);
+    let matrix = run(host, "registration.getMatrix", json!({}));
+    assert_eq!(matrix["registration"]["transform"], result["transform"]);
+    for (axis, delta) in offset.into_iter().enumerate() {
+        let fitted = result["transform"]["translation"][axis].as_f64().unwrap();
+        assert!((fitted + delta).abs() < 0.0001);
+    }
+    let inspected = run(host, "document.inspect", json!({}));
+    let scans = inspected["scans"].as_array().unwrap();
+    assert_eq!(scans.len(), 2);
+    assert!(scans.iter().all(|scan| scan["visible"] == true));
+}
+
+#[test]
 fn align_and_export_a_scan_from_world_point_pairs_without_a_window() {
     let folder = scans();
     crate::camera_views::use_test_directory(&folder.path().join("settings"));
