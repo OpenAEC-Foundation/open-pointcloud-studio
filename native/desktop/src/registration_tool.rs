@@ -503,6 +503,11 @@ impl Studio {
                             report.p95 * 1000.,
                             report.matched
                         );
+                        // A headless registration returns its measurements directly. Opening
+                        // the deviation overlay would hide a source and add a temporary scan.
+                        if self.project.alone {
+                            return Task::none();
+                        }
                         let preview = (|| -> Result<_, String> {
                             use std::io::Write;
                             let directory =

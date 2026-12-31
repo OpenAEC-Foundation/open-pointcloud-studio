@@ -33,6 +33,99 @@ fn count(host: &mut dyn Host) -> usize {
 }
 
 #[test]
+fn refine_without_a_window_preserves_the_two_source_layers() {
+    use std::fmt::Write;
+
+    let folder = tempfile::tempdir().unwrap();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    let offset = [0.035, -0.025, 0.045];
+    for (name, [dx, dy, dz]) in [("fixed.xyz", [0.0; 3]), ("moving.xyz", offset)] {
+        let path = folder.path().join(name);
+        let mut points = String::new();
+        for i in 0..21 {
+            for j in 0..21 {
+                let (a, b) = (f64::from(i) / 10.0, f64::from(j) / 10.0);
+                for [x, y, z] in [[a, b, 0.0], [a, 0.0, b], [0.0, a, b]] {
+                    writeln!(points, "{} {} {}", x + dx, y + dy, z + dz).unwrap();
+                }
+            }
+        }
+        fs::write(&path, points).unwrap();
+        run(host, "scan.open", json!({"path": path}));
+    }
+    run(host, "registration.setup", json!({"fixed": 0, "moving": 1}));
+    let refined = run(host, "registration.refine", json!({}));
+    let result = &refined["job"]["result"];
+    assert_eq!(refined["job"]["state"], "complete");
+    assert!(result["matched"].as_u64().unwrap() > 0);
+    assert!(result["rms"].as_f64().unwrap() < 0.0001);
+    let matrix = run(host, "registration.getMatrix", json!({}));
+    assert_eq!(matrix["registration"]["transform"], result["transform"]);
+    for (axis, delta) in offset.into_iter().enumerate() {
+        let fitted = result["transform"]["translation"][axis].as_f64().unwrap();
+        assert!((fitted + delta).abs() < 0.0001);
+    }
+    let inspected = run(host, "document.inspect", json!({}));
+    let scans = inspected["scans"].as_array().unwrap();
+    assert_eq!(scans.len(), 2);
+    assert!(scans.iter().all(|scan| scan["visible"] == true));
+}
+
+#[test]
+fn align_and_export_a_scan_from_world_point_pairs_without_a_window() {
+    let folder = scans();
+    crate::camera_views::use_test_directory(&folder.path().join("settings"));
+    let shifted = folder.path().join("moving.xyz");
+    fs::write(&shifted, "0 0 3\n12 0 3\n12 8 3\n0 8 6\n").unwrap();
+    let mut session = headless(within(folder.path()), None).unwrap();
+    let host = session.as_mut();
+    for path in [folder.path().join("hall.xyz"), shifted] {
+        run(host, "scan.open", json!({"path": path}));
+    }
+    run(host, "registration.setup", json!({"fixed": 0, "moving": 1}));
+    for [x, y] in [[0, 0], [12, 0], [12, 8]] {
+        run(
+            host,
+            "registration.addPair",
+            json!({"fixed": [x, y, 0], "moving": [x, y, 3]}),
+        );
+    }
+    run(host, "registration.fit", json!({}));
+    let fit = run(host, "registration.getMatrix", json!({}));
+    assert_eq!(fit["registration"]["has_alignment"], true);
+    let transform = &fit["registration"]["transform"];
+    assert!((transform["translation"][2].as_f64().unwrap() + 3.0).abs() < 1e-8);
+    run(
+        host,
+        "registration.setMatrix",
+        json!({"transform": transform}),
+    );
+
+    let target = folder.path().join("aligned.e57");
+    let sidecar = target.with_extension("registration.json");
+    fs::write(&sidecar, "keep").unwrap();
+    let params = json!({"path": target});
+    assert!(host.execute("registration.export", &params).is_err());
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), "keep");
+    assert!(!target.exists());
+    fs::remove_file(&sidecar).unwrap();
+
+    run(host, "registration.export", params);
+    let registered = pointcloud_core::open(&target, 10).unwrap();
+    let fixed = pointcloud_core::open(folder.path().join("hall.xyz"), 10).unwrap();
+    assert_eq!(registered.points.len(), 4);
+    for (point, reference) in registered.points.iter().zip(&fixed.points) {
+        for (actual, expected) in point.xyz.iter().zip(reference.xyz) {
+            assert!((actual - expected).abs() < 1e-5);
+        }
+    }
+    let saved: Value = serde_json::from_slice(&fs::read(sidecar).unwrap()).unwrap();
+    assert!((saved["translation"][2].as_f64().unwrap() + 3.0).abs() < 1e-8);
+}
+
+#[test]
 fn a_project_is_made_changed_and_saved_without_a_window() {
     let folder = scans();
     crate::camera_views::use_test_directory(&folder.path().join("settings"));

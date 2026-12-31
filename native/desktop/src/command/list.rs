@@ -19,10 +19,12 @@ pub enum Touch {
     Writes,
     /// The document, and a file it writes.
     Both,
+    /// Temporary session state that is not part of the saved document.
+    Transient,
     /// The window alone, so it needs the open application.
     Screen,
 }
-use Touch::{Both, Changes, Reads, Screen, Writes};
+use Touch::{Both, Changes, Reads, Screen, Transient, Writes};
 
 impl Touch {
     /// Whether the change it makes can be taken back.
@@ -34,7 +36,7 @@ impl Touch {
 /// Whether the `path` of a command is a file that it writes. Making a mesh
 /// writes one for some of its methods.
 pub fn writes(id: &str, touch: Touch) -> bool {
-    matches!(touch, Writes | Both) || matches!(id, "mesh.make" | "registration.export")
+    matches!(touch, Writes | Both) || id == "mesh.make"
 }
 
 /// The name of a command, the tool that carries it out, what it touches and
@@ -349,43 +351,43 @@ pub const NAMES: &[(&str, &str, Touch, &str)] = &[
     (
         "registration.setup",
         "registration_setup",
-        Screen,
+        Transient,
         "align two scans match",
     ),
     (
         "registration.addPair",
         "registration_pair",
-        Screen,
+        Transient,
         "corresponding points align",
     ),
     (
         "registration.fit",
         "registration_fit",
-        Screen,
+        Transient,
         "align rigid",
     ),
     (
         "registration.refine",
         "registration_refine",
-        Screen,
+        Transient,
         "icp align precise",
     ),
     (
         "registration.export",
         "registration_export",
-        Screen,
+        Writes,
         "save aligned",
     ),
     (
         "registration.setMatrix",
         "registration_set_matrix",
-        Screen,
+        Transient,
         "load transform",
     ),
     (
         "registration.getMatrix",
         "registration_matrix",
-        Screen,
+        Reads,
         "read transform residual",
     ),
     ("registration.cancel", "cancel_registration", Screen, "stop"),
@@ -827,7 +829,7 @@ pub fn commands() -> &'static [Command] {
             if writes(id, *touch) {
                 command.params["properties"]["overwrite"] = overwrite.clone();
             }
-            command.changes = !matches!(touch, Reads | Screen);
+            command.changes = !matches!(touch, Reads | Screen | Transient);
             command.needs_app = *touch == Screen;
             commands.push(command.keywords(&words.split(' ').collect::<Vec<_>>()));
         }
