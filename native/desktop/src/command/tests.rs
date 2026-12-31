@@ -1,5 +1,7 @@
 //! The commands in a session without a window, as `pointcloud-cli` runs them.
 
+mod mesh_settings;
+
 use std::fs;
 
 use serde_json::{json, Value};

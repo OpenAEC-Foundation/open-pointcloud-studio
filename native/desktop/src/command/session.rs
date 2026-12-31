@@ -404,7 +404,9 @@ impl Session {
         if waits {
             within.insert("wait_seconds".into(), json!(PATIENCE.as_secs()));
         }
-        if touch == Touch::Reads || (self.window && touch == Touch::Screen) {
+        if matches!(touch, Touch::Reads | Touch::Transient)
+            || (self.window && touch == Touch::Screen)
+        {
             let answer = self.tool(tool, within.into())?;
             if id == "scan.buildIndex" {
                 self.settle()?;
